@@ -1,0 +1,73 @@
+function SaveIndicator({ state, lastSavedAt, error }) {
+  const label = state === 'saving' ? '正在保存…' : state === 'error' ? '保存失败' : (lastSavedAt ? `已保存 ${fmtDateTime(lastSavedAt).slice(11)}` : '已保存')
+  return Span({ className: `mw-save-state ${state === 'error' ? 'error' : state === 'saving' ? 'saving' : ''}`, title: error || '' }, [
+    h('span', { key: 'd', className: 'mw-save-dot' }),
+    label,
+  ])
+}
+
+function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeeting, onOpenMeeting, onBack, onSaveNow, onFlush, saveState, lastSavedAt, saveError, onReloadActive, recovery, onRestoreRecovery, onDiscardRecovery, onApplySaved, notify, onGo, updateWorkspace }) {
+  const tabs = [
+    { id: 'info', label: '会议信息' }, { id: 'record', label: '会议记录' },
+    { id: 'actions', label: '行动事项', badge: meeting.actionItems.length },
+    { id: 'followups', label: '需跟进事项', badge: meeting.followUps.filter(f => !f.completed).length },
+    { id: 'minutes', label: '正式会议纪要', badge: meeting.minutes.data ? (meeting.minutes.finalizedAt ? '已定稿' : '草稿') : undefined },
+  ]
+  function setTitle(value) { updateMeeting(m => ({ ...m, title: value })) }
+  function setStatus(value) {
+    updateMeeting(m => ({ ...m, status: value, ...(value === 'archived' ? { archivedAt: m.archivedAt || nowIso(), archivedFrom: m.status === 'archived' ? m.archivedFrom : m.status } : {}) }))
+  }
+  return D({ className: 'mw-root' }, [
+    D({ key: 'head', className: 'mw-record-head' }, [
+      D({ key: 'r1', className: 'mw-record-title-row' }, [
+        h(IconButton, { key: 'back', icon: 'back', title: '返回会议管理', onClick: onBack }),
+        h('input', { key: 'title', className: 'mw-record-title', value: meeting.title || '', placeholder: '未命名会议', 'aria-label': '会议名称', onChange: e => setTitle(e.target.value) }),
+        h('select', { key: 'status', className: 'mw-select', style: { width: 112, minHeight: 28 }, value: meeting.status, onChange: e => setStatus(e.target.value), title: '会议状态' }, STATUS_ORDER.map(s => h('option', { key: s, value: s }, STATUS_META[s].label))),
+        h(SaveIndicator, { key: 'sv', state: saveState, lastSavedAt, error: saveError }),
+        h(Button, { key: 'save', size: 'sm', onClick: onSaveNow, disabled: saveState === 'saving' }, '立即保存'),
+      ]),
+      D({ key: 'r2', className: 'mw-record-meta' }, [
+        h(Icon, { key: 'c', name: 'calendar', size: 12 }),
+        h('span', { key: 'd' }, fmtDateCN(meeting.date, true) || '日期待定'),
+        h('span', { key: 't' }, fmtTimeLabel(meeting)),
+        meeting.location ? h('span', { key: 'l' }, '· ' + meeting.location) : null,
+        h('span', { key: 'sp', className: 'mw-grow' }),
+        h('span', { key: 'a' }, `${meeting.actionItems.length} 条行动事项`),
+        h('span', { key: 'f' }, `${meeting.followUps.filter(x => !x.completed).length} 条待跟进`),
+      ]),
+    ]),
+    h(Tabs, { key: 'tabs', value: tab, onChange: onSetTab, items: tabs, className: 'mw-detail-tabs', style: { margin: 0 } }),
+    saveState === 'error' ? h(Notice, { key: 'saveerr', tone: 'error', style: { margin: '8px 14px 0', flex: '0 0 auto' } }, [
+      h('div', { key: 'm' }, saveError || '保存失败，内容仍在当前页面和本机草稿中。'),
+      D({ key: 'b', className: 'mw-row', style: { marginTop: 5 } }, [
+        h(Button, { key: 'retry', size: 'sm', tone: 'primary', onClick: onSaveNow }, '重试保存'),
+        h(Button, { key: 'reload', size: 'sm', onClick: onReloadActive }, '载入最新版本'),
+      ]),
+    ]) : null,
+    recovery ? h(Notice, { key: 'recovery', tone: 'warn', style: { margin: '8px 14px 0', flex: '0 0 auto' } }, [
+      h('div', { key: 'm' }, `发现一份本机未同步草稿（保存于 ${fmtDateTime(recovery.savedAt)}），与当前已保存内容不同。`),
+      D({ key: 'b', className: 'mw-row', style: { marginTop: 5 } }, [
+        h(Button, { key: 'r', size: 'sm', tone: 'primary', onClick: onRestoreRecovery }, '恢复本机草稿'),
+        h(Button, { key: 'd', size: 'sm', onClick: onDiscardRecovery }, '丢弃本机草稿'),
+      ]),
+    ]) : null,
+    h('div', { key: 'body', style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, [
+      tab === 'record' ? h(RecordWorkspace, { key: 'record', meeting, workspace, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab: onSetTab, notify, onFlush }) : null,
+      tab === 'info' ? h('div', { key: 'info', className: 'mw-page mw-scroll' }, [
+        h(MeetingInfoForm, { key: 'form', meeting, updateMeeting, workspace, updateWorkspace, summaries: meetings, notify }),
+      ]) : null,
+      tab === 'actions' ? h('div', { key: 'actions', className: 'mw-page mw-scroll' }, [
+        D({ key: 'h', className: 'mw-page-head' }, [D({ key: 'l' }, [h('h1', { key: 't', className: 'mw-page-title' }, '行动事项'), h('p', { key: 's', className: 'mw-page-sub' }, '行动事项只用于正式会议纪要的行动事项表，随会议保存，没有进度、完成状态、督办或催办。')])]),
+        h(ActionItemsEditor, { key: 'ed', meeting, updateMeeting, workspace, onLocate: undefined, notify, onFlush }),
+      ]) : null,
+      tab === 'followups' ? h('div', { key: 'followups', className: 'mw-page mw-scroll' }, [
+        h(MeetingFollowUpsTab, { key: 'fl', meeting, workspace, updateMeeting, notify, onGoFollowups: () => onGo('followups') }),
+      ]) : null,
+      tab === 'minutes' ? h(MinutesTab, {
+        key: 'minutes', meeting, workspace, updateMeeting, onFlush, onSaveNow,
+        onApplySaved, notify, onSwitchTab: onSetTab,
+        onOpenExport: value => { onApplySaved?.(value.fullMeeting, value.meeting); },
+      }) : null,
+    ]),
+  ])
+}

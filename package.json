@@ -1,0 +1,48 @@
+{
+  "name": "dsh-meeting-workbench",
+  "version": "1.3.2",
+  "private": true,
+  "description": "会议记录、个人跟进、日历导入与 Word 纪要生成。",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "src",
+    "scripts",
+    "docs/DETAIL.md",
+    "tests",
+    "README.md",
+    "assets/generic-template.dotx"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
+  },
+  "scripts": {
+    "build:client": "node scripts/build-client.mjs",
+    "test": "node tests/run-tests.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
+  },
+  "license": "UNLICENSED"
+}

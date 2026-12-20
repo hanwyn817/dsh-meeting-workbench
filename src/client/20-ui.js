@@ -1,0 +1,154 @@
+const ICON_PATHS = {
+  home: ['M3.5 10.5 12 3.5l8.5 7', 'M5.5 9.2v10.3h13V9.2', 'M9.5 19.5v-5.8h5v5.8'],
+  calendar: ['M4 6.4h16v14H4z', 'M4 10.2h16', 'M8 3.8v4.6M16 3.8v4.6', 'M8 14h2M14 14h2M8 17h2'],
+  list: ['M8 6.5h12M8 12h12M8 17.5h12', 'M4 6.5h.01M4 12h.01M4 17.5h.01'],
+  followup: ['M5 4.5h14v16H5z', 'M8.5 9h7M8.5 12.5h7M8.5 16h4', 'm8 3 1.5 2.2h5L16 3'],
+  settings: ['M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Z', 'M19.1 13.2a7.7 7.7 0 0 0 0-2.4l2-1.5-2-3.4-2.3.9a7.6 7.6 0 0 0-2.1-1.2L14.3 3h-4l-.4 2.6a7.6 7.6 0 0 0-2.1 1.2l-2.3-.9-2 3.4 2 1.5a7.7 7.7 0 0 0 0 2.4l-2 1.5 2 3.4 2.3-.9a7.6 7.6 0 0 0 2.1 1.2l.4 2.6h4l.4-2.6a7.6 7.6 0 0 0 2.1-1.2l2.3.9 2-3.4-2-1.5Z'],
+  import: ['M12 3.8v10', 'm8.2 10.3 3.8 3.8 3.8-3.8', 'M4.2 15.5v4.2h15.6v-4.2'],
+  plus: ['M12 5v14M5 12h14'],
+  search: ['M10.7 17.2a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Z', 'm15.5 15.5 4.2 4.2'],
+  back: ['m14.5 5-7 7 7 7'],
+  chevronRight: ['m9.5 5 7 7-7 7'],
+  chevronLeft: ['m14.5 5-7 7 7 7'],
+  chevronDown: ['m5 9 7 7 7-7'],
+  close: ['M5.5 5.5l13 13M18.5 5.5l-13 13'],
+  copy: ['M8 8h11v12H8z', 'M5 16V4h11'],
+  trash: ['M5 7h14M9 7V4.5h6V7M7 7l1 13h8l1-13', 'M10 11v5.5M14 11v5.5'],
+  archive: ['M4 5h16v4H4z', 'M6 9v10h12V9', 'M9.5 13h5'],
+  download: ['M12 4v10', 'm8.2 10.3 3.8 3.8 3.8-3.8', 'M5 19.5h14'],
+  upload: ['M12 19.5v-10', 'm8.2 13.2 3.8-3.8 3.8 3.8', 'M5 4.5h14'],
+  check: ['m5 12.2 4.5 4.5L19 7'],
+  warning: ['M12 3.5 22 20H2z', 'M12 9v5M12 17h.01'],
+  clock: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z', 'M12 7v5l3 2'],
+  folder: ['M3.5 6.5h6l2 2h9v10h-17z'],
+  sparkles: ['m12 3 1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3Z', 'M19 15.5l.9 2.1 2.1.9-2.1.9L19 21.5l-.9-2.1-2.1-.9 2.1-.9.9-2.1Z', 'M5.5 15.3l.7 1.7 1.7.7-1.7.7-.7 1.7-.7-1.7-1.7-.7 1.7-.7.7-1.7Z'],
+  save: ['M4.5 4.5h12l3 3v12h-15z', 'M8 4.5v5h7v-5M8 19.5v-6h8v6'],
+  edit: ['M4 20h4l11.5-11.5a2.1 2.1 0 0 0-3-3L5 17v3Z', 'm13.5 6.5 3 3'],
+  refresh: ['M20 7.5V3.8h-3.7', 'M20 7.5A8.5 8.5 0 1 0 20.5 14', 'M4 16.5v3.7h3.7'],
+  filter: ['M4 5h16l-6.2 7.3v5.2l-3.6 1.7v-6.9z'],
+  info: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z', 'M12 10.5v5.5M12 7.5h.01'],
+  eye: ['M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z', 'M12 14.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6Z'],
+  more: ['M4 12h.01M12 12h.01M20 12h.01'],
+}
+
+function Icon({ name, size = 15, style = undefined }) {
+  const paths = ICON_PATHS[name] || ICON_PATHS.info
+  return h('svg', {
+    width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+    strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+    style: { flex: '0 0 auto', display: 'block', ...(style || {}) },
+  }, paths.map((d, i) => h('path', { key: i, d })))
+}
+
+function Button({ children, onClick, tone = '', size = '', disabled = false, title, type = 'button', style, className, busy = false }) {
+  return Btn({
+    type, onClick, disabled: disabled || busy, title,
+    className: `mw-btn ${tone ? `mw-btn-${tone}` : ''} ${size ? `mw-btn-${size}` : ''} ${className || ''}`.trim(),
+    style,
+  }, busy ? D({ className: 'mw-spinner' }) : null, children)
+}
+
+function IconButton({ icon, label, onClick, disabled = false, title, size = 15, style = undefined }) {
+  return Btn({ type: 'button', className: 'mw-iconbtn', 'aria-label': label || title, title: title || label, onClick, disabled, style },
+    h(Icon, { name: icon, size }))
+}
+
+function Badge({ tone = 'gray', children, title }) {
+  return Span({ className: `mw-badge mw-badge-${tone}`, title }, children)
+}
+
+function StatusBadge({ status }) {
+  const meta = STATUS_META[status] || { label: status || '未设置', tone: 'gray' }
+  return h(Badge, { tone: meta.tone }, meta.label)
+}
+
+function Field({ label, hint, children, style, className }) {
+  return Lbl({ className: `mw-field ${className || ''}`, style }, [
+    h('span', { key: 'l', className: 'mw-field-title' }, label),
+    children,
+    hint ? h('span', { key: 'h', className: 'mw-xs mw-muted' }, hint) : null,
+  ])
+}
+
+function EmptyState({ title, children, action = null }) {
+  return D({ className: 'mw-empty' }, h('strong', null, title), children || null, action ? D({ style: { marginTop: 10 } }, action) : null)
+}
+
+function Notice({ tone = 'info', children, style }) {
+  return D({ className: `mw-notice ${tone === 'info' ? '' : tone}`, style }, children)
+}
+
+function Spinner() { return D({ className: 'mw-spinner', 'aria-label': '处理中' }) }
+
+function Modal({ title, onClose, children, footer, width = 680, className = '' }) {
+  useEffect(() => {
+    const onKey = event => { if (event.key === 'Escape') { event.stopPropagation(); onClose && onClose() } }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [onClose])
+  return D({ className: 'mw-modal-backdrop', role: 'presentation', onMouseDown: event => { if (event.target === event.currentTarget) onClose && onClose() } },
+    D({ className: `mw-modal ${className}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title, style: { width } }, [
+      D({ key: 'head', className: 'mw-modal-head' }, [
+        h('h2', { key: 't' }, typeof title === 'function' ? title() : title),
+        h('button', { key: 'x', type: 'button', className: 'mw-iconbtn', 'aria-label': '关闭', onClick: onClose }, h(Icon, { name: 'close' })),
+      ]),
+      D({ key: 'body', className: 'mw-modal-body' }, children),
+      footer ? D({ key: 'foot', className: 'mw-modal-foot' }, footer) : null,
+    ]))
+}
+
+function Tabs({ value, onChange, items, className = '', style = undefined }) {
+  return D({ className: `mw-tabstrip ${className}`, style }, items.filter(Boolean).map(item =>
+    Btn({ key: item.id, type: 'button', className: `mw-tab ${value === item.id ? 'mw-active' : ''}`, onClick: () => onChange(item.id) },
+      item.label, item.badge !== undefined && item.badge !== null ? h('span', { className: 'mw-xs mw-muted', style: { marginLeft: 4 } }, item.badge) : null)))
+}
+
+function SidebarPanelIcon({ size = 18 }) {
+  return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true, style: { display: 'block' } }, [
+    h('rect', { key: 'r', x: 3.5, y: 4.8, width: 17, height: 16, rx: 3, stroke: 'currentColor', strokeWidth: 1.55 }),
+    h('path', { key: 'a', d: 'M3.5 9.2h17', stroke: 'currentColor', strokeWidth: 1.55 }),
+    h('path', { key: 'b', d: 'M8 3.5v4M16 3.5v4', stroke: 'currentColor', strokeWidth: 1.55, strokeLinecap: 'round' }),
+    h('path', { key: 'c', d: 'M7.8 13h3M7.8 16.5h5.8', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }),
+    h('circle', { key: 'd', cx: 16.3, cy: 15.6, r: 3.1, stroke: 'currentColor', strokeWidth: 1.5 }),
+    h('path', { key: 'e', d: 'm14.9 15.7 1 1 1.7-1.9', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+  ])
+}
+
+function Toast({ value, onClose }) {
+  useEffect(() => {
+    if (!value) return
+    const timer = setTimeout(() => onClose && onClose(), value.duration || 4800)
+    return () => clearTimeout(timer)
+  }, [value, onClose])
+  if (!value) return null
+  return D({ className: `mw-toast ${value.tone === 'error' ? 'error' : ''}`, role: 'status' }, [
+    D({ key: 'm' }, value.message),
+  ])
+}
+
+function useConfirmState() {
+  const [request, setRequest] = useState(null)
+  const ask = useCallback((message, options = {}) => {
+    return new Promise(resolve => setRequest({ message, ...options, resolve }))
+  }, [])
+  const dialog = request ? h(Modal, {
+    title: request.title || '请确认', width: 500, onClose: () => { request.resolve(false); setRequest(null) },
+    footer: [
+      h(Button, { key: 'c', onClick: () => { request.resolve(false); setRequest(null) } }, request.cancelLabel || '取消'),
+      h(Button, { key: 'o', tone: request.danger ? 'danger' : 'primary', onClick: () => { request.resolve(true); setRequest(null) } }, request.confirmLabel || '确认'),
+    ],
+  }, h('div', { className: 'mw-wrap' }, request.message), request.detail ? h('div', { className: 'mw-muted mw-small', style: { marginTop: 8 } }, request.detail) : null) : null
+  return { ask, dialog }
+}
+
+function formatReminderState(remindAt, completed) {
+  if (completed) return { label: '', tone: 'gray', text: '' }
+  if (!remindAt) return { label: '', tone: 'gray', text: '' }
+  const at = new Date(remindAt)
+  const now = new Date()
+  if (Number.isNaN(at.getTime())) return { label: '', tone: 'gray', text: '' }
+  const diff = at.getTime() - now.getTime()
+  if (diff < 0) return { label: '已到期', tone: 'red', text: `已到提醒时间：${fmtDateTime(remindAt)}` }
+  if (diff < 24 * 3600 * 1000) return { label: '即将到期', tone: 'orange', text: `提醒：${fmtDateTime(remindAt)}` }
+  return { label: '', tone: 'gray', text: `提醒：${fmtDateTime(remindAt)}` }
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "会议工作台",
+    "description": "把会议记录、行动事项、个人跟进与正式纪要放在一个工作台里。支持本地持久化、AI 整理、Coremail/CalDAV/ICS 导入，以及按自定义模板生成原生 Word 文档。",
+    "detail": "docs/DETAIL.md"
+  }
+}

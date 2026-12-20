@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Meeting Workbench",
+    "description": "Keep meeting notes, formal action items, personal follow-ups, and formal minutes in one workbench. Includes local persistence, AI assistance, Coremail/CalDAV/ICS import, and native Word export using a customizable template.",
+    "detail": "docs/DETAIL.md"
+  }
+}
