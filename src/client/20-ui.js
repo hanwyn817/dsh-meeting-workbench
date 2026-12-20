@@ -1,4 +1,16 @@
 const ICON_PATHS = {
+  pin: ['M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z', 'M15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z'],
+  undo: ['M9 5 4 10l5 5M4 10h10a6 6 0 0 1 6 6v2'],
+  redo: ['m15 5 5 5-5 5M20 10H10a6 6 0 0 0-6 6v2'],
+  ordered: ['M10 6h10M10 12h10M10 18h10M4 5l1-1v4M4 12q2-2 2 0l-2 2h2M4 17h2l-1 1q2 2-1 2'],
+  indent: ['M4 5h16M11 10h9M11 14h9M4 19h16M4 10l3 2-3 2'],
+  outdent: ['M4 5h16M11 10h9M11 14h9M4 19h16M7 10l-3 2 3 2'],
+  marker: ['m6 14 10-11 5 5-11 10-4-4ZM7 16l-3 3h5M13 20h8'],
+  clear: ['M4 5h14M11 5 7 19M14 14l6 6M20 14l-6 6'],
+  expand: ['M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5'],
+  panel: ['M3 5h18v14H3zM14 5v14'],
+  chevronUp: ['m5 15 7-7 7 7'],
+
   home: ['M3.5 10.5 12 3.5l8.5 7', 'M5.5 9.2v10.3h13V9.2', 'M9.5 19.5v-5.8h5v5.8'],
   calendar: ['M4 6.4h16v14H4z', 'M4 10.2h16', 'M8 3.8v4.6M16 3.8v4.6', 'M8 14h2M14 14h2M8 17h2'],
   list: ['M8 6.5h12M8 12h12M8 17.5h12', 'M4 6.5h.01M4 12h.01M4 17.5h.01'],
@@ -40,9 +52,9 @@ function Icon({ name, size = 15, style = undefined }) {
   }, paths.map((d, i) => h('path', { key: i, d })))
 }
 
-function Button({ children, onClick, tone = '', size = '', disabled = false, title, type = 'button', style, className, busy = false }) {
+function Button({ children, onClick, tone = '', size = '', disabled = false, title, type = 'button', style, className, busy = false, form }) {
   return Btn({
-    type, onClick, disabled: disabled || busy, title,
+    type, form, onClick, disabled: disabled || busy, title,
     className: `mw-btn ${tone ? `mw-btn-${tone}` : ''} ${size ? `mw-btn-${size}` : ''} ${className || ''}`.trim(),
     style,
   }, busy ? D({ className: 'mw-spinner' }) : null, children)
@@ -80,17 +92,34 @@ function Notice({ tone = 'info', children, style }) {
 
 function Spinner() { return D({ className: 'mw-spinner', 'aria-label': '处理中' }) }
 
-function Modal({ title, onClose, children, footer, width = 680, className = '' }) {
-  useEffect(() => {
-    const onKey = event => { if (event.key === 'Escape') { event.stopPropagation(); onClose && onClose() } }
-    document.addEventListener('keydown', onKey, true)
-    return () => document.removeEventListener('keydown', onKey, true)
-  }, [onClose])
-  return D({ className: 'mw-modal-backdrop', role: 'presentation', onMouseDown: event => { if (event.target === event.currentTarget) onClose && onClose() } },
-    D({ className: `mw-modal ${className}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title, style: { width } }, [
+function Modal({ title, onClose, children, footer, width = 680, className = '', initialFocus }) {
+  const dialog = useRef(null)
+  const opener = useRef(document.activeElement)
+  useLayoutEffect(() => {
+    if (initialFocus?.current) initialFocus.current.focus()
+    else if (!dialog.current.contains(document.activeElement)) dialog.current.focus()
+    return () => opener.current?.focus?.({ preventScroll: true })
+  }, [])
+  function handleKey(event) {
+    if (event.nativeEvent.isComposing) return
+    if (event.key === 'Escape') {
+      event.stopPropagation()
+      onClose?.()
+    }
+    if (event.key !== 'Tab') return
+    const controls = [...dialog.current.querySelectorAll('button, input, textarea, select, a[href], [tabindex]')]
+      .filter(el => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length)
+    const first = controls[0], last = controls.at(-1)
+    if (!first || event.target === dialog.current || event.target === (event.shiftKey ? first : last)) {
+      event.preventDefault()
+      ;(event.shiftKey ? last : first)?.focus()
+    }
+  }
+  return D({ className: 'mw-modal-backdrop', role: 'presentation', onMouseDown: event => { if (event.target === event.currentTarget) onClose?.() } },
+    D({ ref: dialog, tabIndex: -1, onKeyDown: handleKey, className: `mw-modal ${className}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title, style: { width } }, [
       D({ key: 'head', className: 'mw-modal-head' }, [
         h('h2', { key: 't' }, typeof title === 'function' ? title() : title),
-        h('button', { key: 'x', type: 'button', className: 'mw-iconbtn', 'aria-label': '关闭', onClick: onClose }, h(Icon, { name: 'close' })),
+        h('button', { key: 'x', type: 'button', className: 'mw-iconbtn', 'aria-label': '关闭', disabled: !onClose, onClick: onClose }, h(Icon, { name: 'close' })),
       ]),
       D({ key: 'body', className: 'mw-modal-body' }, children),
       footer ? D({ key: 'foot', className: 'mw-modal-foot' }, footer) : null,
@@ -98,8 +127,18 @@ function Modal({ title, onClose, children, footer, width = 680, className = '' }
 }
 
 function Tabs({ value, onChange, items, className = '', style = undefined }) {
-  return D({ className: `mw-tabstrip ${className}`, style }, items.filter(Boolean).map(item =>
-    Btn({ key: item.id, type: 'button', className: `mw-tab ${value === item.id ? 'mw-active' : ''}`, onClick: () => onChange(item.id) },
+  const strip = useRef(null)
+  useLayoutEffect(() => {
+    const el = strip.current
+    const selected = el.querySelector('.mw-active')
+    if (!selected || el.scrollWidth <= el.clientWidth) return
+    const bounds = el.getBoundingClientRect()
+    const tab = selected.getBoundingClientRect()
+    if (tab.left < bounds.left) el.scrollLeft += tab.left - bounds.left
+    if (tab.right > bounds.right) el.scrollLeft += tab.right - bounds.right
+  }, [value])
+  return D({ ref: strip, className: `mw-tabstrip ${className}`, style }, items.filter(Boolean).map(item =>
+    Btn({ key: item.id, type: 'button', 'aria-pressed': value === item.id, className: `mw-tab ${value === item.id ? 'mw-active' : ''}`, onClick: () => onChange(item.id) },
       item.label, item.badge !== undefined && item.badge !== null ? h('span', { className: 'mw-xs mw-muted', style: { marginLeft: 4 } }, item.badge) : null)))
 }
 
@@ -139,16 +178,4 @@ function useConfirmState() {
     ],
   }, h('div', { className: 'mw-wrap' }, request.message), request.detail ? h('div', { className: 'mw-muted mw-small', style: { marginTop: 8 } }, request.detail) : null) : null
   return { ask, dialog }
-}
-
-function formatReminderState(remindAt, completed) {
-  if (completed) return { label: '', tone: 'gray', text: '' }
-  if (!remindAt) return { label: '', tone: 'gray', text: '' }
-  const at = new Date(remindAt)
-  const now = new Date()
-  if (Number.isNaN(at.getTime())) return { label: '', tone: 'gray', text: '' }
-  const diff = at.getTime() - now.getTime()
-  if (diff < 0) return { label: '已到期', tone: 'red', text: `已到提醒时间：${fmtDateTime(remindAt)}` }
-  if (diff < 24 * 3600 * 1000) return { label: '即将到期', tone: 'orange', text: `提醒：${fmtDateTime(remindAt)}` }
-  return { label: '', tone: 'gray', text: `提醒：${fmtDateTime(remindAt)}` }
 }

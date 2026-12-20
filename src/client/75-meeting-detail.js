@@ -1,12 +1,12 @@
 function SaveIndicator({ state, lastSavedAt, error }) {
   const label = state === 'saving' ? '正在保存…' : state === 'error' ? '保存失败' : (lastSavedAt ? `已保存 ${fmtDateTime(lastSavedAt).slice(11)}` : '已保存')
-  return Span({ className: `mw-save-state ${state === 'error' ? 'error' : state === 'saving' ? 'saving' : ''}`, title: error || '' }, [
+  return Span({ role: 'status', className: `mw-save-state ${state === 'error' ? 'error' : state === 'saving' ? 'saving' : ''}`, title: error || '' }, [
     h('span', { key: 'd', className: 'mw-save-dot' }),
     label,
   ])
 }
 
-function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeeting, onOpenMeeting, onBack, onSaveNow, onFlush, saveState, lastSavedAt, saveError, onReloadActive, recovery, onRestoreRecovery, onDiscardRecovery, onApplySaved, notify, onGo, updateWorkspace }) {
+function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeeting, onOpenMeeting, fromCalendar, onBack, onSaveNow, onFlush, saveState, lastSavedAt, saveError, onReloadActive, recovery, onRestoreRecovery, onDiscardRecovery, onApplySaved, notify, onGo, updateWorkspace }) {
   const tabs = [
     { id: 'info', label: '会议信息' }, { id: 'record', label: '会议记录' },
     { id: 'actions', label: '行动事项', badge: meeting.actionItems.length },
@@ -17,10 +17,10 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
   function setStatus(value) {
     updateMeeting(m => ({ ...m, status: value, ...(value === 'archived' ? { archivedAt: m.archivedAt || nowIso(), archivedFrom: m.status === 'archived' ? m.archivedFrom : m.status } : {}) }))
   }
-  return D({ className: 'mw-root' }, [
+  return D({ className: 'mw-root mw-detail' }, [
     D({ key: 'head', className: 'mw-record-head' }, [
       D({ key: 'r1', className: 'mw-record-title-row' }, [
-        h(IconButton, { key: 'back', icon: 'back', title: '返回会议管理', onClick: onBack }),
+        h(IconButton, { key: 'back', icon: 'back', title: fromCalendar ? '返回会议日历' : '返回会议管理', onClick: onBack }),
         h('input', { key: 'title', className: 'mw-record-title', value: meeting.title || '', placeholder: '未命名会议', 'aria-label': '会议名称', onChange: e => setTitle(e.target.value) }),
         h('select', { key: 'status', className: 'mw-select', style: { width: 112, minHeight: 28 }, value: meeting.status, onChange: e => setStatus(e.target.value), title: '会议状态' }, STATUS_ORDER.map(s => h('option', { key: s, value: s }, STATUS_META[s].label))),
         h(SaveIndicator, { key: 'sv', state: saveState, lastSavedAt, error: saveError }),
@@ -56,9 +56,9 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
       tab === 'info' ? h('div', { key: 'info', className: 'mw-page mw-scroll' }, [
         h(MeetingInfoForm, { key: 'form', meeting, updateMeeting, workspace, updateWorkspace, summaries: meetings, notify }),
       ]) : null,
-      tab === 'actions' ? h('div', { key: 'actions', className: 'mw-page mw-scroll' }, [
-        D({ key: 'h', className: 'mw-page-head' }, [D({ key: 'l' }, [h('h1', { key: 't', className: 'mw-page-title' }, '行动事项'), h('p', { key: 's', className: 'mw-page-sub' }, '行动事项只用于正式会议纪要的行动事项表，随会议保存，没有进度、完成状态、督办或催办。')])]),
-        h(ActionItemsEditor, { key: 'ed', meeting, updateMeeting, workspace, onLocate: undefined, notify, onFlush }),
+      tab === 'actions' ? h('div', { key: 'actions', className: 'mw-page mw-scroll mw-actions-page' }, [
+        D({ key: 'h', className: 'mw-page-head' }, [D({ key: 'l' }, [h('h1', { key: 't', className: 'mw-page-title' }, '行动事项'), h('p', { key: 's', className: 'mw-page-sub' }, '按清单顺序写入正式纪要。个人待办请在「我的跟进」中管理。')])]),
+        h(ActionItemsEditor, { key: 'ed', standalone: true, meeting, updateMeeting, workspace, onLocate: undefined, notify, onFlush }),
       ]) : null,
       tab === 'followups' ? h('div', { key: 'followups', className: 'mw-page mw-scroll' }, [
         h(MeetingFollowUpsTab, { key: 'fl', meeting, workspace, updateMeeting, notify, onGoFollowups: () => onGo('followups') }),

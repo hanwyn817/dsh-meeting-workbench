@@ -22,7 +22,7 @@ export function privacyRanges(meeting, plain) {
 
 export function containsPersonal(meeting, value) {
   const quotes = (meeting.annotations || []).filter(a => ['followup','private'].includes(a.type)).map(a => a.quote)
-  const notes = (meeting.followUps || []).flatMap(f => [f.detail, f.sourceQuote, f.title, f.result])
+  const notes = (meeting.followUps || []).map(f => f.title)
   const privateText = [...quotes.map(compact), ...notes.map(compact).filter(t => t.length >= 5)].filter(Boolean)
   function match(v) {
     if (typeof v === 'string') {

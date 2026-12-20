@@ -373,31 +373,6 @@ export async function extractActionCandidates(ctx, workspace, meeting, signal = 
   }
 }
 
-export async function suggestFollowUp(ctx, workspace, input, signal = undefined) {
-  const quote = asString(input.quote).trim()
-  if (!quote) throw new AiError('empty_source', '请先选择或输入要整理的跟进事项原文。')
-  const categories = workspace.categories.map(c => c.name)
-  const system = `你是总裁办个人会后跟进事项整理助手。把用户选中的会议原话整理成一条简短的个人待办，只输出 JSON 对象：
-{"title":"","detail":"","category":"","remindAt":"","reason":""}
-规则：
-- title 是简洁的事项名称，detail 保留必要背景，不要编造原文没有的事实。
-- category 必须从这些分类中选择：${JSON.stringify(categories)}
-- remindAt 用 ISO 本地时间 YYYY-MM-DDTHH:mm 表示；如果原话相对时间不明确，留空并在 reason 说明。当前日期为 ${dateInTimeZone()}，会议日期为 ${asString(input.meetingDate) || '未填写'}。
-- 不得自动发邮件、发通知或创建会议。`
-  const { text, target } = await callLlm(ctx, workspace, { system, prompt: `来源会议：${asString(input.meetingTitle)}\n选中原文：\n${quote}`, maxTokens: 1000, signal })
-  const raw = extractJsonObject(text)
-  const categoryName = asString(raw.category).trim()
-  const category = workspace.categories.find(c => c.name === categoryName)
-  return {
-    title: asString(raw.title).trim() || quote.slice(0, 80),
-    detail: asString(raw.detail).trim() || quote,
-    categoryId: category?.id || workspace.categories.find(c => c.name === '其他事项')?.id || workspace.categories[0]?.id || 'cat-other',
-    remindAt: asString(raw.remindAt).trim(),
-    reason: asString(raw.reason).trim(),
-    model: target,
-  }
-}
-
 export async function rewriteText(ctx, workspace, input, signal = undefined) {
   const text = asString(input.text)
   if (!text.trim()) throw new AiError('empty_source', '请先选中需要修改的文字。')

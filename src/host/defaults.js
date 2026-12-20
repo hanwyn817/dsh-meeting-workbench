@@ -1,7 +1,7 @@
 import path from 'node:path'
 
 export const PLUGIN_ID = 'meeting-workbench'
-export const DATA_SCHEMA_VERSION = 1
+export const DATA_SCHEMA_VERSION = 2
 export const RECORD_SCHEMA_VERSION = 1
 
 export const STATUSES = ['upcoming', 'recording', 'to-organize', 'draft', 'finalized', 'archived']
@@ -25,15 +25,6 @@ export const ACTION_FIELDS = [
 ]
 
 export const BUILTIN_TEMPLATE_ID = 'builtin'
-
-export const DEFAULT_CATEGORIES = [
-  { id: 'cat-meeting', name: '会议安排', order: 0, builtin: true },
-  { id: 'cat-verify', name: '信息核实', order: 1, builtin: true },
-  { id: 'cat-material', name: '资料收集', order: 2, builtin: true },
-  { id: 'cat-coordinate', name: '沟通协调', order: 3, builtin: true },
-  { id: 'cat-minutes', name: '纪要确认', order: 4, builtin: true },
-  { id: 'cat-other', name: '其他事项', order: 5, builtin: true },
-]
 
 export const DEFAULT_ANNOTATION_STYLES = {
   action: { label: '行动事项', tone: 'blue' },
@@ -151,7 +142,6 @@ export function defaultWorkspace(dataDir) {
   return {
     schemaVersion: DATA_SCHEMA_VERSION,
     settings: defaultSettings(dataDir),
-    categories: DEFAULT_CATEGORIES.map(item => ({ ...item })),
     persons: [],
     departments: [],
     groups: [],
@@ -203,24 +193,5 @@ export function defaultMeeting(input = {}) {
     },
     exports: [],
     source: null,
-  }
-}
-
-export function defaultFollowUp(input = {}) {
-  const at = nowIso()
-  return {
-    id: input.id || makeId('followup'),
-    title: '',
-    detail: '',
-    categoryId: 'cat-other',
-    meetingId: input.meetingId || null,
-    sourceAnnotationId: null,
-    sourceQuote: '',
-    remindAt: '',
-    completed: false,
-    createdAt: at,
-    completedAt: null,
-    result: '',
-    dshScheduleId: null,
   }
 }

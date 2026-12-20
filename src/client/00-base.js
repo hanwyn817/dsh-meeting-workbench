@@ -14,13 +14,17 @@ const Opt = (props, ...children) => h('option', props, ...children)
 const Lbl = (props, ...children) => h('label', props, ...children)
 const P = (props, ...children) => h('p', props, ...children)
 
-function useViewportWidth() {
-  const [width, setWidth] = useState(() => (typeof window === 'undefined' ? 1440 : window.innerWidth))
-  useEffect(() => {
-    const onResize = () => setWidth(window.innerWidth)
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [])
+// DSH can resize a workspace pane without resizing the browser window.
+function usePanelWidth(ref) {
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    const el = ref.current
+    const measure = () => setWidth(el.clientWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [ref])
   return width
 }
 
@@ -91,12 +95,6 @@ function fmtDateTime(value) {
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return String(value).slice(0, 16).replace('T', ' ')
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
-
-function fmtDateTimeShort(value) {
-  if (!value) return ''
-  const text = fmtDateTime(value)
-  return text.length > 16 ? text.slice(5, 16) : text
 }
 
 function cnNum(i) {

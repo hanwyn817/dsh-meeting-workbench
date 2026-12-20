@@ -261,7 +261,34 @@ function MinutesRewriteDialog({ rewrite, onClose, onApply, onFlush, notify }) {
 }
 
 function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onApplySaved, notify, onSwitchTab, onOpenExport }) {
-  const viewportWidth = useViewportWidth()
+  const shell = useRef(null)
+  const draft = useRef(null)
+  const width = usePanelWidth(shell)
+  const narrow = width < 900
+  const [sourceChoice, setSourceChoice] = useState(null)
+  const sourceOpen = sourceChoice ?? !narrow
+  const [section, setSection] = useState('base')
+  const focusNext = useRef(null)
+  useEffect(() => { setSourceChoice(null) }, [narrow])
+  useLayoutEffect(() => {
+    if (!focusNext.current) return
+    draft.current.querySelector(focusNext.current)?.focus()
+    focusNext.current = null
+  }, [meeting.minutes.data])
+  function jumpTo(id) {
+    const el = draft.current.querySelector('[data-section="' + id + '"]')
+    if (!el) return
+    el.focus({ preventScroll: true })
+    draft.current.scrollTop = el.offsetTop
+    setSection(id)
+  }
+  function trackSection(event) {
+    const el = event.currentTarget
+    const sections = [...el.querySelectorAll('[data-section]')]
+    const current = el.scrollTop > 0 && el.scrollHeight - el.scrollTop <= el.clientHeight + 2 ?
+      sections.at(-1) : sections.filter(node => node.offsetTop <= el.scrollTop + 32).at(-1)
+    setSection(current?.dataset.section || 'base')
+  }
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [proposal,setProposal] = useState(null)
@@ -272,7 +299,7 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
   const [rewrite, setRewrite] = useState(null)
   const data = meeting.minutes.data
   const revisedAfterFinal = !!data && !meeting.minutes.finalizedAt && (meeting.minutes.versions || []).some(v => v.kind === 'final')
-  const stackColumns = viewportWidth < 1100
+  const final = !!meeting.minutes.finalizedAt
 
   function editData(recipe) {
     updateMeeting(m => {
@@ -288,9 +315,15 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
   }
   function setField(key, value) { editData(d => { d[key] = value; return d }) }
   function setResolution(g, i, value) { editData(d => { d.会议决议[g].条目[i] = value; return d }) }
-  function addTopic() { editData(d => { d.会议决议.push({ 议题: '', 条目: [''] }); return d }) }
-  function addItem(g) { editData(d => { d.会议决议[g].条目.push(''); return d }) }
-  function removeItem(g, i) { editData(d => { d.会议决议[g].条目.splice(i, 1); if (!d.会议决议[g].条目.length) d.会议决议[g].条目.push(''); return d }) }
+  function addTopic() {
+    focusNext.current = '.mw-topic:last-child .mw-item-head input'
+    editData(d => { d.会议决议.push({ 议题: '', 条目: [''] }); return d }) }
+  function addItem(g) {
+    focusNext.current = `.mw-topic:nth-child(${g + 1}) .mw-resolution:last-of-type textarea`
+    editData(d => { d.会议决议[g].条目.push(''); return d }) }
+  function removeItem(g, i) {
+    if (data.会议决议[g].条目[i].trim() && !window.confirm('删除这条决议？')) return
+    editData(d => { d.会议决议[g].条目.splice(i, 1); if (!d.会议决议[g].条目.length) d.会议决议[g].条目.push(''); return d }) }
   function removeTopic(g) {
     if (window.confirm('删除这个议题及其中全部条目？'))
       editData(d => { d.会议决议.splice(g, 1); if (!d.会议决议.length) d.会议决议.push({ 议题: '', 条目: [''] }); return d })
@@ -302,6 +335,7 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
     editData(d => { const n = i + delta; if (n < 0 || n >= d.会议决议[g].条目.length) return d; ;[d.会议决议[g].条目[i], d.会议决议[g].条目[n]] = [d.会议决议[g].条目[n], d.会议决议[g].条目[i]]; return d })
   }
   function initManual() {
+    focusNext.current = '[data-section=base] input'
     updateMeeting(m => ({
       ...m, status: m.status === 'archived' ? m.status : 'draft',
       minutes: { ...m.minutes, data: defaultMinutesData(m, workspace), sourceStamp:sourceStamp(m), updatedAt: nowIso(), warnings: [] },
@@ -385,18 +419,22 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
   }
   function startItemRewrite(gi, ii, text) { setRewrite({ meetingId:meeting.id, target: 'item', gi, ii, label: `议题 ${cnNum(gi + 1)} · 条目 ${ii + 1}`, text }) }
   const actionSummary = `${(meeting.actionItems || []).length} 条行动事项`
-  return D({ className: 'mw-page mw-scroll' }, [
-    D({ key: 'head', className: 'mw-page-head' }, [
-      D({ key: 'l' }, [h('h1', { key: 't', className: 'mw-page-title' }, '正式会议纪要'), h('p', { key: 's', className: 'mw-page-sub' }, '左栏是原始依据，右栏是独立保存的正式草稿。采用 AI 新稿时会自动保存旧稿。')]),
-      D({ key: 'r', className: 'mw-grow mw-row mw-row-wrap', style: { justifyContent: 'flex-end' } }, [
-        h(Button, { key: 'save', onClick: onSaveNow }, [h(Icon, { key: 'i', name: 'save', size: 13 }), '立即保存']),
-        h(Button, { key: 'gen', tone: data ? '' : 'primary', busy: busy === 'ai', onClick: generate }, [h(Icon, { key: 'i', name: 'sparkles', size: 13 }), data ? 'AI 重新生成' : 'AI 生成正式纪要']),
-        data ? h(Button, { key: 'hist', onClick: () => setHistoryOpen(true) }, [h(Icon, { key: 'i', name: 'clock', size: 13 }), '历史版本']) : null,
-        data ? h(Button, { key: 'prev', onClick: () => setPreviewOpen(true) }, [h(Icon, { key: 'i', name: 'eye', size: 13 }), '预览']) : null,
-        h(Button, { key: 'final', tone: data ? 'primary' : '', onClick: finalize, disabled: !data }, [h(Icon, { key: 'i', name: 'check', size: 13 }), '确认定稿']),
-        h(Button, { key: 'export', onClick: () => setExportOpen(true), disabled: !data || busy === 'ai' }, [h(Icon, { key: 'i', name: 'download', size: 13 }), '导出 Word']),
-      ]),
-    ]),
+  return D({ ref: shell, className: 'mw-minutes', onKeyDown: e => {
+    if (e.key === 'Escape' && narrow && sourceOpen) setSourceChoice(false)
+  } }, [
+    D({ key: 'head', className: 'mw-minutes-bar' },
+      Btn({ type: 'button', className: 'mw-toolbtn', 'aria-pressed': sourceOpen,
+        onClick: () => setSourceChoice(!sourceOpen) }, h(Icon, { name: 'panel' }), '原始记录'),
+      Span({ className: 'mw-grow' }),
+      data && h(Fragment, null,
+        h(Button, { size: 'sm', tone: 'ghost', onClick: generate, busy: busy === 'ai' }, h(Icon, { name: 'sparkles' }), 'AI 重新生成'),
+        h(IconButton, { icon: 'save', title: '保存版本', onClick: saveVersion }),
+        h(IconButton, { icon: 'clock', title: '历史版本与对比', onClick: () => setHistoryOpen(true) }),
+        Span({ className: 'mw-toolsep' }),
+        h(Button, { size: 'sm', tone: 'ghost', onClick: () => setPreviewOpen(true) }, h(Icon, { name: 'eye' }), '预览'),
+        h(Button, { size: 'sm', tone: final ? 'ghost' : 'primary', onClick: finalize, disabled: !!busy }, final ? '重新定稿' : '确认定稿'),
+        h(Button, { size: 'sm', tone: final ? 'primary' : '', onClick: () => setExportOpen(true), disabled: !!busy },
+          h(Icon, { name: 'download' }), '导出 Word'))),
     busy === 'ai' ? h(Notice, { key: 'busy', style: { marginBottom: 8 } }, [h('span', { key: 's', className: 'mw-spinner', style: { marginRight: 6 } }), 'AI 正在整理纪要与核查结构；原始会议记录、已有草稿备份和所有个人事项不受影响。']) : null,
     error ? h(Notice, { key: 'error', tone: 'error', style: { marginBottom: 8 } }, [h('div', { key: 'm' }, error), h(Button, { key: 'r', size: 'sm', onClick: generate, style: { marginTop: 5 }, disabled: busy === 'ai' }, '重试 AI 生成')]) : null,
     notice ? h(Notice, { key: 'notice', style: { marginBottom: 8 } }, notice) : null,
@@ -417,14 +455,17 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
       h('div', { key: 't', className: 'mw-bold' }, '上次生成留下的待核对提示（不会写入 Word 正文）'),
       ...meeting.minutes.warnings.map((w, i) => h('div', { key: i }, '• ' + w)),
     ]) : null,
-    D({ key: 'grid', className: 'mw-minutes-layout', style: { display: 'grid', gridTemplateColumns: stackColumns ? 'minmax(0,1fr)' : 'minmax(270px,.70fr) minmax(0,1.30fr)', gap: 14, alignItems: 'start' } }, [
-      D({ key: 'left', className: 'mw-panel mw-panel-pad', style: { position: stackColumns ? 'static' : 'sticky', top: 0, maxHeight: stackColumns ? 'none' : '72vh', overflow: 'auto' } }, [
-        D({ key: 'h', className: 'mw-row', style: { marginBottom: 8 } }, [h('strong', { key: 't' }, '原始会议记录'), h('span', { key: 's', className: 'mw-grow' }), h(Button, { key: 'r', size: 'sm', tone: 'ghost', onClick: () => onSwitchTab && onSwitchTab('record') }, '去编辑')]),
+    D({ key: 'grid', className: 'mw-minutes-layout' }, [
+      sourceOpen && narrow && Btn({ key: 'mask', className: 'mw-drawer-mask', 'aria-label': '关闭原始记录', onClick: () => setSourceChoice(false) }),
+      sourceOpen && D({ key: 'left', className: 'mw-source mw-scroll' }, [
+        D({ key: 'h', className: 'mw-row mw-source-title' }, h('strong', null, '原始会议记录'), Span({ className: 'mw-grow' }),
+          h(Button, { size: 'sm', tone: 'ghost', onClick: () => onSwitchTab('record') }, h(Icon, { name: 'edit' }), '编辑'),
+          h(IconButton, { icon: 'close', title: '收起原始记录', onClick: () => setSourceChoice(false) })),
         D({ key: 'meta', className: 'mw-xs mw-muted', style: { marginBottom: 8 } }, `${meeting.record.plainText ? meeting.record.plainText.length : 0} 字 · ${(meeting.annotations || []).length} 条标注 · ${actionSummary}`),
-        meeting.record.plainText ? h('pre', { key: 't', className: 'mw-pre', style: { whiteSpace: 'pre-wrap', fontSize: 12, lineHeight: 1.8 } }, meeting.record.plainText) : h('div', { key: 'e', className: 'mw-empty-inline' }, '原始会议记录为空。可以返回“会议记录”开始记录。'),
+        meeting.record.plainText ? h('pre', { key: 't', className: 'mw-pre', style: { whiteSpace: 'pre-wrap', fontSize: 14, lineHeight: 1.85 } }, meeting.record.plainText) : h('div', { key: 'e', className: 'mw-empty-inline' }, '原始会议记录为空。可以返回“会议记录”开始记录。'),
         D({ key: 'ann', className: 'mw-section' }, [
           D({ key: 'at', className: 'mw-section-title' }, '人工标注依据'),
-          ...(meeting.annotations || []).slice(0, 30).map(a => D({ key: a.id, className: 'mw-row', style: { alignItems: 'flex-start', marginTop: 3 } }, [
+          ...(meeting.annotations || []).map(a => D({ key: a.id, className: 'mw-row', style: { alignItems: 'flex-start', marginTop: 3 } }, [
             h(Badge, { key: 'b', tone: ANN_META[a.type]?.tone || 'gray' }, ANN_META[a.type]?.short || a.type),
             h('span', { key: 'q', className: 'mw-small', style: { whiteSpace: 'normal' } }, clipText(a.quote, 100)),
           ])),
@@ -432,13 +473,19 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
         ]),
         D({ key: 'priv', className: 'mw-xs mw-muted', style: { marginTop: 12, lineHeight: 1.7, paddingTop: 8, borderTop: '1px solid var(--dsw-alias-border-l1)' } }, '隐私隔离：生成纪要时排除个人跟进原文。若标注无法定位或出现重复，请先在记录中核对。'),
       ]),
-      D({ key: 'right' }, data ? [
-        D({ key: 'top', className: 'mw-row mw-row-wrap', style: { marginBottom: 6 } }, [
-          h('span', { key: 's', className: 'mw-xs mw-muted' }, `草稿更新：${fmtDateTime(meeting.minutes.updatedAt) || '尚未保存'}${meeting.minutes.generatedBy ? ` · ${meeting.minutes.generatedBy.provider}/${meeting.minutes.generatedBy.model}` : ''}`),
-          h('span', { key: 'sp', className: 'mw-grow' }),
-          h(Button, { key: 'sync', size: 'sm', onClick: syncBasics, title: '把会议信息中的名称、时间、地点、主题和实际参会人员同步过来' }, '同步会议信息'),
-        ]),
-        D({ key: 'base', className: 'mw-panel mw-panel-pad' }, [
+      D({ key: 'right', className: 'mw-draft' },
+        data && D({ className: 'mw-sections', role: 'navigation', 'aria-label': '纪要章节' },
+          ...[['base', '基本信息'], ['res', '会议决议'], ['pub', '发布信息'], ['act', '行动事项']].map(([id, label]) =>
+            Btn({ key: id, type: 'button', className: 'mw-toolbtn', 'aria-current': section === id ? 'location' : undefined,
+              onClick: () => jumpTo(id) }, label))),
+        D({ ref: draft, className: 'mw-draft-scroll mw-scroll', onScroll: trackSection }, data ? [
+        D({ key: 'base', 'data-section': 'base', tabIndex: -1 }, [
+          D({ key: 'top', className: 'mw-row mw-row-wrap mw-doc-heading' },
+            h('strong', null, '基本信息'),
+            h(Badge, { tone: final ? 'green' : 'gray' }, final ? '已定稿' : revisedAfterFinal ? '修订稿' : '草稿'),
+            Span({ className: 'mw-grow mw-small mw-muted mw-ellipsis', title: meeting.minutes.generatedBy?.model },
+              [fmtDateTime(meeting.minutes.updatedAt), meeting.minutes.generatedBy?.model].filter(Boolean).join(' · ')),
+          h(Button, { key: 'sync', size: 'sm', onClick: syncBasics, title: '把会议信息中的名称、时间、地点、主题和实际参会人员同步过来' }, '同步会议信息')),
           D({ key: 'g2', className: 'mw-grid2' }, [
             h(Field, { key: 'name', label: '会议名称（完整标题）' }, h('input', { className: 'mw-input', value: data.会议名称 || '', onChange: e => setField('会议名称', e.target.value), placeholder: '使用最终确认的完整标题，不要重复加“会议纪要”' })),
             h(Field, { key: 'time', label: '会议时间' }, h('input', { className: 'mw-input', value: data.会议时间 || '', onChange: e => setField('会议时间', e.target.value) })),
@@ -447,33 +494,33 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
             h(Field, { key: 'loc', label: '会议地点' }, h('input', { className: 'mw-input', value: data.会议地点 || '', onChange: e => setField('会议地点', e.target.value) })),
             h(Field, { key: 'theme', label: '会议主题' }, h('input', { className: 'mw-input', value: data.会议主题 || '', onChange: e => setField('会议主题', e.target.value) })),
           ]),
-          h(Field, { key: 'people', label: '参会人员（每行一个分组，顺序即输出顺序）', hint: '正式纪要使用实际参会人员；允许按公司习惯不显示部门。' }, h('textarea', { className: 'mw-textarea', rows: 4, value: (data.参会人员 || []).join('\n'), onChange: e => setField('参会人员', e.target.value.split(/\n/)) })),
+          h(Field, { key: 'people', label: '参会人员', hint: '每行一个分组，按填写顺序输出。', style: { marginTop: 12 } }, h('textarea', { className: 'mw-textarea', rows: 4, value: (data.参会人员 || []).join('\n'), onChange: e => setField('参会人员', e.target.value.split(/\n/)) })),
         ]),
-        D({ key: 'res', className: 'mw-panel mw-panel-pad', style: { marginTop: 10 } }, [
-          D({ key: 'h', className: 'mw-row', style: { marginBottom: 6 } }, [h('strong', { key: 't' }, '会议决议'), h('span', { key: 's', className: 'mw-xs mw-muted' }, '编号由程序生成'), h('span', { key: 'sp', className: 'mw-grow' }), h(Button, { key: 'add', size: 'sm', onClick: addTopic }, '+ 添加议题')]),
+        D({ key: 'res', 'data-section': 'res', tabIndex: -1 }, [
+          D({ key: 'h', className: 'mw-row mw-row-wrap', style: { marginBottom: 6 } }, [h('strong', { key: 't' }, '会议决议'), h('span', { key: 's', className: 'mw-xs mw-muted' }, '自动编号'), h('span', { key: 'sp', className: 'mw-grow' }), h(Button, { key: 'add', size: 'sm', onClick: addTopic }, '+ 添加议题')]),
           h(Field, { key: 'summary', label: '决议概述' }, [
             h('textarea', { key: 'i', className: 'mw-textarea', rows: 2, value: data.决议概述 || '', onChange: e => setField('决议概述', e.target.value) }),
             h('button', { key: 'ai', type: 'button', className: 'mw-btn mw-btn-ghost mw-btn-sm', style: { alignSelf: 'flex-start' }, onClick: () => setRewrite({ meetingId:meeting.id, target: 'summary', label: '决议概述', text: data.决议概述 || '（空，请基于会议记录撰写）' }) }, [h(Icon, { key: 'x', name: 'sparkles', size: 12 }), 'AI 润色此段']),
           ]),
-          D({ key: 'groups', style: { marginTop: 8 } }, (data.会议决议 || []).map((group, gi) => D({ key: gi, className: 'mw-item-card' }, [
+          D({ key: 'groups', className: 'mw-topics', style: { marginTop: 8 } }, (data.会议决议 || []).map((group, gi) => D({ key: gi, className: 'mw-topic' }, [
             D({ key: 'gh', className: 'mw-item-head' }, [
               h('strong', { key: 'n', style: { minWidth: 30 } }, `${cnNum(gi + 1)}、`),
-              h('input', { key: 't', className: 'mw-input mw-grow', value: group.议题 || '', placeholder: '一级议题名称', onChange: e => editData(d => { d.会议决议[gi].议题 = e.target.value; return d }) }),
+              h('input', { key: 't', className: 'mw-input mw-grow', value: group.议题 || '', 'aria-label': `议题 ${gi + 1} 名称`, placeholder: '一级议题名称', onChange: e => editData(d => { d.会议决议[gi].议题 = e.target.value; return d }) }),
               h(Button,{key:'polish',size:'sm',disabled:!group.条目.some(t=>t.trim()),onClick:()=>setRewrite({
                 meetingId:meeting.id,target:'group',gi,label:group.议题,mode:'custom',
                 instruction:'只润色当前议题。每条一行，保持条数、原意、专业名称、数据和决策力度，不加标题或序号。',
                 text:group.条目.filter(t=>t.trim()).join('\n')
               })},'润色本议题'),
-              h(IconButton, { key: 'up', icon: 'chevronLeft', size: 12, title: '上移议题', disabled: gi === 0, onClick: () => moveTopic(gi, -1) }),
-              h(IconButton, { key: 'dn', icon: 'chevronRight', size: 12, title: '下移议题', disabled: gi === data.会议决议.length - 1, onClick: () => moveTopic(gi, 1) }),
+              h(IconButton, { key: 'up', icon: 'chevronUp', size: 15, title: '上移议题', disabled: gi === 0, onClick: () => moveTopic(gi, -1) }),
+              h(IconButton, { key: 'dn', icon: 'chevronDown', size: 15, title: '下移议题', disabled: gi === data.会议决议.length - 1, onClick: () => moveTopic(gi, 1) }),
               h(IconButton, { key: 'del', icon: 'trash', size: 13, title: '删除议题', onClick: () => removeTopic(gi) }),
             ]),
-            (group.条目 || []).map((item, ii) => D({ key: ii, className: 'mw-row', style: { alignItems: 'flex-start', marginTop: 5 } }, [
+            (group.条目 || []).map((item, ii) => D({ key: ii, className: 'mw-resolution' }, [
               h('span', { key: 'n', className: 'mw-small mw-muted', style: { minWidth: 20, paddingTop: 6 } }, `${ii + 1}.`),
-              h('textarea', { key: 'i', className: 'mw-textarea', rows: Math.max(1, Math.ceil((item || '').length / 45)), value: item || '', placeholder: '具体条目；不要手写编号', onChange: e => setResolution(gi, ii, e.target.value) }),
+              h('textarea', { key: 'i', className: 'mw-textarea', rows: 2, 'aria-label': `议题 ${gi + 1} 条目 ${ii + 1}`, value: item || '', placeholder: '具体条目；不要手写编号', onChange: e => setResolution(gi, ii, e.target.value) }),
               D({ key: 'ops', className: 'mw-row mw-gap4' }, [
-                h(IconButton, { key: 'up', icon: 'chevronLeft', size: 11, title: '上移条目', disabled: ii === 0, onClick: () => moveItem(gi, ii, -1) }),
-                h(IconButton, { key: 'dn', icon: 'chevronRight', size: 11, title: '下移条目', disabled: ii === group.条目.length - 1, onClick: () => moveItem(gi, ii, 1) }),
+                h(IconButton, { key: 'up', icon: 'chevronUp', size: 15, title: '上移条目', disabled: ii === 0, onClick: () => moveItem(gi, ii, -1) }),
+                h(IconButton, { key: 'dn', icon: 'chevronDown', size: 15, title: '下移条目', disabled: ii === group.条目.length - 1, onClick: () => moveItem(gi, ii, 1) }),
                 h(IconButton, { key: 'ai', icon: 'sparkles', size: 12, title: 'AI 局部修改此条', onClick: () => startItemRewrite(gi, ii, item || '（空，请基于会议记录撰写）') }),
                 h(IconButton, { key: 'del', icon: 'trash', size: 12, title: '删除条目', onClick: () => removeItem(gi, ii) }),
               ]),
@@ -481,7 +528,7 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
             h(Button, { key: 'add', size: 'sm', onClick: () => addItem(gi), style: { marginTop: 5 } }, '+ 添加条目'),
           ]))),
         ]),
-        D({ key: 'pub', className: 'mw-panel mw-panel-pad', style: { marginTop: 10 } }, [
+        D({ key: 'pub', 'data-section': 'pub', tabIndex: -1 }, [
           D({ key: 'h', className: 'mw-section-title' }, '发布信息'),
           D({ key: 'g1', className: 'mw-grid3' }, [
             h(Field, { key: 'to', label: '主送' }, h('input', { className: 'mw-input', value: data.主送 || '', onChange: e => setField('主送', e.target.value) })),
@@ -494,20 +541,14 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
           ]),
           h('div', { key: 'hint', className: 'mw-xs mw-muted', style: { marginTop: 8, lineHeight: 1.6 } }, '默认值来自设置；修改这里只影响当前纪要，不会改动设置，也不会修改已经生成的历史纪要。'),
         ]),
-        D({ key: 'act', className: 'mw-panel mw-panel-pad', style: { marginTop: 10 } }, [
+        D({ key: 'act', 'data-section': 'act', tabIndex: -1 }, [
           D({ key: 'h', className: 'mw-section-title' }, ['行动事项表', h('span', { key: 'c', className: 'mw-xs mw-muted' }, `${meeting.actionItems.length} 条 · 将自动写入 Word 表格`)]),
           h(ActionItemsEditor, { key: 'ed', meeting, updateMeeting, workspace, onLocate: undefined, notify, onFlush }),
         ]),
-        D({ key: 'tail', className: 'mw-row mw-row-wrap', style: { marginTop: 12 } }, [
-          h(Button, { key: 'save', onClick: saveVersion }, [h(Icon, { key: 'i', name: 'save', size: 13 }), '保存版本']),
-          h(Button, { key: 'hist', onClick: () => setHistoryOpen(true) }, '历史版本 / 对比'),
-          h(Button, { key: 'final', onClick: finalize }, '确认定稿'),
-          h(Button, { key: 'export', onClick: () => setExportOpen(true), tone: 'primary' }, [h(Icon, { key: 'i', name: 'download', size: 13 }), '导出前检查并导出 Word']),
-        ]),
-      ] : h(EmptyState, { key: 'empty', title: '尚无正式会议纪要', children: '可以手动建立一份空白纪要逐项编辑，或让 DSH 已配置的 AI 先整理一份结构化草稿。原始会议记录会始终独立保存。', action: h('div', { key: 'btns', className: 'mw-row mw-row-wrap', style: { justifyContent: 'center' } }, [
-        h(Button, { key: 'gen', tone: 'primary', onClick: generate, busy: busy === 'ai' }, [h(Icon, { key: 'i', name: 'sparkles', size: 13 }), 'AI 生成正式纪要']),
-        h(Button, { key: 'manual', onClick: initManual }, '手动创建空白纪要'),
-      ]) }),
+      ] : h(EmptyState, { key: 'empty', title: '创建会议纪要', children: '可从原始记录生成草稿，核对后再采用。也可以手动编写。', action: h('div', { key: 'btns', className: 'mw-row mw-row-wrap', style: { justifyContent: 'center' } }, [
+        h(Button, { key: 'gen', tone: 'primary', onClick: generate, busy: busy === 'ai' }, [h(Icon, { key: 'i', name: 'sparkles', size: 13 }), 'AI 生成草稿']),
+        h(Button, { key: 'manual', onClick: initManual }, '手动编写'),
+      ]) })),
     ),
       ]),
     historyOpen ? h(MinutesVersionModal, { key: 'hist', meeting, workspace, updateMeeting, onClose: () => setHistoryOpen(false), notify }) : null,

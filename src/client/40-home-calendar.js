@@ -1,144 +1,236 @@
 function MeetingInlineRow({ meeting, onOpen, showDate = true }) {
-  return D({ className: 'mw-home-row', role: 'button', tabIndex: 0, onClick: () => onOpen && onOpen(meeting.id, meeting._openTab), onKeyDown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen && onOpen(meeting.id, meeting._openTab) } } }, [
-    showDate ? D({ key: 'd', className: 'mw-dateblock' }, [
-      h('b', { key: 'd' }, meeting.date ? meeting.date.slice(8, 10) : '—'),
-      h('span', { key: 'm' }, meeting.date ? `${Number(meeting.date.slice(5, 7))}月 ${meeting.date <= localDateStr() ? '已到' : '待到'}` : '待定'),
-    ]) : h(Icon, { key: 'i', name: 'calendar', size: 16 }),
-    D({ key: 'm', className: 'mw-list-main' }, [
-      D({ key: 't', className: 'mw-list-title' }, meeting.title || '未命名会议'),
-      D({ key: 's', className: 'mw-list-sub' }, `${fmtDateCN(meeting.date, true)} · ${fmtTimeLabel(meeting)}${meeting.location ? ' · ' + meeting.location : ''}`),
-    ]),
-    h(StatusBadge, { key: 's', status: meeting.status }),
-  ])
+  const { date, title, location, status } = meeting
+  const subtitle = showDate ? fmtTimeLabel(meeting) : meeting.endTime ? '至 ' + meeting.endTime : ''
+  return Btn({ type: 'button', className: 'mw-home-row', onClick: () => onOpen(meeting.id), title },
+    Span({ className: 'mw-dateblock' }, showDate ? fmtShortDate(date) : meeting.startTime || (meeting.allDay ? '全天' : '待定')),
+    Span({ className: 'mw-list-main' },
+      Span({ className: 'mw-list-title' }, title || '未命名会议'),
+      Span({ className: 'mw-list-sub' }, [subtitle, location].filter(Boolean).join(' · '))),
+    h(StatusBadge, { status }), h(Icon, { name: 'chevronRight', size: 14 }))
 }
 
 function HomeView({ meetings, followUps, onOpenMeeting, onGo, onNewMeeting, onCompleteFollowUp, today }) {
-  const live = meetings.filter(m => !m.deletedAt)
-  const todayList = live.filter(m => m.date === today && m.status !== 'archived').sort(compareMeetingStart)
-  const upcoming = live.filter(m => m.date > today && m.status !== 'archived').sort(compareMeetingStart).slice(0, 6)
-  const pending = live.filter(m => m.date && m.date <= today && m.status !== 'archived' && m.status !== 'finalized').sort((a, b) => compareMeetingStart(b, a)).slice(0, 8)
-  const pendingFollow = followUps.filter(f => !f.completed).sort((a, b) => {
-    const ax = a.remindAt || '9999'
-    const bx = b.remindAt || '9999'
-    return ax.localeCompare(bx) || a.createdAt.localeCompare(b.createdAt)
-  }).slice(0, 8)
-
-  function openWhere(id, tab) {
-    const meeting = meetings.find(m => m.id === id)
-    if (!meeting) return
-    onOpenMeeting(id, tab || (meeting.status === 'upcoming' && meeting.date > today ? 'info' : (meeting.hasMinutes ? 'minutes' : 'record')))
+  const [selection, setSelection] = useState(null)
+  const day = selection || today
+  const date = new Date(day + 'T12:00:00')
+  const offset = (date.getDay() + 6) % 7
+  const relativeDay = n => localDateStr(new Date(date.getFullYear(), date.getMonth(), date.getDate() + n))
+  const live = meetings.filter(m => !m.deletedAt && m.status !== 'archived').sort(compareMeetingStart)
+  const days = new Map()
+  for (const m of live) {
+    if (!days.has(m.date)) days.set(m.date, [])
+    days.get(m.date).push(m)
   }
-  return D({ className: 'mw-page mw-scroll' }, [
-    D({ key: 'head', className: 'mw-page-head' }, [
-      D({ key: 'left' }, [
-        h('h1', { key: 't', className: 'mw-page-title' }, '会议工作台'),
-        h('p', { key: 's', className: 'mw-page-sub' }, `${fmtDateCN(today, true)} · 记录、整理、跟进，在同一处完成`),
-      ]),
-      D({ key: 'right', className: 'mw-grow mw-row mw-row-wrap', style: { justifyContent: 'flex-end' } }, [
-        h(Button, { key: 'new', tone: 'primary', onClick: onNewMeeting }, [h(Icon, { key: 'i', name: 'plus', size: 14 }), '新建会议']),
-        h(Button, { key: 'rec', onClick: () => onGo('record-quick') }, [h(Icon, { key: 'i', name: 'edit', size: 14 }), '快速开始记录']),
-        h(Button, { key: 'import', onClick: () => onGo('import') }, [h(Icon, { key: 'i', name: 'import', size: 14 }), '从 Coremail 导入']),
-      ]),
-    ]),
-    D({ key: 'grid', className: 'mw-home-grid' }, [
-      D({ key: 'left', className: 'mw-home-stack' }, [
-        D({ key: 'today', className: 'mw-panel mw-home-panel' }, [
-          D({ key: 'h', className: 'mw-home-head' }, [h('h3', { key: 't' }, '今日会议'), h('span', { key: 'c', className: 'mw-xs mw-muted' }, `${todayList.length} 场`)]),
-          todayList.length ? todayList.map(m => h(MeetingInlineRow, { key: m.id, meeting: m, onOpen: openWhere })) : h(EmptyState, { title: '今天暂时没有会议' }, '可以手动新建会议，或从 Coremail 导入已安排的行程。', h('div', { key: 'a', style: { marginTop: 8 } }, h(Button, { tone: 'primary', onClick: onNewMeeting }, '新建今日会议'))),
-        ]),
-        D({ key: 'upcoming', className: 'mw-panel mw-home-panel' }, [
-          D({ key: 'h', className: 'mw-home-head' }, [h('h3', { key: 't' }, '即将召开'), h('button', { key: 'all', type: 'button', className: 'mw-btn mw-btn-ghost mw-btn-sm', onClick: () => onGo('meetings') }, '查看会议管理')]),
-          upcoming.length ? upcoming.map(m => h(MeetingInlineRow, { key: m.id, meeting: m, onOpen: openWhere })) : h('div', { className: 'mw-empty-inline' }, '近期没有已纳入工作台的会议。'),
-        ]),
-        D({ key: 'pending', className: 'mw-panel mw-home-panel' }, [
-          D({ key: 'h', className: 'mw-home-head' }, [h('h3', { key: 't' }, '待整理纪要'), h('span', { key: 'c', className: 'mw-xs mw-muted' }, `${pending.length} 场`)]),
-          pending.length ? pending.map(m => h(MeetingInlineRow, { key: m.id, meeting: { ...m, _openTab: m.hasMinutes ? 'minutes' : 'record' }, onOpen: openWhere })) : h('div', { className: 'mw-empty-inline' }, '已召开的会议都已定稿或归档。'),
-        ]),
-      ]),
-      D({ key: 'right', className: 'mw-home-stack' }, [
-        D({ key: 'follow', className: 'mw-panel mw-home-panel' }, [
-          D({ key: 'h', className: 'mw-home-head' }, [h('h3', { key: 't' }, '我的待跟进'), h('button', { key: 'all', type: 'button', className: 'mw-btn mw-btn-ghost mw-btn-sm', onClick: () => onGo('followups') }, '查看全部')]),
-          pendingFollow.length ? pendingFollow.map(f => {
-            const state = formatReminderState(f.remindAt, f.completed)
-            return D({ key: f.id, className: 'mw-home-row' }, [
-              h('input', { key: 'c', type: 'checkbox', checked: false, title: '标记为已完成', onChange: () => onCompleteFollowUp(f) }),
-              D({ key: 'm', className: 'mw-list-main' }, [
-                D({ key: 't', className: 'mw-list-title', title: f.title }, f.title || '未命名跟进事项'),
-                D({ key: 's', className: 'mw-list-sub' }, `${f.meetingTitle || '未关联会议'}${state.text ? ' · ' + state.text : ' · 未设提醒'}`),
-              ]),
-              state.label ? h(Badge, { key: 'b', tone: state.tone }, state.label) : null,
-            ])
-          }) : h(EmptyState, { title: '没有待处理的个人跟进事项' }, '会议记录中选中一段话，点击「需跟进事项」即可加入这里。'),
-        ]),
-        D({ key: 'quick', className: 'mw-panel mw-home-panel' }, [
-          D({ key: 'h', className: 'mw-home-head' }, h('h3', null, '快捷操作')),
-          D({ key: 'b', className: 'mw-quickbar' }, [
-            h(Button, { key: 'n', onClick: onNewMeeting }, [h(Icon, { key: 'i', name: 'plus' }), '新建会议']),
-            h(Button, { key: 'i', onClick: () => onGo('import') }, [h(Icon, { key: 'i', name: 'import' }), '从 Coremail 导入']),
-            h(Button, { key: 'r', onClick: () => onGo('record-quick') }, [h(Icon, { key: 'i', name: 'edit' }), '快速开始记录']),
-            h(Button, { key: 'h', onClick: () => onGo('meetings') }, [h(Icon, { key: 'i', name: 'list' }), '历史会议']),
-            h(Button, { key: 'f', onClick: () => onGo('followups') }, [h(Icon, { key: 'i', name: 'followup' }), '我的跟进']),
-          ]),
-          h('div', { key: 'hint', className: 'mw-xs mw-muted', style: { marginTop: 10, lineHeight: 1.7 } }, '模型辅助不会自动写入任何结论。所有 AI 结果都要经你确认；原始会议记录始终单独保留。'),
-        ]),
-      ]),
-    ]),
-  ])
+  const agenda = days.get(day) || []
+  const upcoming = live.filter(m => m.date > today)
+  const currentTime = localDateTimeStr().slice(11)
+  const pending = live.filter(m => m.date && m.date <= today && m.status !== 'finalized' &&
+    (m.date < today || m.status !== 'upcoming' || (m.endTime && m.endTime <= currentTime))).reverse()
+  const tasks = followUps.filter(f => !f.completed)
+  function rows(list, showDate = true) {
+    return list.map(m => h(MeetingInlineRow, {
+      key: m.id, meeting: m, showDate,
+      onOpen: id => onOpenMeeting(id, m.status === 'upcoming' && m.date > today ? 'info' : m.hasMinutes ? 'minutes' : 'record'),
+    }))
+  }
+  function heading(icon, title, count, action) {
+    return D({ className: 'mw-home-head' }, h(Icon, { name: icon, size: 18 }), h('h3', null, title),
+      Span({ className: 'mw-count' }, count), Span({ className: 'mw-grow' }), action)
+  }
+  function link(label, page) {
+    return h(Button, { tone: 'ghost', size: 'sm', onClick: () => onGo(page) }, label, h(Icon, { name: 'chevronRight', size: 13 }))
+  }
+  return D({ className: 'mw-page mw-scroll' }, D({ className: 'mw-dashboard' },
+    D({ className: 'mw-page-head' },
+      D({ className: 'mw-grow' }, h('h1', { className: 'mw-page-title' }, '会议概览'),
+        P({ className: 'mw-page-sub' }, fmtDateCN(today, true))),
+      D({ className: 'mw-row' },
+        h(Button, { onClick: () => onGo('import') }, h(Icon, { name: 'import' }), '导入日程'),
+        h(Button, { tone: 'primary', onClick: () => onGo('record-quick') }, h(Icon, { name: 'edit' }), '快速记录'))),
+    D({ className: 'mw-home-grid' },
+      D({ className: 'mw-home-stack' },
+        D({ className: 'mw-panel mw-home-panel' },
+          heading('calendar', day === today ? '今日会议' : fmtShortDate(day) + ' 会议', agenda.length,
+            D({ className: 'mw-row mw-gap4' },
+              h(IconButton, { icon: 'chevronLeft', label: '上一周', onClick: () => setSelection(relativeDay(-7)) }),
+              h(Button, { size: 'sm', onClick: () => setSelection(null), disabled: day === today }, '今天'),
+              h(IconButton, { icon: 'chevronRight', label: '下一周', onClick: () => setSelection(relativeDay(7)) }))),
+          D({ className: 'mw-week' }, Array.from('一二三四五六日', (label, i) => {
+            const key = relativeDay(i - offset)
+            const count = days.get(key)?.length || 0
+            return Btn({ key, type: 'button', 'aria-pressed': key === day, 'aria-current': key === today ? 'date' : undefined,
+              title: fmtDateCN(key, true) + ' · ' + count + ' 场会议', onClick: () => setSelection(key) },
+              Span(null, '周' + label), h('b', null, Number(key.slice(-2))), h('i', { hidden: !count }))
+          })),
+          agenda.length ? rows(agenda, false) : D({ className: 'mw-agenda-empty' },
+            Span({ className: 'mw-empty-icon' }, h(Icon, { name: 'calendar', size: 26 })),
+            h('strong', null, day === today ? '今天暂无会议' : '当天暂无会议'),
+            h(Button, { tone: 'ghost', onClick: () => onNewMeeting(day) }, h(Icon, { name: 'plus' }), '安排会议'))),
+        D({ className: 'mw-panel mw-home-panel' },
+          heading('clock', '即将召开', upcoming.length, link('全部会议', 'meetings')),
+          upcoming.length ? rows(upcoming.slice(0, 6)) : D({ className: 'mw-empty-inline' }, '暂无后续会议安排'))),
+      D({ className: 'mw-home-stack' },
+        D({ className: 'mw-panel mw-home-panel' },
+          heading('followup', '我的待跟进', tasks.length, link('查看全部', 'followups')),
+          tasks.length ? tasks.slice(0, 8).map(f => {
+            return D({ key: f.id, className: 'mw-home-row' },
+              Inp({ type: 'checkbox', checked: false, 'aria-label': '完成跟进 ' + f.title, onChange: () => onCompleteFollowUp(f) }),
+              Btn({ type: 'button', className: 'mw-list-main', title: f.title, onClick: () => f.meetingId ?
+                onOpenMeeting(f.meetingId, f.sourceAnnotationId ? 'record' : 'followups') : onGo('followups') },
+                Span({ className: 'mw-list-title' }, f.title || '未命名跟进事项'),
+                Span({ className: 'mw-list-sub' }, f.meetingTitle || '未命名会议')))
+          }) : D({ className: 'mw-empty-inline' }, '暂无待跟进事项。在记录中选中文字，标记为「需跟进事项」即可添加。')),
+        h(PendingMinutes, { pending, heading, rows })))))
 }
 
-function CalendarView({ meetings, onOpenMeeting }) {
-  const now = new Date()
-  const [cursor, setCursor] = useState(new Date(now.getFullYear(), now.getMonth(), 1))
-  const [selectedDay, setSelectedDay] = useState(localDateStr())
-  const live = meetings.filter(m => !m.deletedAt)
-  const year = cursor.getFullYear()
-  const month = cursor.getMonth()
-  const first = new Date(year, month, 1)
-  const startOffset = (first.getDay() + 6) % 7
-  const start = new Date(year, month, 1 - startOffset)
-  const cells = Array.from({ length: 42 }, (_, i) => {
-    const date = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i)
-    return { date, key: localDateStr(date), inMonth: date.getMonth() === month }
-  })
-  const byDate = new Map()
-  for (const m of live) {
-    if (!m.date) continue
-    if (!byDate.has(m.date)) byDate.set(m.date, [])
-    byDate.get(m.date).push(m)
+function PendingMinutes({ pending, heading, rows }) {
+  const [expanded, setExpanded] = useState(false)
+  return D({ className: 'mw-panel mw-home-panel' },
+    heading('edit', '待整理纪要', pending.length, pending.length > 8 &&
+      h(Button, { tone: 'ghost', size: 'sm', onClick: () => setExpanded(!expanded) }, expanded ? '收起' : '展开全部')),
+    pending.length ? rows(expanded ? pending : pending.slice(0, 8)) : D({ className: 'mw-empty-inline' }, '暂无待整理的纪要'))
+}
+
+function calendarMonth(date, delta) {
+  const year = date.getFullYear(), month = date.getMonth() + delta
+  const last = new Date(year, month + 1, 0).getDate()
+  return new Date(year, month, Math.min(date.getDate(), last))
+}
+
+function MonthPicker({ date, onPick }) {
+  const [year, setYear] = useState(null)
+  const wrap = useRef(null)
+  const trigger = useRef(null)
+  const open = year !== null
+  useEffect(() => {
+    if (!open) return
+    const outside = e => { if (!wrap.current?.contains(e.target)) setYear(null) }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('focusin', outside)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('focusin', outside)
+    }
+  }, [open])
+  function close() {
+    setYear(null)
+    trigger.current.focus()
   }
-  for (const list of byDate.values()) list.sort(compareMeetingStart)
-  function shift(n) { setCursor(new Date(year, month + n, 1)) }
-  const dayList = (byDate.get(selectedDay) || []).sort(compareMeetingStart)
-  return D({ className: 'mw-page mw-scroll' }, [
-    D({ key: 'head', className: 'mw-page-head' }, [
-      D({ key: 'l' }, [h('h1', { key: 't', className: 'mw-page-title' }, '会议日历'), h('p', { key: 's', className: 'mw-page-sub' }, '查看已纳入工作台的会议，点击会议进入详情。')]),
-      D({ key: 'r', className: 'mw-grow mw-row', style: { justifyContent: 'flex-end', flexWrap: 'wrap' } }, [
-        h(Button, { key: 'p', onClick: () => shift(-1) }, [h(Icon, { key: 'i', name: 'chevronLeft', size: 13 }), '上个月']),
-        h('strong', { key: 'm', style: { fontSize: 15, minWidth: 100, textAlign: 'center' } }, `${year}年${month + 1}月`),
-        h(Button, { key: 'n', onClick: () => shift(1) }, ['下个月', h(Icon, { key: 'i', name: 'chevronRight', size: 13 })]),
-        h(Button, { key: 't', onClick: () => { setCursor(new Date(now.getFullYear(), now.getMonth(), 1)); setSelectedDay(localDateStr()) } }, '回到今天'),
-      ]),
-    ]),
-    D({ key: 'cal', className: 'mw-calendar-grid' }, [
-      ...['周一', '周二', '周三', '周四', '周五', '周六', '周日'].map(w => h('div', { key: w, className: 'mw-cal-weekday' }, w)),
-      ...cells.map(cell => {
-        const dayMeetings = byDate.get(cell.key) || []
-        return D({ key: cell.key, className: `mw-cal-cell ${cell.inMonth ? '' : 'other'} ${cell.key === localDateStr() ? 'today' : ''}`, onClick: () => setSelectedDay(cell.key), role: 'button', tabIndex: 0, onKeyDown: e => { if (e.key === 'Enter') setSelectedDay(cell.key) } }, [
-          D({ key: 'd', className: 'mw-cal-day' }, [h('span', { key: 'n' }, String(cell.date.getDate())), dayMeetings.length ? h('span', { key: 'c' }, `${dayMeetings.length} 场`) : null]),
-          ...dayMeetings.slice(0, 3).map(m => h('button', { key: m.id, type: 'button', className: 'mw-cal-event', title: `${m.title} ${fmtTimeLabel(m)}`, onClick: e => { e.stopPropagation(); onOpenMeeting(m.id) } }, `${m.startTime ? m.startTime + ' ' : ''}${m.title || '未命名会议'}`)),
-          dayMeetings.length > 3 ? h('div', { key: 'more', className: 'mw-xs mw-muted', style: { marginTop: 2 } }, `+${dayMeetings.length - 3} 场`) : null,
-        ])
-      }),
-    ]),
-    D({ key: 'day', className: 'mw-section' }, [
-      D({ key: 'h', className: 'mw-section-title' }, `${fmtDateCN(selectedDay, true)} 的会议`),
-      dayList.length ? D({ key: 'p', className: 'mw-panel mw-list' }, dayList.map(m => D({ key: m.id, className: 'mw-list-row' }, [
-        D({ key: 't', className: 'mw-list-main' }, [D({ key: 'a', className: 'mw-list-title' }, m.title || '未命名会议'), D({ key: 'b', className: 'mw-list-sub' }, `${fmtTimeLabel(m)}${m.location ? ' · ' + m.location : ''}`)]),
-        h(StatusBadge, { key: 's', status: m.status }),
-        h(Button, { key: 'o', size: 'sm', onClick: () => onOpenMeeting(m.id) }, '打开'),
-      ]))) : h('div', { key: 'e', className: 'mw-empty-inline' }, '这一天没有已纳入工作台的会议。'),
-    ]),
-  ])
+  return D({ ref: wrap, className: 'mw-month-picker', onKeyDown: e => {
+    if (open && e.key === 'Escape') { e.stopPropagation(); close() }
+  } },
+    Btn({ type: 'button', ref: trigger, className: 'mw-month-title', 'aria-expanded': open,
+      title: '跳转到月份', onClick: () => setYear(open ? null : date.getFullYear()) },
+      date.getFullYear() + '年' + (date.getMonth() + 1) + '月', h(Icon, { name: 'chevronDown' })),
+    open && D({ className: 'mw-month-popup', role: 'group', 'aria-label': '选择月份' },
+      D({ className: 'mw-row' },
+        h(IconButton, { icon: 'chevronLeft', title: '上一年', disabled: year <= 1000, onClick: () => setYear(year - 1) }),
+        h('strong', { className: 'mw-grow', 'aria-live': 'polite' }, year + '年'),
+        h(IconButton, { icon: 'chevronRight', title: '下一年', disabled: year >= 9999, onClick: () => setYear(year + 1) })),
+      D({ className: 'mw-month-options' }, Array.from({ length: 12 }, (_, i) =>
+        Btn({ key: i, type: 'button', 'aria-pressed': year === date.getFullYear() && i === date.getMonth(),
+          onClick: () => {
+            onPick(calendarMonth(date, (year - date.getFullYear()) * 12 + i - date.getMonth()))
+            close()
+          } }, i + 1 + '月')))))
+}
+
+function CalendarView({ meetings, selectedDay, onSelectDay, onOpenMeeting, onNewMeeting }) {
+  const today = localDateStr()
+  const date = new Date(selectedDay + 'T12:00:00')
+  const year = date.getFullYear(), month = date.getMonth()
+  const offset = (new Date(year, month, 1).getDay() + 6) % 7
+  const eventLimit = 4
+  const weeks = Math.ceil((offset + new Date(year, month + 1, 0).getDate()) / 7)
+  const weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+  const grid = useRef(null)
+  const focusDay = useRef(false)
+  const byDate = useMemo(() => {
+    const map = new Map()
+    for (const m of meetings) {
+      if (m.deletedAt || !m.date) continue
+      if (!map.has(m.date)) map.set(m.date, [])
+      map.get(m.date).push(m)
+    }
+    for (const list of map.values()) list.sort(compareMeetingStart)
+    return map
+  }, [meetings])
+  const agenda = byDate.get(selectedDay) || []
+  const monthCount = [...byDate].reduce((n, [key, list]) => n + (key.slice(0, 7) === selectedDay.slice(0, 7) ? list.length : 0), 0)
+  function select(target, focus = false) {
+    if (target.getFullYear() < 1000 || target.getFullYear() > 9999) return
+    const next = localDateStr(target)
+    focusDay.current = focus && next !== selectedDay
+    onSelectDay(next)
+  }
+  useLayoutEffect(() => {
+    const active = grid.current.querySelector('.mw-cal-day[aria-pressed=true]')
+    if (focusDay.current) active?.focus({ preventScroll: true })
+    active?.parentElement.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    focusDay.current = false
+  }, [selectedDay])
+  function move(e, day) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+    const col = (day.getDay() + 6) % 7
+    const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7, Home: -col, End: 6 - col }[e.key]
+    if (delta !== undefined) {
+      e.preventDefault()
+      select(new Date(day.getFullYear(), day.getMonth(), day.getDate() + delta), true)
+    } else if (e.key === 'PageUp' || e.key === 'PageDown') {
+      e.preventDefault()
+      select(calendarMonth(day, e.key === 'PageUp' ? -1 : 1), true)
+    }
+  }
+  function open(m) {
+    onSelectDay(m.date)
+    onOpenMeeting(m.id)
+  }
+  function cell(i) {
+    const day = new Date(year, month, 1 + i - offset)
+    if (day.getFullYear() < 1000 || day.getFullYear() > 9999) {
+      return D({ key: i, className: 'mw-cal-cell', 'aria-hidden': true })
+    }
+    const key = localDateStr(day)
+    const list = byDate.get(key) || []
+    const selected = key === selectedDay
+    const label = fmtDateCN(key, true) + '，' + list.length + ' 场会议'
+    return D({ key, className: 'mw-cal-cell', 'data-other': day.getMonth() !== month, 'data-selected': selected },
+      Btn({ type: 'button', className: 'mw-cal-day', 'aria-label': label, title: label,
+        'aria-current': key === today ? 'date' : undefined, 'aria-pressed': selected, tabIndex: selected ? 0 : -1,
+        onClick: () => select(day), onKeyDown: e => move(e, day) },
+        Span({ className: 'mw-cal-number' }, day.getDate()),
+        list.length > 0 && Span({ className: 'mw-cal-count' }, list.length)),
+      ...list.slice(0, eventLimit).map(m => Btn({ key: m.id, type: 'button', className: 'mw-cal-event', 'data-status': m.status,
+        onClick: () => open(m), title: [fmtTimeLabel(m), m.title, m.location].filter(Boolean).join(' · ') },
+        m.startTime && Span(null, m.startTime), Span({ className: 'mw-ellipsis' }, m.title || '未命名会议'))),
+      list.length > eventLimit && Btn({ type: 'button', className: 'mw-cal-more', onClick: () => select(day) }, '另有 ' + (list.length - eventLimit) + ' 场'))
+  }
+  return D({ className: 'mw-calendar mw-scroll' },
+    D({ className: 'mw-calendar-main' },
+      D({ className: 'mw-calendar-head' },
+        h(MonthPicker, { date, onPick: select }),
+        Span({ className: 'mw-cal-total' }, monthCount + ' 场会议'),
+        Span({ className: 'mw-grow' }),
+        h(IconButton, { icon: 'chevronLeft', title: '上个月', onClick: () => select(calendarMonth(date, -1)) }),
+        h(Button, { size: 'sm', onClick: () => onSelectDay(today), title: '回到今天' }, '今天'),
+        h(IconButton, { icon: 'chevronRight', title: '下个月', onClick: () => select(calendarMonth(date, 1)) })),
+      D({ className: 'mw-calendar-grid', ref: grid, role: 'group', 'aria-label': '会议日历，方向键切换日期，Page Up 和 Page Down 切换月份',
+        style: { gridTemplateRows: '30px repeat(' + weeks + ', auto)', '--weeks': weeks } },
+        ...weekdays.map(w => D({ key: w, className: 'mw-cal-weekday' }, w)),
+        ...Array.from({ length: weeks * 7 }, (_, i) => cell(i)))),
+    h('section', { className: 'mw-agenda', 'aria-label': '当日安排' },
+      D({ className: 'mw-agenda-head' },
+        D({ className: 'mw-grow', 'aria-live': 'polite' },
+          h('h2', null, (month + 1) + '月' + date.getDate() + '日', Span(null, weekdays[(date.getDay() + 6) % 7])),
+          Span({ className: 'mw-small mw-muted' }, (selectedDay === today ? '今天 · ' : '') + agenda.length + ' 场会议')),
+        h(Button, { size: 'sm', onClick: () => onNewMeeting(selectedDay) }, h(Icon, { name: 'plus' }), '安排会议')),
+      D({ key: selectedDay, className: 'mw-agenda-list mw-scroll' },
+        agenda.length ? agenda.map(m => Btn({ key: m.id, type: 'button', className: 'mw-agenda-row', onClick: () => open(m) },
+          Span({ className: 'mw-row' }, h(Icon, { name: 'clock', size: 14 }), fmtTimeLabel(m),
+            Span({ className: 'mw-grow' }), h(StatusBadge, { status: m.status })),
+          h('strong', null, m.title || '未命名会议'),
+          m.location && Span({ className: 'mw-row mw-muted mw-small' }, h(Icon, { name: 'pin', size: 14 }), m.location))) :
+          D({ className: 'mw-cal-empty' }, h(Icon, { name: 'calendar', size: 24 }), '当天暂无会议'))))
 }
 
 function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestore, onArchive, onNewMeeting, onGo, notify }) {
@@ -146,7 +238,8 @@ function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestor
   const [status, setStatus] = useState('active')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
-  const [mode, setMode] = useState('list')
+  const hasFilters = query || from || to || status !== 'active'
+  function resetFilters() { setQuery(''); setFrom(''); setTo(''); setStatus('active') }
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     return meetings.filter(m => {
@@ -164,40 +257,38 @@ function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestor
     }).sort((a, b) => compareMeetingStart(b, a))
   }, [meetings, query, status, from, to])
 
-  if (mode === 'calendar') return D({ className: 'mw-root' }, [
-    D({ key: 'bar', className: 'mw-page-head', style: { padding: '14px 24px 0', marginBottom: 0, flex: '0 0 auto' } }, [
-      h('div', { key: 'l' }, [h('h1', { key: 't', className: 'mw-page-title' }, '会议日历'), h('p', { key: 's', className: 'mw-page-sub' }, '按月查看全部已纳入的会议。')]),
-      D({ key: 'r', className: 'mw-grow mw-row', style: { justifyContent: 'flex-end' } }, [h(Button, { key: 'v', onClick: () => setMode('list') }, [h(Icon, { key: 'i', name: 'list' }), '切换到列表'])]),
-    ]),
-    D({ key: 'cal', className: 'mw-grow mw-scroll' }, h(CalendarView, { meetings, onOpenMeeting })),
-  ])
-
   return D({ className: 'mw-page mw-scroll' }, [
     D({ key: 'head', className: 'mw-page-head' }, [
-      D({ key: 'left' }, [h('h1', { key: 't', className: 'mw-page-title' }, '会议管理'), h('p', { key: 's', className: 'mw-page-sub' }, '查找、复用、归档或删除会议。搜索覆盖会议名称、原始记录与正式纪要正文。')]),
+      D({ key: 'left' }, [h('h1', { key: 't', className: 'mw-page-title' }, '会议管理'), h('p', { key: 's', className: 'mw-page-sub' }, '搜索会议名称、地点、记录或纪要。')]),
       D({ key: 'right', className: 'mw-grow mw-row mw-row-wrap', style: { justifyContent: 'flex-end' } }, [
-        h(Button, { key: 'new', tone: 'primary', onClick: onNewMeeting }, [h(Icon, { key: 'i', name: 'plus' }), '新建会议']),
-        h(Button, { key: 'cal', onClick: () => setMode('calendar') }, [h(Icon, { key: 'i', name: 'calendar' }), '日历视图']),
+        h(Button, { key: 'cal', onClick: () => onGo('calendar') }, [h(Icon, { key: 'i', name: 'calendar' }), '日历视图']),
       ]),
     ]),
     D({ key: 'filters', className: 'mw-panel mw-panel-pad' }, [
-      D({ key: 'row1', className: 'mw-row mw-row-wrap' }, [
-        D({ key: 'search', className: 'mw-grow', style: { position: 'relative', minWidth: 220, flexBasis: 320 } }, [h(Icon, { name: 'search', style: { position: 'absolute', margin: '8px 0 0 8px', color: 'var(--dsw-alias-label-secondary)' } }), h('input', { className: 'mw-input', style: { paddingLeft: 28 }, value: query, placeholder: '搜索会议名称、会议记录或纪要正文…', onChange: e => setQuery(e.target.value) })]),
-        h('select', { key: 'st', className: 'mw-select', style: { width: 150 }, value: status, onChange: e => setStatus(e.target.value) }, [
+      D({ key: 'row1', className: 'mw-row mw-row-wrap mw-filters' }, [
+        D({ key: 'search', className: 'mw-grow', style: { position: 'relative', minWidth: 220, flexBasis: 320 } }, [h(Icon, { name: 'search', style: { position: 'absolute', margin: '8px 0 0 8px', color: 'var(--dsw-alias-label-secondary)' } }), h('input', { className: 'mw-input', style: { paddingLeft: 28 }, type: 'search', 'aria-label': '搜索会议', value: query, placeholder: '搜索会议名称、会议记录或纪要正文…', onChange: e => setQuery(e.target.value) })]),
+        h('select', { key: 'st', className: 'mw-select', 'aria-label': '会议状态', value: status, onChange: e => setStatus(e.target.value) }, [
           h('option', { key: 'a', value: 'active' }, '全部有效会议'), ...STATUS_ORDER.map(s => h('option', { key: s, value: s }, STATUS_META[s].label)), h('option', { key: 't', value: 'trash' }, '回收站'),
         ]),
-        h('label', { key: 'from', className: 'mw-row mw-xs mw-muted' }, ['从', h('input', { type: 'date', className: 'mw-input', style: { width: 128 }, value: from, onChange: e => setFrom(e.target.value) })]),
-        h('label', { key: 'to', className: 'mw-row mw-xs mw-muted' }, ['到', h('input', { type: 'date', className: 'mw-input', style: { width: 128 }, value: to, onChange: e => setTo(e.target.value) })]),
+        h('label', { key: 'from', className: 'mw-row mw-xs mw-muted' }, ['从', h('input', { type: 'date', className: 'mw-input', value: from, onChange: e => setFrom(e.target.value) })]),
+        h('label', { key: 'to', className: 'mw-row mw-xs mw-muted' }, ['到', h('input', { type: 'date', className: 'mw-input', value: to, onChange: e => setTo(e.target.value) })]),
       ]),
       D({ key: 'row2', className: 'mw-row mw-row-wrap', style: { marginTop: 8 } }, [
-        h('span', { key: 'c', className: 'mw-xs mw-muted' }, `找到 ${filtered.length} 场会议`),
+        h('span', { key: 'c', className: 'mw-small mw-muted', role: 'status' }, from && to && from > to ? '开始日期不能晚于结束日期' : `找到 ${filtered.length} 场会议`),
+        hasFilters && h(Button, { key: 'reset', size: 'sm', tone: 'ghost', onClick: resetFilters }, '重置筛选'),
         h('span', { key: 'sp', className: 'mw-grow' }),
-        h('input', { key: 'file', type: 'file', accept: '.ics,text/calendar', style: { display: 'none' }, id: 'mw-list-ics-file', onChange: async e => { const file = e.target.files?.[0]; if (!file) return; const text = await readFileAsText(file); onGo && onGo('import', { icsText: text, icsFileName: file.name }); e.target.value = '' } }),
-        h('label', { key: 'ics', htmlFor: 'mw-list-ics-file', className: 'mw-btn' }, [h(Icon, { key: 'i', name: 'upload' }), '导入 ICS 文件']),
+        h('input', { key: 'file', type: 'file', accept: '.ics,text/calendar', style: { display: 'none' }, id: 'mw-list-ics-file', onChange: async e => { const file = e.target.files?.[0]; if (!file) return; e.target.value = ''
+          try {
+            const text = await readFileAsText(file)
+            if (!text.trim()) throw new Error('文件为空')
+            onGo('import', { icsText: text, icsFileName: file.name })
+          } catch (error) { notify('读取日历失败：' + errorMessage(error), 'error') }
+         } }),
+        h(Button, { key: 'ics', onClick: () => document.getElementById('mw-list-ics-file')?.click() }, [h(Icon, { key: 'i', name: 'upload' }), '导入 ICS 文件']),
       ]),
     ]),
     D({ key: 'list', className: 'mw-section' }, [
-      filtered.length ? D({ className: 'mw-panel' }, h('table', { className: 'mw-table' }, [
+      filtered.length ? D({ className: 'mw-panel mw-meeting-list' }, h('table', { className: 'mw-table' }, [
         h('thead', { key: 'h' }, h('tr', null, [h('th', { key: 't' }, '会议'), h('th', { key: 'd' }, '时间'), h('th', { key: 's' }, '状态'), h('th', { key: 'c' }, '事项'), h('th', { key: 'a' }, '操作')])),
         h('tbody', { key: 'b' }, filtered.map(m => h('tr', { key: m.id }, [
           h('td', { key: 't', style: { minWidth: 220 } }, [h('button', { type: 'button', className: 'mw-btn mw-btn-ghost', style: { padding: 0, minHeight: 0, fontWeight: 600, textAlign: 'left', whiteSpace: 'normal' }, onClick: () => onOpenMeeting(m.id) }, m.title || '未命名会议'), h('div', { key: 'x', className: 'mw-xs mw-muted' }, m.location || '地点待定')]),

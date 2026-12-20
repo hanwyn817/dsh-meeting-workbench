@@ -162,7 +162,7 @@ await check('store persistence, conflict control, duplicate, delete/restore and 
     assert.ok(!xml.includes('私人资料'))
     assert.ok(xml.includes('项目进度协调会会议纪要'))
     const manifest = JSON.parse(await fs.readFile(path.join(dir, 'workspace.json'), 'utf8'))
-    assert.equal(manifest.schemaVersion, 1)
+    assert.equal(manifest.schemaVersion, 2)
     assert.equal(DEFAULT_AI_PROMPT.length > 100, true)
   } finally { await fs.rm(dir, { recursive: true, force: true }) }
 })
@@ -441,5 +441,60 @@ await check('count validation precedes recurrence expansion, date filtering and 
   assert.deepEqual([none.ok,none.parsed,none.inRange],[true,1,0])
   const dup=parseCheckedCalendar(ics+'\n'+ics,'2031-04-21','2031-04-21').validation
   assert.deepEqual([dup.ok,dup.parsed,dup.inRange],[true,2,1])
+})
+await check('follow-up migration drops old fields and preserves meeting data and privacy links', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mw-follow-'))
+  try {
+    const store = new MeetingStore(null, { dataDir: dir })
+    await store.init()
+    const meeting = await store.createMeeting({ title: '例会', remarks: '会议备注' })
+    const file = path.join(dir, 'meetings', meeting.id + '.json')
+    const workspace = path.join(dir, 'workspace.json')
+    await fs.writeFile(workspace, JSON.stringify({ ...store.getWorkspace(), schemaVersion: 1, categories: [{ id: 'cat' }] }))
+    const kept = { id: 'f', title: '确认下周计划', completed: true, meetingId: meeting.id, sourceAnnotationId: 'ann' }
+    const raw = { ...meeting, followUps: [{ ...kept, detail: '旧说明', categoryId: 'cat', result: '旧结果',
+      remindAt: '2030-01-01T10:00', dshScheduleId: 'schedule', createdAt: 'old', completedAt: 'old', sourceQuote: '旧原文', order: 0 }] }
+    await fs.writeFile(file, JSON.stringify(raw))
+    const next = new MeetingStore(null, { dataDir: dir })
+    await next.init()
+    assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')), { ...raw, followUps: [kept] })
+    assert.ok(!('categories' in JSON.parse(await fs.readFile(workspace, 'utf8'))))
+    const patch = { title: '沟通计划', completed: false, detail: '不再保存', categoryId: 'cat' }
+    await next.patchFollowUp({ id: 'f', meetingId: meeting.id, patch })
+    assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')).followUps, [{ ...kept, title: patch.title, completed: false }])
+    assert.equal(next.allFollowUps()[0].meetingTitle, '例会')
+    await assert.rejects(next.patchFollowUp({ id: 'f', patch: { remindAt: 'old' } }), e => e.code === 'invalid')
+  } finally { await fs.rm(dir, { recursive: true, force: true }) }
+})
+await check('ICS preview counts cancellations and stale updates cannot recreate or overwrite meetings', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mw-import-'))
+  try {
+    const store = new MeetingStore(null, { dataDir: dir })
+    await store.init()
+    const icsText = [
+      'BEGIN:VCALENDAR', 'BEGIN:VEVENT', 'UID:a', 'DTSTART:20310421T140000', 'STATUS:CANCELLED', 'SUMMARY:已取消', 'END:VEVENT',
+      'BEGIN:VEVENT', 'UID:b', 'DTSTART:20310421T150000', 'SUMMARY:例会', 'END:VEVENT', 'END:VCALENDAR',
+    ].join('\r\n')
+    const params = { from: '2031-04-21', to: '2031-04-21', icsText }
+    const req = Readable.from([Buffer.from(JSON.stringify({ method: 'ics.preview', params }))])
+    req.method = 'POST'
+    let result
+    await createApiHandler(store, {})(req, { writeHead() {}, end(data) { result = JSON.parse(data) } })
+    assert.equal(result.ok, true)
+    const { validation, occurrences } = result.data
+    assert.deepEqual([validation.ok, validation.returned, validation.parsed, validation.inRange], [true, 2, 2, 2])
+    assert.deepEqual(occurrences.map(o => o.importStatus), ['cancelled', 'new'])
+    const selectedKeys = occurrences.map(o => o.uid + '|' + o.occurrenceId)
+    const first = await commitOccurrences(store, occurrences, { selectedKeys })
+    assert.equal(first.created.length, 1)
+    assert.equal(first.skipped[0].reason, 'cancelled_by_calendar')
+    const stale = previewOccurrences(store, [{ ...occurrences[1], title: '旧预览' }])
+    const apply = () => commitOccurrences(store, stale, { selectedKeys, applyChanges: true })
+    await store.deleteMeeting(first.created[0].id)
+    assert.equal((await apply()).skipped[0].reason, 'missing_original')
+    const replacement = await commitOccurrences(store, occurrences, { selectedKeys })
+    assert.equal((await apply()).skipped[0].reason, 'missing_original')
+    assert.equal(store.getMeeting(replacement.created[0].id).title, '例会')
+  } finally { await fs.rm(dir, { recursive: true, force: true }) }
 })
 console.log('Passed test groups:',passed)

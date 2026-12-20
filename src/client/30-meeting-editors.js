@@ -45,48 +45,87 @@ function MeetingInfoForm({ meeting, updateMeeting, summaries, notify }) {
   ])
 }
 
-function CreateMeetingModal({ onClose, onCreate, initial = {}, notify }) {
+function CreateMeetingModal({ onClose, onCreate, initial = {}, quick = false }) {
   const [title, setTitle] = useState(initial.title || '')
   const [date, setDate] = useState(initial.date || localDateStr())
   const [startTime, setStartTime] = useState(initial.startTime || '')
   const [endTime, setEndTime] = useState(initial.endTime || '')
   const [location, setLocation] = useState(initial.location || '')
   const [theme, setTheme] = useState(initial.theme || '')
-  const [busy, setBusy] = useState(false)
-  const [more, setMore] = useState(false)
+  const [savingMode, setSavingMode] = useState('')
+  const [more, setMore] = useState(!!initial.theme)
+  const [error, setError] = useState('')
+  const [titleError, setTitleError] = useState(false)
+  const titleInput = useRef(null)
+  const submitting = useRef(false)
+  const formId = 'mw-create-meeting-form'
+  const busy = !!savingMode
+  const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ + Enter' : 'Ctrl + Enter'
+
   async function submit(mode) {
-    if (!title.trim()) { notify?.('请先填写会议名称'); return }
-    setBusy(true)
+    if (submitting.current) return
+    if (!title.trim()) {
+      setTitleError(true)
+      titleInput.current?.focus()
+      return
+    }
+    setError('')
+    submitting.current = true
+    setSavingMode(mode)
     try {
       await onCreate({
         title: title.trim(), date, startTime, endTime, location: location.trim(), theme,
         remarks: initial.remarks || '', status: 'upcoming', source: initial.source || null,
         participantText: initial.participantText || '', materials: initial.materials || [],
       }, mode)
-      onClose && onClose()
-    } finally { setBusy(false) }
+      onClose?.()
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      submitting.current = false
+      setSavingMode('')
+    }
   }
+
   return h(Modal, {
-    title: '新建会议', onClose, width: 600,
-    footer: [
-      h(Button, { key: 'cancel', onClick: onClose }, '取消'),
-      h(Button, { key: 'quick', onClick: () => submit('record'), busy }, '只填名称，快速开始记录'),
-      h(Button, { key: 'create', tone: 'primary', onClick: () => submit('info'), busy }, '创建并完善信息'),
-    ],
-  }, [
-    D({ key: 'main' }, [
-      h(Field, { key: 'title', label: '会议名称' }, h('input', { className: 'mw-input', autoFocus: true, value: title, placeholder: '例如：项目评审会', onChange: e => setTitle(e.target.value), onKeyDown: e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit('record') } })),
-      D({ key: 'time', className: 'mw-grid4', style: { marginTop: 10 } }, [
-        h(Field, { key: 'd', label: '日期' }, h('input', { className: 'mw-input', type: 'date', value: date, onChange: e => setDate(e.target.value) })),
-        h(Field, { key: 's', label: '开始' }, h('input', { className: 'mw-input', type: 'time', value: startTime, onChange: e => setStartTime(e.target.value) })),
-        h(Field, { key: 'e', label: '结束' }, h('input', { className: 'mw-input', type: 'time', value: endTime, onChange: e => setEndTime(e.target.value) })),
-        h(Field, { key: 'l', label: '地点' }, h('input', { className: 'mw-input', value: location, onChange: e => setLocation(e.target.value) })),
-      ]),
-      h('button', { key: 'more', type: 'button', className: 'mw-btn mw-btn-ghost mw-btn-sm', style: { marginTop: 8 }, onClick: () => setMore(v => !v) }, more ? '收起可选信息' : '展开主题等可选信息'),
-      more ? D({ key: 'extra', style: { marginTop: 8 } }, [
-        h(Field, { key: 'theme', label: '会议主题', style: { marginTop: 8 } }, h('textarea', { className: 'mw-textarea', rows: 2, value: theme, onChange: e => setTheme(e.target.value) })),
-      ]) : null,
-      h(Notice, { key: 'hint', tone: 'info', style: { marginTop: 12 } }, '会议创建后，参会人员、主题、资料等都可以在「会议信息」中继续补充。会议开始后直接进入记录，不需要先填完整表单。'),
-    ]),
-  ])
+    title: quick ? '快速记录' : '新建会议',
+    onClose: busy ? undefined : onClose,
+    width: quick ? 430 : 560,
+    className: 'mw-create-modal',
+    initialFocus: titleInput,
+    footer: D({ className: 'mw-create-footer' },
+      h(Button, { disabled: busy, tone: 'ghost', onClick: onClose }, '取消'),
+      D({ className: 'mw-create-submit' },
+        !quick && h(Button, { disabled: busy, busy: savingMode === 'record', onClick: () => submit('record'), title: shortcut },
+          savingMode === 'record' ? '正在创建…' : '创建并记录'),
+        h(Button, { tone: 'primary', type: 'submit', form: formId, disabled: busy, busy: savingMode === (quick ? 'record' : 'info') },
+          savingMode === (quick ? 'record' : 'info') ? '正在创建…' : quick ? '开始记录' : '创建会议'))),
+  }, h('form', { id: formId, onSubmit: event => { event.preventDefault(); void submit(quick ? 'record' : 'info') },
+    onKeyDown: event => {
+      if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.repeat || !(event.metaKey || event.ctrlKey)) return
+      event.preventDefault()
+      void submit('record')
+    } },
+    h('fieldset', { disabled: busy, className: 'mw-create-form' },
+      h(Field, { label: '会议名称' },
+        Inp({ ref: titleInput, className: 'mw-input', value: title, placeholder: '例如：项目评审会',
+          'aria-required': true, 'aria-invalid': titleError || undefined, 'aria-describedby': titleError ? 'mw-create-title-error' : undefined,
+          onChange: event => { setTitle(event.target.value); setTitleError(false); setError('') },
+          onKeyDown: event => { if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.repeat)) event.preventDefault() },
+        })),
+      titleError && D({ id: 'mw-create-title-error', role: 'alert', className: 'mw-create-error' }, '请输入会议名称'),
+      quick ? Span({ className: 'mw-small mw-muted' }, '按 Enter 开始记录，其他信息可稍后补充。') :
+        h(React.Fragment, null,
+          D({ className: 'mw-create-grid' },
+            h(Field, { label: '会议日期' }, Inp({ className: 'mw-input', type: 'date', value: date, onChange: e => setDate(e.target.value) })),
+            h(Field, { label: '会议地点' }, Inp({ className: 'mw-input', value: location, placeholder: '会议室或线上链接', onChange: e => setLocation(e.target.value) })),
+            h(Field, { label: '开始时间' }, Inp({ className: 'mw-input', type: 'time', value: startTime, onChange: e => setStartTime(e.target.value) })),
+            h(Field, { label: '结束时间' }, Inp({ className: 'mw-input', type: 'time', value: endTime, onChange: e => setEndTime(e.target.value) }))),
+          Btn({ type: 'button', className: 'mw-btn mw-btn-ghost mw-btn-sm mw-create-more', 'aria-expanded': more,
+            'aria-controls': 'mw-create-topic', onClick: () => setMore(value => !value) },
+            h(Icon, { name: more ? 'chevronUp' : 'chevronDown', size: 14 }), '会议主题'),
+          D({ id: 'mw-create-topic', hidden: !more },
+            h(Field, { label: '会议主题' }, h('textarea', { className: 'mw-textarea', rows: 3, value: theme,
+              placeholder: '填写会议议题或背景（选填）', onChange: e => setTheme(e.target.value) }))))),
+    error && D({ role: 'alert', className: 'mw-notice error mw-create-submit-error' }, error)))
 }

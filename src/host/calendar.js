@@ -130,7 +130,7 @@ export function parseCheckedCalendar(ics, from, to, audit = {}) {
   const parsed = audit.parsed
   const invalid = audit.invalid || 0
   const ok = returned === extracted && extracted === parsed && !invalid
-  const message = '服务器返回 ' + returned + ' 条事件，成功解析 ' + parsed + ' 条。' +
+  const message = (audit.file ? 'ICS 文件包含 ' : '服务器返回 ') + returned + ' 条事件，成功解析 ' + parsed + ' 条。' +
     (ok ? '' : '数量校验异常：提取到 ' + extracted + ' 条事件，格式异常的日历数据块 ' + invalid + ' 个。结果可能不完整，请对照网页版核实。')
   const validation = { returned, extracted, parsed, invalid, inRange:occurrences.length, ok, message }
   if (!ok && !parsed) throw new CalendarError('parse_failed',message)
@@ -274,7 +274,7 @@ export function previewOccurrences(store, occurrences) {
       && m.source.uid === occ.uid
       && (m.source.occurrenceId || m.source.instanceStart) === occ.occurrenceId)
       || active.find(m => m.source && m.source.uid === occ.uid && !occ.recurring)
-    if (!existing) return { ...occ, importStatus: 'new', existingMeetingId: null, changes: [] }
+    if (!existing) return { ...occ, importStatus: occ.cancelled ? 'cancelled' : 'new', existingMeetingId: null, changes: [] }
     const prev = existing.source?.lastImported || fieldsFromOccurrence({ ...existing, title: existing.title, startDate: existing.date })
     const now = fieldsFromOccurrence(occ)
     const changes = []
@@ -284,7 +284,7 @@ export function previewOccurrences(store, occurrences) {
       }
     }
     let importStatus = changes.length ? 'changed' : 'imported'
-    if (occ.cancelled || (existing.source?.calendarStatus === 'CANCELLED' && occ.cancelled)) importStatus = 'cancelled'
+    if (occ.cancelled) importStatus = 'cancelled'
     else if (existing.source?.calendarStatus === 'CANCELLED' && !occ.cancelled) importStatus = 'changed'
     return { ...occ, importStatus, existingMeetingId: existing.id, existingTitle: existing.title, changes }
   })
@@ -341,13 +341,21 @@ export async function commitOccurrences(store, occurrences, options = {}) {
     const key = `${occ.uid}|${occ.occurrenceId}`
     if (!selectedKeys.has(key)) { skipped.push({ key, reason: 'not_selected' }); continue }
     const preview = previewOccurrences(store, [occ])[0]
+    if (preview.importStatus === 'cancelled') {
+      skipped.push({ key, meetingId: preview.existingMeetingId, reason: 'cancelled_by_calendar' })
+      continue
+    }
+    if (applyChanges && (!preview.existingMeetingId || (occ.existingMeetingId && preview.existingMeetingId !== occ.existingMeetingId))) {
+      skipped.push({ key, reason: 'missing_original' })
+      continue
+    }
     if (preview.importStatus === 'new') {
       const meeting = await store.createMeeting(newMeetingFromOccurrence(occ, sourceKind))
       created.push({ id: meeting.id, title: meeting.title, key })
       continue
     }
     if (preview.importStatus === 'imported') { skipped.push({ key, meetingId: preview.existingMeetingId, reason: 'already_imported' }); continue }
-    if (!applyChanges) { skipped.push({ key, meetingId: preview.existingMeetingId, reason: preview.importStatus === 'cancelled' ? 'cancelled_by_calendar' : 'changed_requires_confirmation' }); continue }
+    if (!applyChanges) { skipped.push({ key, meetingId: preview.existingMeetingId, reason: 'changed_requires_confirmation' }); continue }
     const existing = store.getMeeting(preview.existingMeetingId)
     const last = existing.source?.lastImported || {}
     const labels = compareFieldLabels()
@@ -369,7 +377,6 @@ export async function commitOccurrences(store, occurrences, options = {}) {
       calendarStatus: occ.status || '', fetchedAt: new Date().toISOString(),
       lastImported: nowFields,
     }
-    if (occ.cancelled) next.source.calendarStatus = 'CANCELLED'
     const saved = await store.saveMeeting(next, existing.revision)
     updated.push({ id: saved.id, title: saved.title, key, manualProtected })
   }

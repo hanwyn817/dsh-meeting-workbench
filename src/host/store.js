@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   DATA_SCHEMA_VERSION, RECORD_SCHEMA_VERSION, PLUGIN_ID, BUILTIN_TEMPLATE_ID,
-  DEFAULT_CATEGORIES, ACTION_FIELDS, ANNOTATION_TYPES, STATUSES,
-  defaultWorkspace, defaultSettings, defaultMeeting, defaultFollowUp, defaultSettings as _ds,
+  ACTION_FIELDS, ANNOTATION_TYPES, STATUSES,
+  defaultWorkspace, defaultSettings, defaultMeeting, defaultSettings as _ds,
   makeId, nowIso,
 } from './defaults.js'
 import {
@@ -164,25 +164,14 @@ function normalizeActionItem(raw, index = 0) {
   return out
 }
 
-function normalizeFollowUpLocal(raw, meetingId, index = 0) {
-  const base = defaultFollowUp({ meetingId })
+function normalizeFollowUpLocal(raw, meetingId) {
   const item = isObject(raw) ? raw : {}
   return {
-    ...base,
     id: safeId(item.id, 'followup'),
     title: asString(item.title),
-    detail: asString(item.detail),
-    categoryId: asString(item.categoryId) || 'cat-other',
-    meetingId: meetingId || null,
-    sourceAnnotationId: item.sourceAnnotationId ? asString(item.sourceAnnotationId) : null,
-    sourceQuote: asString(item.sourceQuote),
-    remindAt: asString(item.remindAt),
     completed: item.completed === true,
-    createdAt: asString(item.createdAt) || base.createdAt,
-    completedAt: item.completed === true ? (asString(item.completedAt) || nowIso()) : null,
-    result: asString(item.result),
-    dshScheduleId: item.dshScheduleId ? asString(item.dshScheduleId) : null,
-    order: normalizeNumber(item.order, index),
+    meetingId,
+    ...(item.sourceAnnotationId ? { sourceAnnotationId: asString(item.sourceAnnotationId) } : {}),
   }
 }
 
@@ -285,7 +274,7 @@ export function normalizeMeeting(raw, dataDir) {
     },
     annotations: (Array.isArray(input.annotations) ? input.annotations : []).map(normalizeAnnotation).filter(a => a && a.quote),
     actionItems: (Array.isArray(input.actionItems) ? input.actionItems : []).map(normalizeActionItem),
-    followUps: (Array.isArray(input.followUps) ? input.followUps : []).map((f, i) => normalizeFollowUpLocal(f, base.id, i)),
+    followUps: (Array.isArray(input.followUps) ? input.followUps : []).map(f => normalizeFollowUpLocal(f, base.id)),
     minutes: {
       data: normalizeMinutesData(minutesIn.data),
       sourceStamp: asString(minutesIn.sourceStamp),
@@ -313,15 +302,7 @@ function normalizeWorkspaceShape(raw, dataDir) {
       '个人跟进事项对应的原文已被程序隔离，不会出现在输入中。不要尝试恢复、推测或写入这些内容。',
     )
   }
-  value.categories = (Array.isArray(value.categories) ? value.categories : [])
-    .map((c, i) => ({
-      id: safeId(c?.id, 'category'),
-      name: asString(c?.name).trim() || '未命名分类',
-      order: normalizeNumber(c?.order, i),
-      builtin: c?.builtin === true,
-    }))
-  if (!value.categories.length) value.categories = DEFAULT_CATEGORIES.map(c => ({ ...c }))
-  value.categories.sort((a, b) => a.order - b.order)
+  delete value.categories
   value.persons = (Array.isArray(value.persons) ? value.persons : []).map(normalizePersonRef).filter(p => p.name)
   value.departments = (Array.isArray(value.departments) ? value.departments : [])
     .map((d, i) => ({ id: safeId(d?.id, 'dept'), name: trimStr(d?.name) || '未命名部门', order: normalizeNumber(d?.order, i) }))
@@ -395,7 +376,6 @@ export function publicFollowUp(f, meeting) {
     ...f,
     meetingTitle: meeting?.title || '',
     meetingDate: meeting?.date || '',
-    meetingStatus: meeting?.status || '',
   }
 }
 
@@ -440,7 +420,7 @@ export class MeetingStore {
       await this.writeWorkspace()
     } else {
       this.workspace = normalizeWorkspaceShape(loadedWorkspace.value, this.dataDir)
-      if (Number(loadedWorkspace.value.schemaVersion || 0) !== DATA_SCHEMA_VERSION) {
+      if (Number(loadedWorkspace.value.schemaVersion || 0) !== DATA_SCHEMA_VERSION || 'categories' in loadedWorkspace.value) {
         await this.writeWorkspace()
         this.loadWarnings.push(`数据已从 schema ${loadedWorkspace.value.schemaVersion || 0} 迁移至 ${DATA_SCHEMA_VERSION}`)
       }
@@ -467,6 +447,15 @@ export class MeetingStore {
           if (/^[A-Za-z0-9_-]+$/.test(stem)) meeting.id = stem
         }
         this.meetings.set(meeting.id, meeting)
+        // Migrate only the follow-up list, leaving the original document and revisions intact.
+        const old = loaded.value.followUps
+        if (Array.isArray(old) && !loaded.warning && file === meeting.id + '.json') {
+          const clean = meeting.followUps.map(item => ({ ...item, meetingId: meeting.id }))
+          if (JSON.stringify(old) !== JSON.stringify(clean)) {
+            meeting.followUps = clean
+            await this.atomicWrite(full, JSON.stringify({ ...loaded.value, followUps: clean }, null, 2))
+          }
+        }
       } catch (error) {
         this.loadWarnings.push(`会议文件 ${file} 校验失败：${error instanceof Error ? error.message : String(error)}`)
       }
@@ -537,9 +526,7 @@ export class MeetingStore {
     }
     out.sort((a, b) => {
       if (a.completed !== b.completed) return a.completed ? 1 : -1
-      const ar = a.remindAt || '9999-12-31T23:59'
-      const br = b.remindAt || '9999-12-31T23:59'
-      return ar.localeCompare(br) || a.createdAt.localeCompare(b.createdAt)
+      return b.meetingDate.localeCompare(a.meetingDate)
     })
     return out
   }
@@ -747,7 +734,7 @@ export class MeetingStore {
   async saveWorkspace(input) {
     return this.enqueue(async () => {
       if (!isObject(input)) throw new StoreError('invalid', '设置数据格式错误')
-      const allowed = ['settings', 'categories', 'persons', 'departments', 'groups']
+      const allowed = ['settings', 'persons', 'departments', 'groups']
       const candidate = { ...this.workspace }
       for (const key of allowed) {
         if (key in input) candidate[key] = input[key]
@@ -779,18 +766,9 @@ export class MeetingStore {
       if (index < 0) throw new StoreError('not_found', '跟进事项不存在')
       const current = meeting.followUps[index]
       const patch = isObject(payload.patch) ? payload.patch : {}
-      const allowed = ['title', 'detail', 'categoryId', 'remindAt', 'completed', 'result', 'dshScheduleId', 'sourceQuote']
-      for (const key of allowed) if (key in patch) current[key] = patch[key === 'completed' ? 'completed' : key]
-      if ('completed' in patch) {
-        current.completed = patch.completed === true
-        current.completedAt = current.completed ? nowIso() : null
-      }
+      if (!('title' in patch || 'completed' in patch)) throw new StoreError('invalid', '请提供事项内容或完成状态')
       if ('title' in patch) current.title = asString(patch.title)
-      if ('detail' in patch) current.detail = asString(patch.detail)
-      if ('result' in patch) current.result = asString(patch.result)
-      if ('remindAt' in patch) current.remindAt = asString(patch.remindAt)
-      if ('categoryId' in patch) current.categoryId = asString(patch.categoryId) || 'cat-other'
-      if ('dshScheduleId' in patch) current.dshScheduleId = patch.dshScheduleId ? asString(patch.dshScheduleId) : null
+      if ('completed' in patch) current.completed = patch.completed === true
       meeting.updatedAt = nowIso()
       meeting.revision += 1
       await this.writeMeeting(meeting)

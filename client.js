@@ -21,13 +21,17 @@ const Opt = (props, ...children) => h('option', props, ...children)
 const Lbl = (props, ...children) => h('label', props, ...children)
 const P = (props, ...children) => h('p', props, ...children)
 
-function useViewportWidth() {
-  const [width, setWidth] = useState(() => (typeof window === 'undefined' ? 1440 : window.innerWidth))
-  useEffect(() => {
-    const onResize = () => setWidth(window.innerWidth)
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [])
+// DSH can resize a workspace pane without resizing the browser window.
+function usePanelWidth(ref) {
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    const el = ref.current
+    const measure = () => setWidth(el.clientWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [ref])
   return width
 }
 
@@ -98,12 +102,6 @@ function fmtDateTime(value) {
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return String(value).slice(0, 16).replace('T', ' ')
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
-
-function fmtDateTimeShort(value) {
-  if (!value) return ''
-  const text = fmtDateTime(value)
-  return text.length > 16 ? text.slice(5, 16) : text
 }
 
 function cnNum(i) {
@@ -227,9 +225,12 @@ async function mwApi(method, params = {}, signal = undefined) {
   return payload.data
 }
 
-const MW_STYLE = `
+const MW_BASE_STYLE = `
 .mw-root, .mw-root * { box-sizing: border-box; }
 .mw-root {
+  container: workbench / inline-size;
+  --mw-accent: var(--dsw-alias-brand-primary, #385ed6);
+  --mw-tint: color-mix(in srgb, var(--mw-accent) 10%, var(--dsw-alias-bg-layer-1));
   height: 100%; min-height: 0; display: flex; flex-direction: column;
   color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base);
   font-size: 13px; line-height: 1.55; overflow: hidden;
@@ -241,15 +242,14 @@ const MW_STYLE = `
 .mw-scroll { overflow: auto; min-height: 0; min-width: 0; }
 .mw-topbar {
   flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
-  padding: 10px 16px; border-bottom: 1px solid var(--dsw-alias-border-l1);
+  padding: 12px 24px; border-bottom: 1px solid var(--dsw-alias-border-l1);
   background: var(--dsw-alias-bg-layer-1);
 }
 .mw-brand { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 15px; letter-spacing: .02em; margin-right: 6px; white-space: nowrap; }
-.mw-brand-mark { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 7px; background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); }
-.mw-brand small { font-weight: 400; font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.mw-brand-mark { width: 31px; height: 31px; display: grid; place-items: center; border-radius: 7px; background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); }
 .mw-nav { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
-.mw-navbtn { display:inline-flex;align-items:center;gap:2px;
-  border: 0; background: transparent; border-radius: 6px; padding: 5px 10px; white-space: nowrap;
+.mw-navbtn { display:inline-flex;align-items:center;gap:3px;
+  border: 0; background: transparent; border-radius: 6px; padding: 7px 10px; white-space: nowrap;
   color: var(--dsw-alias-label-secondary);
 }
 .mw-navbtn svg { display:block; }
@@ -257,9 +257,8 @@ const MW_STYLE = `
 .mw-root .mw-field, .mw-root .mw-item-card { min-width:0; }
 .mw-root .mw-quote { overflow-wrap:anywhere; }
 .mw-root button:focus-visible { outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px; }
-@media (max-width:1120px) { .mw-brand small {display:none} .mw-root .mw-navbtn {padding:5px 6px} }
 .mw-navbtn:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
-.mw-navbtn.mw-active { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); font-weight: 600; }
+.mw-navbtn.mw-active { color: var(--mw-accent); background: var(--mw-tint); font-weight: 600; }
 .mw-topspacer { flex: 1 1 auto; min-width: 0; }
 .mw-row { display: flex; align-items: center; gap: 8px; }
 .mw-row-wrap { flex-wrap: wrap; }
@@ -283,7 +282,7 @@ const MW_STYLE = `
 .mw-btn-ghost { border-color: transparent; background: transparent; }
 .mw-btn-ghost:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
 .mw-btn-danger { color: var(--dsw-alias-state-error-primary); }
-.mw-btn-sm { min-height: 24px; padding: 2px 7px; font-size: 11px; }
+.mw-btn-sm { min-height: 26px; padding: 3px 8px; font-size: 12px; }
 .mw-btn-lg { min-height: 34px; padding: 6px 14px; font-size: 13px; }
 .mw-iconbtn { border: 0; background: transparent; width: 26px; height: 26px; padding: 0; border-radius: 6px; display: inline-grid; place-items: center; color: var(--dsw-alias-label-secondary); }
 .mw-iconbtn:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
@@ -327,18 +326,39 @@ const MW_STYLE = `
 .mw-grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .mw-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .mw-grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.mw-home-grid { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr); gap: 16px; align-items: start; }
-.mw-home-stack { display: flex; flex-direction: column; gap: 16px; }
-.mw-home-panel { padding: 14px 16px; min-width: 0; }
-.mw-home-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-.mw-home-head h3 { margin: 0; font-size: 14px; }
-.mw-home-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--dsw-alias-border-l1); cursor: pointer; }
-.mw-home-row:first-of-type { border-top: 0; }
-.mw-home-row:hover .mw-list-title { color: var(--dsw-alias-brand-primary); }
-.mw-dateblock { flex: 0 0 auto; width: 42px; text-align: center; line-height: 1.2; }
-.mw-dateblock b { display: block; font-size: 19px; }
-.mw-dateblock span { font-size: 10px; color: var(--dsw-alias-label-secondary); }
-.mw-quickbar { display: flex; flex-wrap: wrap; gap: 6px; }
+.mw-dashboard { max-width: 1260px; margin: 0 auto; }
+.mw-dashboard .mw-page-head { align-items: center; margin: 6px 0 22px; }
+.mw-dashboard .mw-page-title { font-size: 24px; }
+.mw-dashboard .mw-page-head .mw-btn, .mw-topbar > .mw-btn { min-height: 34px; padding: 6px 13px; font-size: 13px; gap: 7px; }
+.mw-home-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: 20px; align-items: start; }
+.mw-home-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.mw-home-panel { padding: 18px 20px 10px; min-width: 0; border-radius: 14px; box-shadow: 0 2px 5px #15274906; }
+.mw-home-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; min-height: 28px; }
+.mw-home-head h3 { margin: 0; font-size: 15px; }
+.mw-home-head > svg, .mw-dashboard .mw-btn-ghost { color: var(--mw-accent); }
+.mw-count { border-radius: 6px; min-width: 21px; padding: 1px 6px; text-align: center; background: var(--mw-tint); color: var(--mw-accent); font-size: 12px; font-weight: 600; }
+.mw-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin: 4px 0 12px; }
+.mw-week button { border: 0; border-radius: 10px; padding: 8px 0 6px; display: grid; justify-items: center; grid-template-rows: 19px 29px 5px; color: var(--dsw-alias-label-secondary); background: transparent; font-size: 12px; }
+.mw-week b { color: var(--dsw-alias-label-primary); font-size: 17px; font-variant-numeric: tabular-nums; }
+.mw-week i { background: var(--mw-accent); width: 5px; border-radius: 50%; }
+.mw-week button:is(:hover,[aria-current]) { background: var(--mw-tint); }
+.mw-week button[aria-pressed=true] { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); }
+.mw-week [aria-pressed=true] b { color: inherit; }
+.mw-week [aria-pressed=true] i { background: currentColor; }
+.mw-agenda-empty, .mw-home-panel .mw-empty-inline { border-top: 1px solid var(--dsw-alias-border-l1); padding: 22px 4px; }
+.mw-home-panel .mw-empty-inline { font-size: 13px; line-height: 1.8; }
+.mw-agenda-empty { display: grid; justify-items: center; gap: 6px; padding-bottom: 12px; }
+.mw-empty-icon { color: var(--mw-accent); background: var(--mw-tint); padding: 11px; border-radius: 16px; margin-bottom: 4px; }
+.mw-home-row, .mw-home-row button { text-align: left; background: transparent; border: 0; padding: 0; }
+.mw-home-row { width: 100%; display: flex; align-items: center; gap: 12px; padding: 14px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
+.mw-home-row input { accent-color: var(--mw-accent); flex: none; width: 16px; height: 16px; margin: 0; cursor: pointer; }
+.mw-home-row .mw-list-title, .mw-home-row .mw-list-sub { display: block; }
+.mw-home-row .mw-list-title { font-size: 14px; }
+.mw-home-row .mw-list-sub { font-size: 12px; }
+.mw-home-row .mw-list-sub:empty { display: none; }
+.mw-home-row > svg { color: var(--dsw-alias-label-secondary); }
+.mw-home-row:hover .mw-list-title { color: var(--mw-accent); }
+.mw-dateblock { flex: 0 0 58px; font-weight: 600; color: var(--mw-accent); font-variant-numeric: tabular-nums; border-right: 2px solid var(--mw-tint); }
 .mw-tabstrip { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; border-bottom: 1px solid var(--dsw-alias-border-l1); margin-bottom: 12px; }
 .mw-tab { border: 0; background: transparent; padding: 7px 10px 8px; color: var(--dsw-alias-label-secondary); border-bottom: 2px solid transparent; margin-bottom: -1px; font-size: 12px; }
 .mw-tab:hover { color: var(--dsw-alias-label-primary); }
@@ -410,8 +430,8 @@ const MW_STYLE = `
 .mw-modal { max-width: min(1040px, 96vw); max-height: 90vh; min-width: min(460px, 92vw); display: flex; flex-direction: column; background: var(--dsw-alias-bg-overlay); border: 1px solid var(--dsw-alias-border-l2); border-radius: 11px; box-shadow: 0 20px 60px rgba(0,0,0,.28); overflow: hidden; }
 .mw-modal-head { display: flex; align-items: center; gap: 10px; padding: 12px 15px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
 .mw-modal-head h2 { margin: 0; font-size: 15px; flex: 1 1 auto; }
-.mw-modal-body { padding: 14px 15px; overflow: auto; min-height: 0; }
-.mw-modal-foot { padding: 10px 15px; border-top: 1px solid var(--dsw-alias-border-l1); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.mw-modal-body { padding: 18px; overflow: auto; min-height: 0; }
+.mw-modal-foot { justify-content: flex-end; padding: 10px 15px; border-top: 1px solid var(--dsw-alias-border-l1); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .mw-toast { position: fixed; right: 18px; bottom: 18px; z-index: 320; max-width: min(440px, 86vw); padding: 9px 12px; border-radius: 8px; background: var(--dsw-alias-bg-overlay); border: 1px solid var(--dsw-alias-border-l2); box-shadow: 0 6px 24px rgba(0,0,0,.2); font-size: 12px; white-space: pre-wrap; }
 .mw-toast.error { border-color: var(--dsw-alias-state-error-primary); }
 .mw-notice { padding: 8px 10px; border-radius: 7px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); font-size: 12px; line-height: 1.6; white-space: pre-wrap; }
@@ -426,15 +446,6 @@ const MW_STYLE = `
 .mw-table th, .mw-table td { text-align: left; padding: 6px 7px; border-bottom: 1px solid var(--dsw-alias-border-l1); vertical-align: top; }
 .mw-table th { font-weight: 600; color: var(--dsw-alias-label-secondary); font-size: 11px; white-space: nowrap; }
 .mw-table tr:last-child td { border-bottom: 0; }
-.mw-calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-left: 1px solid var(--dsw-alias-border-l1); border-top: 1px solid var(--dsw-alias-border-l1); }
-.mw-cal-weekday, .mw-cal-cell { border-right: 1px solid var(--dsw-alias-border-l1); border-bottom: 1px solid var(--dsw-alias-border-l1); min-width: 0; }
-.mw-cal-weekday { padding: 7px 8px; font-size: 11px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); }
-.mw-cal-cell { min-height: 104px; padding: 5px; background: var(--dsw-alias-bg-layer-1); }
-.mw-cal-cell.other { background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 60%, transparent); color: var(--dsw-alias-state-idle-primary); }
-.mw-cal-cell.today { box-shadow: inset 0 0 0 2px var(--dsw-alias-brand-primary); }
-.mw-cal-day { font-size: 11px; color: var(--dsw-alias-label-secondary); display: flex; justify-content: space-between; align-items: center; }
-.mw-cal-event { display: block; width: 100%; border: 0; text-align: left; padding: 2px 4px; margin-top: 3px; border-radius: 4px; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); font-size: 10px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mw-cal-event:hover { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 20%, transparent); }
 .mw-signal { display: inline-flex; align-items: center; gap: 4px; }
 .mw-signal.red { color: var(--dsw-alias-state-error-primary); }
 .mw-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; }
@@ -451,7 +462,7 @@ const MW_STYLE = `
 .mw-root ::highlight(mw-followup) { background-color: rgba(225, 145, 50, .27); }
 .mw-root ::highlight(mw-highlight) { background-color: rgba(232, 197, 62, .33); }
 @media (max-width: 1050px) {
-  .mw-home-grid { grid-template-columns: minmax(0, 1fr); }
+
   .mw-grid4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mw-record-left.collapsed .mw-rail-list, .mw-record-left.collapsed .mw-rail-head { display: none; }
 }
@@ -462,11 +473,603 @@ const MW_STYLE = `
   .mw-side { min-width: 0; }
   .mw-hide-narrow { display: none !important; }
 }
+.mw-filters .mw-select { width: 150px; }
+.mw-filters input[type=date] { width: 128px; min-width: 0; }
+.mw-meeting-list { overflow: auto; }
+.mw-meeting-list td { padding: 12px; vertical-align: middle; }
+.mw-meeting-list th { padding: 10px 12px; font-size: 12px; background: var(--dsw-alias-bg-layer-2); }
+.mw-meeting-list tbody tr:hover { background: var(--mw-tint); }
+.mw-meeting-list td:first-child button { overflow-wrap: anywhere; }
+.mw-root :is(button, .mw-btn) { transition: background-color .14s, color .14s, border-color .14s; }
+@container workbench (max-width: 950px) {
+  .mw-nav { order: 3; width: 100%; flex-wrap: nowrap; overflow: auto; padding: 4px; }
+  .mw-topbar { gap: 5px; padding: 10px 14px 5px; }
+  .mw-navbtn { flex: 1 0 auto; justify-content: center; padding: 6px 8px; }
+}
+@container workbench (max-width: 780px) {
+  .mw-home-grid, .mw-home-stack { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .mw-page { padding: 14px; }
+  .mw-page-head { gap: 10px; }
+  .mw-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mw-filters > div, .mw-filters .mw-select { grid-column: 1 / -1; width: 100%; }
+  .mw-filters label { gap: 4px; }
+  .mw-filters input[type=date] { flex: 1; padding-inline: 4px; font-size: 12px; }
+  .mw-meeting-list :is(table, tbody) { display: block; }
+  .mw-meeting-list thead { display: none; }
+  .mw-meeting-list tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 12px; gap: 8px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+  .mw-meeting-list td { border: 0; padding: 0; overflow-wrap: anywhere; }
+  .mw-meeting-list td:first-child { min-width: 0 !important; }
+  .mw-meeting-list td:nth-child(3) { grid-column: 2; grid-row: 1; }
+  .mw-meeting-list td:nth-child(4), .mw-meeting-list td:last-child { grid-column: 1 / -1; }
+}
+@container workbench (max-width: 560px) {
+  .mw-nav { display: grid; grid-template-columns: repeat(3, 1fr); }
+  .mw-navbtn { padding: 5px 2px; }
+  .mw-dashboard .mw-page-head { margin: 0 0 14px; }
+  .mw-dashboard .mw-page-head > .mw-row { width: 100%; }
+  .mw-dashboard .mw-page-head .mw-btn { flex: 1; }
+  .mw-home-panel { padding: 12px 12px 6px; }
+  .mw-home-head, .mw-home-row { gap: 6px; }
+  .mw-week { gap: 2px; }
+  .mw-home-row > svg { display: none !important; }
+  .mw-dateblock { flex-basis: 50px; }
+  .mw-filters input[type=date] { font-size: 11px; }
+}
+`
+
+
+/* ---- 15-editor-styles.js ---- */
+// Match Harness compact controls and segmented tabs, with fallbacks for older hosts.
+const MW_EDITOR_STYLE = MW_BASE_STYLE + `
+.mw-detail {
+  --line: var(--dsw-alias-border-l2);
+  --hover: var(--dsw-alias-interactive-bg-hover, var(--mw-tint));
+  --surface: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2));
+  --radius: var(--dsw-radius-sm, 6px);
+  --muted: var(--dsw-alias-label-secondary);
+}
+.mw-detail .mw-btn, .mw-detail .mw-toolbtn, .mw-detail .mw-iconbtn {
+  min-height: 28px; font-size: 12px; line-height: 18px; border-radius: var(--radius);
+}
+.mw-detail .mw-btn:not(.mw-btn-ghost,.mw-btn-primary) {
+  background: transparent; border-color: transparent;
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, .5px) var(--dsw-alias-border-l3, var(--line));
+}
+.mw-detail .mw-iconbtn { width: 28px; flex: none; }
+.mw-detail .mw-toolbtn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex: none; white-space: nowrap; }
+.mw-detail :is(.mw-btn:not(.mw-btn-primary),.mw-toolbtn,.mw-iconbtn,.mw-annbtn):hover:not(:disabled),
+.mw-detail .mw-toolbtn[aria-pressed=true] { color: var(--dsw-alias-label-primary); background: var(--hover); }
+.mw-detail .mw-btn-primary:hover:not(:disabled) { filter: none; }
+.mw-detail :is(.mw-input,.mw-textarea,.mw-select) { min-width: 0; border-radius: var(--radius); border-color: var(--line); }
+.mw-detail :is(.mw-input,.mw-textarea,.mw-select):focus { border-color: var(--mw-accent); box-shadow: 0 0 0 2px var(--mw-tint); }
+.mw-detail .mw-badge-gray { color: var(--muted); background: var(--surface); }
+.mw-detail .mw-toolbtn:focus-visible { outline-offset: -2px; }
+.mw-detail .mw-record-head { border: none; padding: 12px 18px 4px; }
+.mw-detail .mw-record-title { font-size: 18px; font-weight: 600; }
+.mw-detail .mw-record-meta { margin: 2px 0 0 43px; font-size: 12px; }
+.mw-detail .mw-save-state { color: var(--muted); font-size: 12px; }
+.mw-detail-tabs { padding: 0 16px; flex: none; border-color: var(--line); }
+.mw-detail-tabs .mw-tab { font-size: 13px; padding: 9px 12px; white-space: nowrap; }
+.mw-detail-tabs .mw-tab.mw-active { font-weight: 500; }
+.mw-detail-tabs .mw-tab:hover { background: var(--hover); border-radius: var(--radius) var(--radius) 0 0; }
+.mw-record-body, .mw-minutes-layout { position: relative; }
+.mw-record-body { grid-template-rows: minmax(0, 1fr); }
+.mw-editor-wrap { container: editor / inline-size; }
+.mw-detail .mw-toolbar, .mw-minutes-bar, .mw-find, .mw-editor-footer {
+  display: flex; align-items: center; flex: none; gap: 6px; padding: 7px 16px;
+  background: var(--dsw-alias-bg-base); border-bottom: 1px solid var(--line);
+}
+.mw-detail .mw-toolbar { flex-wrap: nowrap; }
+.mw-format-tools, .mw-record-tools, .mw-sections { display: flex; align-items: center; gap: 2px; }
+.mw-format-tools { flex: 1; overflow: auto; scrollbar-width: thin; }
+.mw-record-tools { flex: none; }
+.mw-detail .mw-toolsep { flex: none; background: var(--line); margin: 0 4px; }
+.mw-detail .mw-editor { min-height: 0; padding: 26px max(24px, (100% - 780px) / 2) 64px; font-size: 15px; line-height: 1.9; }
+.mw-detail .mw-editor:empty::before { color: var(--muted); }
+.mw-detail .mw-editor::highlight(mw-search) { background: var(--dsw-static-amber-400, #f7ad31); color: #171717; }
+.mw-find { flex-wrap: wrap; background: var(--surface); }
+.mw-find .mw-input { flex: 1 1 110px; }
+.mw-editor-footer { color: var(--muted); border-top: 1px solid var(--line); border-bottom: none; padding-block: 4px; font-size: 12px; gap: 16px; }
+.mw-focus-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mw-focus-head .mw-btn { flex: none; }
+.mw-detail .mw-selection-bar { background: var(--dsw-alias-bg-layer-3); border-radius: var(--dsw-radius-md, 8px); }
+.mw-detail .mw-annbtn { padding: 5px 10px; font-size: 12px; }
+.mw-detail .mw-side { border-color: var(--line); }
+.mw-detail .mw-side-head { padding: 5px 10px; border-color: var(--line); }
+.mw-detail .mw-side-tabs, .mw-sections { padding: 2px; border-radius: var(--dsw-radius-lg, 10px); background: var(--surface); }
+.mw-detail .mw-side-tab, .mw-sections .mw-toolbtn {
+  flex: 1; height: 30px; border-radius: var(--dsw-radius-md, 8px); font-size: 12px; padding: 0 6px; white-space: nowrap;
+}
+.mw-detail .mw-side-tab.mw-on, .mw-detail .mw-sections .mw-toolbtn[aria-current] {
+  background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary);
+  box-shadow: inset 0 0 0 .5px var(--dsw-alias-border-l3); font-weight: 500;
+}
+.mw-detail .mw-side-scroll .mw-empty { border: none; }
+.mw-detail .mw-side-scroll { padding: 12px; }
+.mw-detail .mw-side-foot { padding: 8px 12px; }
+.mw-side .mw-grid2 { grid-template-columns: minmax(0,1fr); }
+.mw-detail .mw-item-card { padding: 12px; border-color: var(--line); }
+.mw-detail .mw-item-head .mw-badge { white-space: normal; }
+.mw-drawer-mask { position: absolute; inset: 0; z-index: 3; border: none; background: rgba(0,0,0,.18); }
+.mw-minutes, .mw-draft { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.mw-minutes-bar { flex-wrap: wrap; }
+.mw-minutes > .mw-notice { margin: 6px 12px 0 !important; max-height: 18%; overflow: auto; flex-shrink: 1; }
+.mw-minutes-layout { flex: 1 0 45%; min-height: 0; display: flex; }
+.mw-source { flex: none; width: clamp(290px, 32%, 480px); padding: 0 20px 24px; border-right: 1px solid var(--line); background: var(--dsw-alias-bg-layer-1); overflow-wrap: anywhere; }
+.mw-source-title { position: sticky; top: 0; background: inherit; padding: 14px 0 8px; }
+.mw-draft { container: draft / inline-size; }
+.mw-sections { margin: 12px auto 4px; width: min(410px, 96%); }
+.mw-draft-scroll { position: relative; padding: 0 max(22px, (100% - 840px) / 2) 32px; }
+.mw-draft-scroll > [data-section] { padding: 20px 0; outline: none; }
+.mw-draft-scroll > [data-section] + [data-section] { border-top: 1px solid var(--line); }
+.mw-doc-heading, .mw-draft .mw-section-title, [data-section=res] > .mw-row:first-child { margin-bottom: 14px; font-size: 15px; }
+.mw-draft .mw-field { gap: 6px; }
+.mw-draft :is(.mw-textarea,.mw-input) { font-size: 14px; padding: 7px 10px; }
+.mw-draft .mw-textarea { field-sizing: content; min-height: 60px; max-height: 45vh; line-height: 1.75; }
+.mw-topic { padding: 14px; margin-top: 12px; border-radius: var(--dsw-radius-md, 8px); background: var(--surface); }
+.mw-topic .mw-item-head input { flex: 1 1 160px; font-weight: 500; }
+.mw-resolution { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: start; gap: 6px; margin: 10px 0; }
+.mw-resolution .mw-textarea { min-height: 40px; }
+.mw-draft-scroll > .mw-empty { border: none; margin: 12% auto 0; font-size: 14px; max-width: 460px; }
+.mw-draft-scroll > .mw-empty strong { font-size: 18px; margin-bottom: 8px; }
+.mw-draft-scroll > .mw-empty .mw-btn { margin-top: 10px; height: 36px; padding-inline: 14px; font-size: 14px; }
+@container editor (width < 610px) {
+  .mw-detail .mw-toolbar { padding-inline: 6px; }
+  .mw-shortcuts { display: none; }
+  .mw-detail .mw-editor { padding: 16px 16px 40px; }
+  .mw-find .mw-input { flex-basis: 50%; }
+}
+@container draft (width < 620px) {
+  .mw-draft-scroll { padding-inline: 14px; }
+  .mw-draft .mw-grid2, .mw-draft .mw-grid3 { grid-template-columns: minmax(0,1fr); }
+  .mw-draft :is(.mw-action-top-grid,.mw-action-short-grid) { grid-template-columns: minmax(0,1fr) !important; }
+  .mw-resolution { grid-template-columns: auto minmax(0,1fr); }
+  .mw-resolution > .mw-row { grid-column: 2; justify-content: end; }
+  .mw-topic { padding: 10px; }
+  .mw-sections .mw-toolbtn { padding: 0 3px; }
+}
+@container workbench (width < 900px) {
+  .mw-source { position: absolute; inset: 0 auto 0 0; width: min(100%, 420px); z-index: 4; }
+}
+@container workbench (width < 800px) {
+  .mw-record-body > .mw-side { position: absolute; inset: 0 0 0 auto; z-index: 4; }
+  .mw-detail-tabs { flex-wrap: nowrap; overflow: auto; padding-inline: 5px; scrollbar-width: thin; }
+  .mw-detail-tabs .mw-tab { padding: 8px; }
+  .mw-detail .mw-record-meta, .mw-focus-head .mw-muted { display: none; }
+  .mw-detail .mw-record-head { padding: 6px 10px 2px; }
+  .mw-detail .mw-record-title-row { gap: 6px; }
+  .mw-detail .mw-record-title { flex-basis: 135px; font-size: 16px; }
+  .mw-minutes-bar { padding: 5px 8px; gap: 3px; }
+}
+@container workbench (width < 560px) {
+  .mw-detail .mw-record-title { flex-basis: calc(100% - 40px); }
+  .mw-detail .mw-save-state { margin-left: auto; }
+  .mw-minutes-bar .mw-toolsep { display: none; }
+  .mw-minutes-bar .mw-grow { flex-basis: 0; }
+}
+`
+
+
+/* ---- 16-item-styles.js ---- */
+const MW_ITEM_STYLE = MW_EDITOR_STYLE + `
+.mw-actions-page { padding-top: 22px; }
+.mw-actions-page > * { max-width: 1100px; margin-inline: auto; }
+.mw-actions-page .mw-page-head { margin-bottom: 6px; }
+.mw-action-editor { container: actions / inline-size; }
+.mw-action-tools { margin-bottom: 10px; }
+.mw-actions-page .mw-action-tools {
+  position: sticky; top: -22px; z-index: 1; padding-block: 10px;
+  background: var(--dsw-alias-bg-base); border-bottom: 1px solid var(--line);
+}
+.mw-actions-page .mw-field { scroll-margin-block: 90px; }
+body[data-ds-dark-theme] :is(.mw-follow-page,.mw-action-editor,.mw-follow-local) { color-scheme: dark; }
+@container workbench (width < 781px) {
+  .mw-actions-page .mw-action-tools { top: -14px; }
+}
+.mw-detail .mw-action-entry { padding: 10px 14px; margin-bottom: 10px; border-radius: var(--dsw-radius-md, 8px); }
+.mw-action-heading, .mw-action-toggle, .mw-field-status, .mw-action-source {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+}
+.mw-action-heading { flex-wrap: wrap; gap: 6px; }
+.mw-action-heading .mw-drag-handle { font-size: 17px; color: var(--muted); }
+.mw-action-number { color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 2px; }
+.mw-action-toggle { flex: 1 1 130px; border: 0; background: transparent; text-align: left; padding: 5px 4px; border-radius: var(--radius); }
+.mw-action-toggle:hover { background: var(--hover); }
+.mw-action-toggle .mw-list-title, .mw-action-toggle .mw-list-sub { display: block; }
+.mw-action-toggle .mw-list-title { font-size: 14px; font-weight: 500; }
+.mw-action-toggle .mw-list-sub { font-size: 12px; }
+.mw-field-status { gap: 4px; color: var(--muted); font-size: 12px; }
+.mw-detail .mw-action-fields { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 14px; margin: 12px 0 6px; }
+.mw-action-fields .mw-field:nth-child(-n+2) { grid-column: span 2; }
+.mw-action-fields .mw-field-title { display: flex; align-items: center; gap: 6px; }
+.mw-missing { font-size: 11px; color: var(--dsw-alias-state-warn-primary); }
+.mw-detail .mw-action-fields :is(input,textarea) { padding: 7px 9px; line-height: 20px; font-size: 14px; }
+.mw-detail .mw-action-fields textarea { field-sizing: content; min-height: 36px; max-height: 220px; }
+.mw-action-source { align-items: baseline; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 8px; margin-top: 14px; font-size: 12px; color: var(--muted); }
+.mw-action-source summary { cursor: pointer; white-space: nowrap; }
+.mw-detail .mw-quote { font-size: 13px; padding: 8px 12px; margin-top: 8px; line-height: 1.7; }
+@container actions (width < 720px) {
+  .mw-detail .mw-action-fields { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; }
+  .mw-detail .mw-action-entry { padding: 10px; }
+}
+@container actions (width < 460px) {
+  .mw-action-toggle { order: 1; flex-basis: 100%; }
+  .mw-field-status { margin-right: auto; }
+  .mw-detail .mw-action-fields :is(input,textarea) { font-size: 13px; padding: 5px 7px; }
+  .mw-action-tools { gap: 5px; }
+  .mw-action-tools > .mw-grow { display: none; }
+  .mw-action-tools > .mw-small { margin-right: auto; }
+  .mw-action-source { gap: 2px; }
+}
+.mw-follow-sheet, .mw-follow-local { max-width: 1040px; margin: 0 auto; container: checklist / inline-size; }
+.mw-follow-sheet h1 { margin: 6px 0 22px; }
+.mw-follow-local > .mw-row { margin-bottom: 12px; }
+.mw-follow-columns, .mw-follow-row {
+  display: grid; grid-template-columns: 32px minmax(0, 1fr) minmax(160px, 32%);
+  align-items: center; gap: 12px; padding: 10px 8px;
+}
+.mw-follow-columns { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.mw-follow-columns :nth-child(2), .mw-follow-columns :last-child { padding-left: 7px; }
+.mw-follow-row { border-top: 1px solid var(--dsw-alias-border-l2); }
+.mw-follow-local .mw-follow-row { grid-template-columns: 24px minmax(0, 1fr) 28px; gap: 4px; padding-inline: 0; }
+.mw-follow-row input { width: 16px; height: 16px; margin: 0; justify-self: center; accent-color: var(--mw-accent); cursor: pointer; }
+.mw-follow-text, .mw-follow-link { padding: 6px; border: 1px solid transparent; background: transparent; border-radius: var(--dsw-radius-sm, 6px); min-width: 0; }
+.mw-root .mw-follow-text { width: 100%; font-size: 14px; line-height: 1.65; resize: none; field-sizing: content; overflow-wrap: anywhere; }
+.mw-follow-row[data-done=true] .mw-follow-text:not(:focus) { text-decoration: line-through; color: var(--dsw-alias-label-secondary); }
+.mw-follow-link { display: flex; gap: 6px; align-items: center; color: var(--dsw-alias-label-secondary); text-align: left; }
+.mw-follow-text:hover, .mw-follow-link:hover { background: var(--dsw-alias-interactive-bg-hover, var(--mw-tint)); }
+.mw-follow-text:focus { outline: none; border-color: var(--dsw-alias-border-l3); box-shadow: 0 0 0 2px var(--mw-tint); }
+@container checklist (width < 560px) {
+  .mw-follow-columns { display: none; }
+  .mw-follow-sheet .mw-follow-row { grid-template-columns: 22px minmax(0,1fr); gap: 0 6px; padding-inline: 0; }
+  .mw-follow-link { grid-column: 2; justify-self: start; max-width: 100%; font-size: 12px; }
+}
+`
+
+
+/* ---- 17-calendar-styles.js ---- */
+const MW_CALENDAR_STYLE = MW_ITEM_STYLE + `
+.mw-calendar {
+  --cal-line: var(--dsw-alias-border-l2);
+  --cal-muted: var(--dsw-alias-label-secondary);
+  --cal-hover: var(--dsw-alias-interactive-bg-hover, var(--mw-tint));
+  --cal-module: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2));
+  --cal-radius: var(--dsw-radius-sm, 6px);
+  display: flex; flex: 1; min-height: 0; font-variant-numeric: tabular-nums;
+}
+.mw-calendar-main { display: flex; flex: 1; min-width: 0; flex-direction: column; padding: 0 20px 20px; overflow: auto; }
+.mw-calendar-head, .mw-agenda-head { display: flex; align-items: center; gap: 6px; min-height: 76px; flex: none; }
+.mw-calendar-head { position: sticky; top: 0; z-index: 2; background: var(--dsw-alias-bg-base); }
+.mw-calendar :is(.mw-btn,.mw-iconbtn) { height: 28px; border-radius: var(--cal-radius); }
+.mw-calendar .mw-iconbtn { width: 28px; }
+.mw-calendar .mw-btn {
+  padding-inline: 10px; background: transparent; border-color: transparent; font-size: 12px;
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, .5px) var(--dsw-alias-border-l3, var(--cal-line));
+}
+.mw-calendar :is(.mw-btn,.mw-iconbtn,.mw-month-title,.mw-month-options button,.mw-agenda-row):hover:not(:disabled) { background: var(--cal-hover); }
+.mw-month-picker { position: relative; }
+.mw-root .mw-month-title { display: flex; gap: 8px; align-items: center; background: transparent; border: none;
+  padding: 4px 6px; font-size: 20px; font-weight: 600; border-radius: var(--cal-radius); white-space: nowrap; }
+.mw-cal-total { font-size: 12px; color: var(--cal-muted); }
+.mw-month-popup { position: absolute; top: calc(100% + 5px); left: 0; width: 248px; padding: 12px;
+  background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-base)); border: 1px solid var(--cal-line);
+  box-shadow: 0 6px 24px rgba(0,0,0,.13); border-radius: var(--dsw-radius-lg, 12px); text-align: center; }
+.mw-month-options { display: grid; grid-template-columns: repeat(4,1fr); gap: 4px; margin-top: 10px; }
+.mw-month-options button { height: 32px; background: transparent; border: none; border-radius: var(--cal-radius); }
+.mw-month-options button[aria-pressed=true] { background: var(--cal-module); font-weight: 600; }
+.mw-calendar-grid {
+  display: grid; flex: 1 0 auto; min-height: calc(30px + var(--weeks) * 84px);
+  grid-template-columns: repeat(7, minmax(0,1fr)); border: 1px solid var(--cal-line);
+  border-radius: var(--dsw-radius-md, 8px); overflow: hidden;
+}
+.mw-cal-weekday { display: flex; align-items: center; justify-content: center; background: var(--cal-module); color: var(--cal-muted); font-size: 12px; }
+.mw-cal-cell { scroll-margin-top: 76px; min-height: 84px; position: relative; display: flex; flex-direction: column; gap: 3px; padding: 5px;
+  border-top: 1px solid var(--cal-line); min-width: 0; }
+.mw-cal-cell:not(:nth-child(7n)) { border-right: 1px solid var(--cal-line); }
+.mw-cal-cell[data-other=true] { color: var(--dsw-alias-label-tertiary, var(--cal-muted)); }
+.mw-cal-cell:hover { background: var(--cal-hover); }
+.mw-cal-cell[data-selected=true] { background: var(--cal-module); box-shadow: inset 0 0 0 1px var(--mw-accent); }
+.mw-cal-day { display: flex; justify-content: space-between; align-items: center; padding: 0; border: none; background: transparent; }
+.mw-cal-day::after { content: ''; position: absolute; inset: 0; }
+.mw-calendar .mw-cal-day:focus-visible { outline: none; }
+.mw-cal-day:focus-visible::after { outline: 2px solid var(--mw-accent); outline-offset: -2px; }
+.mw-cal-number { display: grid; place-items: center; width: 25px; height: 25px; border-radius: 50%; font-weight: 500; }
+.mw-cal-day[aria-current=date] .mw-cal-number { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); }
+.mw-cal-count { display: none; }
+.mw-root .mw-cal-event, .mw-root .mw-cal-more { position: relative; display: flex; align-items: center; gap: 4px; text-align: left;
+  padding: 2px 4px; border: none; border-radius: 4px; font-size: 11px; line-height: 16px; min-width: 0; white-space: nowrap; }
+.mw-root .mw-cal-event {
+  --event-color: var(--dsw-alias-state-business-primary, var(--mw-accent));
+  background: color-mix(in srgb, var(--event-color) 9%, transparent); color: var(--dsw-alias-label-primary);
+}
+.mw-cal-event:is([data-status=draft],[data-status=to-organize]) { --event-color: var(--dsw-alias-state-warn-primary); }
+.mw-cal-event[data-status=finalized] { --event-color: var(--dsw-alias-state-success-primary); }
+.mw-cal-event[data-status=archived] { --event-color: var(--cal-muted); color: var(--cal-muted); }
+.mw-cal-event::before { content: ''; width: 2px; height: 12px; border-radius: 2px; flex: none; background: var(--event-color); }
+.mw-root .mw-cal-event:hover { background: color-mix(in srgb, var(--event-color) 18%, transparent); }
+.mw-root .mw-cal-more { color: var(--cal-muted); background: transparent; }
+.mw-root .mw-cal-more:hover { color: var(--dsw-alias-label-primary); text-decoration: underline; }
+.mw-agenda { width: clamp(284px, 26%, 380px); border-left: 1px solid var(--cal-line); display: flex; flex-direction: column; }
+.mw-agenda-head { margin: 0 18px; }
+.mw-agenda-head h2 { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: 17px; font-weight: 600; }
+.mw-agenda-head h2 span { font-size: 13px; font-weight: 400; color: var(--cal-muted); }
+.mw-agenda-list { flex: 1; padding: 0 12px 12px; }
+.mw-agenda-row { display: grid; gap: 6px; padding: 14px 8px; text-align: left; width: 100%; border: none;
+  border-top: 1px solid var(--cal-line); background: transparent; overflow-wrap: anywhere; }
+.mw-agenda-row strong { font-size: 15px; font-weight: 500; }
+.mw-agenda-row .mw-row { gap: 6px; }
+.mw-agenda-row :is(.mw-badge-gray,.mw-badge-idle) { color: var(--cal-muted); background: var(--cal-module); }
+.mw-agenda-row .mw-badge-blue { color: var(--dsw-alias-state-business-primary); }
+.mw-cal-empty { display: grid; color: var(--cal-muted); justify-items: center; gap: 10px; border-top: 1px solid var(--cal-line); padding: 42px 0; }
+@container workbench (width < 1050px) {
+  .mw-calendar-main { padding-inline: 12px; }
+  .mw-cal-cell { padding-inline: 3px; }
+  .mw-cal-event span:not(.mw-ellipsis) { display: none; }
+}
+@container workbench (width < 870px) {
+  .mw-calendar { display: block; padding: 0 14px; }
+  .mw-calendar-main { padding: 0; overflow: visible; }
+  .mw-calendar-head { min-height: 58px; }
+  .mw-calendar-grid { min-height: calc(30px + var(--weeks) * 48px); flex: none; }
+  .mw-cal-cell { scroll-margin-top: 58px; min-height: 48px; padding: 2px; }
+  .mw-root .mw-cal-event, .mw-root .mw-cal-more { display: none; }
+  .mw-cal-day { align-items: center; flex-direction: column; flex: 1; justify-content: start; }
+  .mw-cal-count { display: block; font-size: 10px; line-height: 15px; color: var(--cal-muted); }
+  .mw-cal-count::after { content: ' 场'; }
+  .mw-agenda { width: 100%; border: none; }
+  .mw-agenda-head { min-height: 68px; margin: 0 4px; }
+  .mw-agenda-list { padding-inline: 0; overflow: visible; }
+  .mw-cal-empty { padding: 20px 0; }
+}
+@container workbench (width < 480px) {
+  .mw-cal-total { display: none; }
+  .mw-calendar-head { gap: 2px; }
+  .mw-root .mw-month-title { font-size: 17px; gap: 4px; padding-inline: 2px; }
+  .mw-calendar { padding-inline: 10px; }
+}
+`
+
+
+/* ---- 18-import-styles.js ---- */
+const MW_IMPORT_STYLE = MW_CALENDAR_STYLE + `
+.mw-import {
+  --line: var(--dsw-alias-border-l2);
+  --hover: var(--dsw-alias-interactive-bg-hover, var(--mw-tint));
+  --surface: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2));
+  --muted: var(--dsw-alias-label-secondary);
+  --radius: var(--dsw-radius-sm, 6px);
+  display: flex; flex-direction: column; min-height: 0; flex: 1;
+}
+body[data-ds-dark-theme] .mw-import { color-scheme: dark; }
+.mw-import-scroll { flex: 1; padding: 24px 28px; }
+.mw-import-inner { max-width: 1100px; margin: 0 auto; }
+.mw-import .mw-page-head { align-items: center; margin-bottom: 20px; }
+.mw-import .mw-page-sub { font-size: 13px; }
+.mw-import .mw-btn { min-height: 34px; font-size: 13px; gap: 5px; padding: 0 12px; border-radius: var(--dsw-radius-md, 8px); }
+.mw-import .mw-btn-sm { min-height: 28px; font-size: 12px; padding: 0 10px; border-radius: var(--radius); }
+.mw-import .mw-btn:not(.mw-btn-ghost,.mw-btn-primary) { background: transparent; border-color: transparent;
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width,.5px) var(--dsw-alias-border-l3,var(--line)); }
+.mw-import .mw-btn:not(.mw-btn-primary):hover:not(:disabled) { background: var(--hover); }
+.mw-import .mw-btn-primary:hover:not(:disabled) { filter: none; }
+.mw-import .mw-btn[aria-pressed=true] { background: var(--surface); font-weight: 500; }
+.mw-import :is(.mw-input,.mw-textarea) { border-color: var(--line); min-width: 0; border-radius: var(--radius); }
+.mw-import .mw-input { height: 34px; }
+.mw-import .mw-notice { margin-top: 12px; overflow-wrap: anywhere; }
+.mw-import-setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+.mw-import-switch { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--dsw-radius-lg,10px); background: var(--surface); }
+.mw-import-switch button { display: flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 15px;
+  border: 0; border-radius: var(--dsw-radius-md,8px); background: transparent; color: var(--muted); }
+.mw-import-switch button:hover, .mw-import-switch button[aria-pressed=true] { color: var(--dsw-alias-label-primary); }
+.mw-import-switch button[aria-pressed=true] { background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-base)); font-weight: 500;
+  box-shadow: inset 0 0 0 .5px var(--dsw-alias-border-l3); }
+.mw-connection, .mw-import-filename { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); }
+.mw-connection { font-size: 12px; margin-left: 6px; }
+.mw-import-range, .mw-import-connect, .mw-import-file, .mw-import-filters {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+}
+.mw-import-dates { display: grid; grid-template-columns: minmax(0, 150px) auto minmax(0, 150px); gap: 9px; align-items: center; }
+.mw-import-range > .mw-btn { margin-left: auto; }
+.mw-range-error { font-size: 12px; color: var(--dsw-alias-state-error-primary); }
+.mw-import-connect { color: var(--muted); padding: 12px; background: var(--surface); border-radius: var(--radius); }
+.mw-import-file { padding: 12px 14px; border-radius: var(--dsw-radius-md,8px); background: var(--surface); }
+.mw-import-filename { flex: 1; }
+.mw-import-file[data-loaded=false] { flex-direction: column; padding: 36px 12px; background: transparent; border: 1px dashed var(--dsw-alias-border-l3); }
+.mw-import-file[data-loaded=false] .mw-import-filename { flex-direction: column; max-width: 100%; gap: 12px; }
+.mw-import-file[data-drag=true] { outline: 1px solid var(--mw-accent); background: var(--mw-tint); }
+.mw-import-empty { display: grid; justify-items: center; gap: 12px; padding: 48px 12px; color: var(--muted); text-align: center; }
+.mw-import-results { margin-top: 18px; }
+.mw-import-results h2 { font-size: 16px; font-weight: 600; margin: 0; }
+.mw-import-filters { margin: 10px 0 14px; justify-content: space-between; }
+.mw-import-search { position: relative; width: min(260px,100%); }
+.mw-import-search svg { position: absolute; top: 10px; left: 10px; pointer-events: none; color: var(--muted); }
+.mw-import-search input { padding-left: 32px; }
+.mw-import-day + .mw-import-day { margin-top: 12px; }
+.mw-import-day-title { display: flex; align-items: center; gap: 10px; background: var(--surface); padding: 7px 12px; font-size: 12px; font-weight: 500; border-radius: var(--radius); }
+.mw-import-day-title span { color: var(--muted); font-weight: 400; }
+.mw-import-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 0 10px; padding: 0 10px; }
+.mw-import-row + .mw-import-row { border-top: 1px solid var(--line); }
+.mw-import-row:hover { background: var(--hover); }
+.mw-import-row[data-checked=true] { background: color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--mw-accent)) 6%, transparent); }
+.mw-import-main { display: grid; grid-template-columns: 18px 100px minmax(0,1fr); gap: 12px; align-items: baseline; padding: 14px 0; }
+label.mw-import-main { cursor: pointer; }
+.mw-import-main input { width: 16px; height: 16px; margin: 0; align-self: start; margin-top: 3px; accent-color: var(--mw-accent); cursor: pointer; }
+.mw-import-marker { color: var(--muted); align-self: start; margin-top: 4px; }
+.mw-import-time { font-size: 12px; font-variant-numeric: tabular-nums; }
+.mw-import-text { display: flex; align-items: baseline; gap: 10px; min-width: 0; white-space: nowrap; }
+.mw-import-text strong, .mw-import-meta { overflow: hidden; text-overflow: ellipsis; }
+.mw-import-text strong { font-size: 14px; font-weight: 500; }
+.mw-import-meta { flex-shrink: 0; max-width: 40%; color: var(--muted); font-size: 12px; }
+.mw-import-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: end; }
+.mw-import .mw-badge-gray { color: var(--muted); background: var(--surface); }
+.mw-import-description { grid-column: 1 / -1; margin: -7px 0 12px 142px; color: var(--muted); font-size: 12px; }
+.mw-import-description summary { cursor: pointer; width: fit-content; }
+.mw-import-description .mw-wrap { padding: 6px 0; max-height: 190px; overflow: auto; }
+.mw-import-footer { flex: none; padding: 12px 28px; background: var(--dsw-alias-bg-base); border-top: 1px solid var(--line); }
+.mw-import-review { display: grid; gap: 4px; padding: 10px 0; overflow-wrap: anywhere; }
+.mw-import-review + .mw-import-review { border-top: 1px solid var(--line); }
+.mw-change-list { background: var(--surface); padding: 12px; border-radius: var(--radius); margin: 8px 0; }
+.mw-change-list > div { display: grid; grid-template-columns: 64px 1fr auto 1fr; gap: 8px; padding: 5px 0; }
+.mw-change-list del { color: var(--muted); }
+@container workbench (width < 825px) {
+  .mw-import-scroll { padding: 16px; }
+  .mw-import-footer { padding: 10px 16px; }
+  .mw-import-search { width: 100%; }
+  .mw-import-range { gap: 8px; }
+  .mw-import-dates { width: 100%; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); }
+  .mw-import-actions { max-width: 170px; gap: 4px; }
+  .mw-import-file[data-loaded=true] .mw-import-filename { flex-basis: 100%; }
+}
+@container workbench (width < 610px) {
+  .mw-import .mw-page-head { gap: 4px; align-items: start; }
+  .mw-import .mw-page-head .mw-grow { flex: 1 1 150px; }
+  .mw-import .mw-btn-sm { padding: 0 6px; }
+  .mw-import .mw-input { font-size: 12px; padding-inline: 5px; }
+  .mw-import .mw-import-search input { padding-left: 30px; }
+  .mw-import-switch { width: 100%; }
+  .mw-import-switch button { flex: 1; padding-inline: 4px; }
+  .mw-import-row { grid-template-columns: minmax(0,1fr); padding: 10px 6px; gap: 6px; }
+  .mw-import-main { grid-template-columns: 18px minmax(0,1fr); padding: 0; gap: 3px 8px; }
+  .mw-import-text { grid-column: 2; }
+  .mw-import-actions { justify-content: start; max-width: none; margin-left: 26px; }
+  .mw-import-description { margin: 0 0 0 26px; }
+  .mw-import-footer .mw-grow { display: none; }
+  .mw-import-footer .mw-import-inner { display: grid; grid-template-columns: minmax(0,1fr) auto; }
+  .mw-import-footer .mw-btn { justify-self: start; }
+  .mw-import-footer .mw-btn-primary { justify-self: end; }
+  .mw-import-footer [role=status] { overflow-wrap: anywhere; }
+  .mw-import-file { padding: 10px 6px; }
+  .mw-import-file .mw-row { gap: 4px; }
+}
+`
+
+
+/* ---- 19-settings-styles.js ---- */
+const MW_SETTINGS_STYLE = MW_IMPORT_STYLE + `
+.mw-settings {
+  --line: var(--dsw-alias-border-l2);
+  --muted: var(--dsw-alias-label-secondary);
+  --surface: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2));
+  --radius: var(--dsw-radius-md,8px);
+  flex: 1; padding: 0 28px; scroll-padding-block: 20px 90px;
+}
+body[data-ds-dark-theme] .mw-settings { color-scheme: dark; }
+.mw-pref-layout { max-width: 1040px; margin: 0 auto; display: grid; grid-template-columns: 200px minmax(0,1fr); gap: 40px; align-items: start; }
+.mw-pref-nav { position: sticky; top: 0; display: grid; gap: 3px; padding: 28px 0; }
+.mw-pref-nav h1 { padding-left: 10px; margin: 0 0 17px; }
+.mw-pref-nav button {
+  display: flex; align-items: center; gap: 10px; white-space: nowrap; border: none; border-radius: var(--radius);
+  padding: 10px 12px; color: var(--muted); background: transparent; text-align: start;
+}
+.mw-pref-nav button:hover { background: var(--dsw-alias-interactive-bg-hover,var(--surface)); }
+.mw-pref-nav button[aria-current] { background: var(--surface); color: var(--dsw-alias-label-primary); font-weight: 500; }
+.mw-pref-short { display: none; }
+.mw-pref-dot { width: 6px; height: 6px; margin-left: auto; border-radius: 50%; background: var(--mw-accent); }
+.mw-pref-body { min-width: 0; overflow-wrap: anywhere; padding-top: 28px; }
+.mw-pref-body h2 { margin: 0; font-size: 20px; line-height: 30px; font-weight: 600; }
+.mw-pref-body h3 { margin: 0; font-size: 15px; font-weight: 550; }
+.mw-pref-body p { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.65; }
+.mw-pref-body fieldset { border: 0; min-width: 0; margin: 0; padding: 0; }
+.mw-pref-group { display: flex; flex-direction: column; gap: 16px; padding: 24px 0; }
+.mw-pref-group + .mw-pref-group, .mw-pref-advanced, .mw-pref-footer { border-top: 1px solid var(--line); }
+.mw-pref-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.mw-pref-line .mw-grow { min-width: 0; flex: 1 1 210px; }
+.mw-pref-body .mw-grid2 { gap: 16px; }
+.mw-pref-body .mw-field { gap: 7px; min-width: 0; }
+.mw-pref-body .mw-field-title { font-size: 13px; color: inherit; font-weight: 500; }
+.mw-pref-body :is(.mw-input,.mw-select,.mw-textarea) { min-width: 0; min-height: 38px; padding: 7px 11px; border-radius: var(--radius); }
+.mw-pref-body :is(.mw-input,.mw-select,.mw-textarea):not(:focus) { border-color: var(--line); }
+.mw-pref-body .mw-select:disabled { color: var(--muted); background: var(--surface); }
+.mw-pref-body input[type=number] { max-width: 160px; }
+.mw-pref-body input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(--mw-accent); }
+.mw-pref-body label.mw-pref-line { cursor: pointer; display: grid; grid-template-columns: auto 1fr; }
+.mw-pref-body .mw-btn { font-size: 13px; min-height: 34px; padding: 0 13px; border-radius: var(--radius); }
+.mw-pref-body .mw-btn:not(.mw-btn-ghost,.mw-btn-primary) { border-color: var(--line); background: transparent; }
+.mw-pref-body .mw-btn:not(.mw-btn-primary):hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, var(--surface)); }
+.mw-pref-surface { background: var(--surface); border-radius: var(--radius); padding: 16px; gap: 12px; }
+.mw-pref-template + .mw-pref-template { border-top: 1px solid var(--line); padding-top: 16px; }
+.mw-pref-advanced { padding: 18px 0; }
+.mw-pref-body summary { cursor: pointer; font-weight: 500; }
+.mw-pref-footer { position: sticky; bottom: 0; background: var(--dsw-alias-bg-base); padding: 14px 0; }
+.mw-pref-footer .mw-grow { flex-basis: 100px; }
+.mw-pref-feedback { display: flex; align-items: baseline; gap: 6px; max-height: 28vh; overflow: auto; }
+.mw-pref-feedback svg { align-self: flex-start; margin-top: 3px; }
+.mw-pref-feedback[role=alert] { color: var(--dsw-alias-state-error-primary); }
+@container workbench (width < 860px) {
+  .mw-settings { padding: 0 16px; scroll-padding-top: 70px; }
+  .mw-pref-layout { display: block; }
+  .mw-pref-nav { display: flex; overflow-x: auto; padding: 10px 0; z-index: 2; background: var(--dsw-alias-bg-base); border-bottom: 1px solid var(--line); }
+  .mw-pref-nav h1, .mw-pref-nav button svg { display: none !important; }
+  .mw-pref-nav button { padding: 7px 10px; gap: 5px; }
+  .mw-pref-body { padding-top: 18px; }
+  .mw-pref-group { padding: 18px 0; }
+}
+@container workbench (width < 580px) {
+  .mw-pref-nav { justify-content: space-between; gap: 2px; }
+  .mw-pref-nav button { position: relative; flex: 1 0 auto; justify-content: center; padding: 8px 4px; }
+  .mw-pref-label { display: none; }
+  .mw-pref-short { display: inline; }
+  .mw-pref-dot { position: absolute; top: 3px; right: 3px; width: 5px; height: 5px; }
+  .mw-pref-body .mw-grid2 { grid-template-columns: minmax(0,1fr); }
+  .mw-pref-footer { justify-content: end; }
+  .mw-pref-footer .mw-grow { flex-basis: 100%; }
+  .mw-pref-footer .mw-grow:empty { display: none; }
+  .mw-pref-body .mw-btn { padding: 0 10px; }
+}
+`
+
+
+/* ---- 19a-create-styles.js ---- */
+const MW_STYLE = MW_SETTINGS_STYLE + `
+.mw-create-modal {
+  --create-border: var(--dsw-alias-border-l2);
+  --create-radius: var(--dsw-radius-md, 8px);
+  background: var(--dsw-alias-bg-layer-1);
+  min-width: 0;
+  max-width: calc(100vw - 36px);
+  max-height: min(90vh, calc(100dvh - 36px));
+  border-radius: var(--dsw-radius-lg, 12px);
+}
+body[data-ds-dark-theme] .mw-create-modal { color-scheme: dark; }
+.mw-create-modal .mw-modal-head { padding: 15px 20px; }
+.mw-create-modal .mw-modal-head h2 { font-size: 17px; font-weight: 600; }
+.mw-create-modal .mw-modal-body { padding: 20px; }
+.mw-create-modal .mw-modal-foot { padding: 12px 20px; }
+.mw-create-form { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: 15px; }
+.mw-create-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 12px; }
+.mw-create-form .mw-field { min-width: 0; gap: 6px; }
+.mw-create-form .mw-field-title { font-size: 13px; font-weight: 500; color: var(--dsw-alias-label-primary); }
+.mw-create-form :is(.mw-input,.mw-textarea) { min-width: 0; min-height: 36px; padding: 7px 10px; border-radius: var(--create-radius); }
+.mw-create-form :is(.mw-input,.mw-textarea):not(:focus) { border-color: var(--create-border); }
+.mw-create-form .mw-input[aria-invalid] { border-color: var(--dsw-alias-state-error-primary); }
+.mw-create-error { color: var(--dsw-alias-state-error-primary); font-size: 12px; margin-top: -10px; }
+.mw-create-submit-error { margin-top: 12px; overflow-wrap: anywhere; }
+.mw-create-more { justify-self: start; margin-left: -6px; color: var(--dsw-alias-label-secondary); }
+.mw-create-footer, .mw-create-submit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mw-create-footer { width: 100%; justify-content: space-between; }
+.mw-create-submit { margin-left: auto; justify-content: end; }
+.mw-create-footer .mw-btn { min-height: 34px; border-radius: var(--create-radius); }
+@media (max-width: 460px) {
+  .mw-create-modal .mw-modal-head, .mw-create-modal .mw-modal-body, .mw-create-modal .mw-modal-foot { padding-inline: 13px; }
+  .mw-create-footer, .mw-create-submit { gap: 5px; }
+  .mw-create-footer .mw-btn { padding-inline: 8px; }
+}
 `
 
 
 /* ---- 20-ui.js ---- */
 const ICON_PATHS = {
+  pin: ['M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z', 'M15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z'],
+  undo: ['M9 5 4 10l5 5M4 10h10a6 6 0 0 1 6 6v2'],
+  redo: ['m15 5 5 5-5 5M20 10H10a6 6 0 0 0-6 6v2'],
+  ordered: ['M10 6h10M10 12h10M10 18h10M4 5l1-1v4M4 12q2-2 2 0l-2 2h2M4 17h2l-1 1q2 2-1 2'],
+  indent: ['M4 5h16M11 10h9M11 14h9M4 19h16M4 10l3 2-3 2'],
+  outdent: ['M4 5h16M11 10h9M11 14h9M4 19h16M7 10l-3 2 3 2'],
+  marker: ['m6 14 10-11 5 5-11 10-4-4ZM7 16l-3 3h5M13 20h8'],
+  clear: ['M4 5h14M11 5 7 19M14 14l6 6M20 14l-6 6'],
+  expand: ['M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5'],
+  panel: ['M3 5h18v14H3zM14 5v14'],
+  chevronUp: ['m5 15 7-7 7 7'],
+
   home: ['M3.5 10.5 12 3.5l8.5 7', 'M5.5 9.2v10.3h13V9.2', 'M9.5 19.5v-5.8h5v5.8'],
   calendar: ['M4 6.4h16v14H4z', 'M4 10.2h16', 'M8 3.8v4.6M16 3.8v4.6', 'M8 14h2M14 14h2M8 17h2'],
   list: ['M8 6.5h12M8 12h12M8 17.5h12', 'M4 6.5h.01M4 12h.01M4 17.5h.01'],
@@ -508,9 +1111,9 @@ function Icon({ name, size = 15, style = undefined }) {
   }, paths.map((d, i) => h('path', { key: i, d })))
 }
 
-function Button({ children, onClick, tone = '', size = '', disabled = false, title, type = 'button', style, className, busy = false }) {
+function Button({ children, onClick, tone = '', size = '', disabled = false, title, type = 'button', style, className, busy = false, form }) {
   return Btn({
-    type, onClick, disabled: disabled || busy, title,
+    type, form, onClick, disabled: disabled || busy, title,
     className: `mw-btn ${tone ? `mw-btn-${tone}` : ''} ${size ? `mw-btn-${size}` : ''} ${className || ''}`.trim(),
     style,
   }, busy ? D({ className: 'mw-spinner' }) : null, children)
@@ -548,17 +1151,34 @@ function Notice({ tone = 'info', children, style }) {
 
 function Spinner() { return D({ className: 'mw-spinner', 'aria-label': '处理中' }) }
 
-function Modal({ title, onClose, children, footer, width = 680, className = '' }) {
-  useEffect(() => {
-    const onKey = event => { if (event.key === 'Escape') { event.stopPropagation(); onClose && onClose() } }
-    document.addEventListener('keydown', onKey, true)
-    return () => document.removeEventListener('keydown', onKey, true)
-  }, [onClose])
-  return D({ className: 'mw-modal-backdrop', role: 'presentation', onMouseDown: event => { if (event.target === event.currentTarget) onClose && onClose() } },
-    D({ className: `mw-modal ${className}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title, style: { width } }, [
+function Modal({ title, onClose, children, footer, width = 680, className = '', initialFocus }) {
+  const dialog = useRef(null)
+  const opener = useRef(document.activeElement)
+  useLayoutEffect(() => {
+    if (initialFocus?.current) initialFocus.current.focus()
+    else if (!dialog.current.contains(document.activeElement)) dialog.current.focus()
+    return () => opener.current?.focus?.({ preventScroll: true })
+  }, [])
+  function handleKey(event) {
+    if (event.nativeEvent.isComposing) return
+    if (event.key === 'Escape') {
+      event.stopPropagation()
+      onClose?.()
+    }
+    if (event.key !== 'Tab') return
+    const controls = [...dialog.current.querySelectorAll('button, input, textarea, select, a[href], [tabindex]')]
+      .filter(el => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length)
+    const first = controls[0], last = controls.at(-1)
+    if (!first || event.target === dialog.current || event.target === (event.shiftKey ? first : last)) {
+      event.preventDefault()
+      ;(event.shiftKey ? last : first)?.focus()
+    }
+  }
+  return D({ className: 'mw-modal-backdrop', role: 'presentation', onMouseDown: event => { if (event.target === event.currentTarget) onClose?.() } },
+    D({ ref: dialog, tabIndex: -1, onKeyDown: handleKey, className: `mw-modal ${className}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title, style: { width } }, [
       D({ key: 'head', className: 'mw-modal-head' }, [
         h('h2', { key: 't' }, typeof title === 'function' ? title() : title),
-        h('button', { key: 'x', type: 'button', className: 'mw-iconbtn', 'aria-label': '关闭', onClick: onClose }, h(Icon, { name: 'close' })),
+        h('button', { key: 'x', type: 'button', className: 'mw-iconbtn', 'aria-label': '关闭', disabled: !onClose, onClick: onClose }, h(Icon, { name: 'close' })),
       ]),
       D({ key: 'body', className: 'mw-modal-body' }, children),
       footer ? D({ key: 'foot', className: 'mw-modal-foot' }, footer) : null,
@@ -566,8 +1186,18 @@ function Modal({ title, onClose, children, footer, width = 680, className = '' }
 }
 
 function Tabs({ value, onChange, items, className = '', style = undefined }) {
-  return D({ className: `mw-tabstrip ${className}`, style }, items.filter(Boolean).map(item =>
-    Btn({ key: item.id, type: 'button', className: `mw-tab ${value === item.id ? 'mw-active' : ''}`, onClick: () => onChange(item.id) },
+  const strip = useRef(null)
+  useLayoutEffect(() => {
+    const el = strip.current
+    const selected = el.querySelector('.mw-active')
+    if (!selected || el.scrollWidth <= el.clientWidth) return
+    const bounds = el.getBoundingClientRect()
+    const tab = selected.getBoundingClientRect()
+    if (tab.left < bounds.left) el.scrollLeft += tab.left - bounds.left
+    if (tab.right > bounds.right) el.scrollLeft += tab.right - bounds.right
+  }, [value])
+  return D({ ref: strip, className: `mw-tabstrip ${className}`, style }, items.filter(Boolean).map(item =>
+    Btn({ key: item.id, type: 'button', 'aria-pressed': value === item.id, className: `mw-tab ${value === item.id ? 'mw-active' : ''}`, onClick: () => onChange(item.id) },
       item.label, item.badge !== undefined && item.badge !== null ? h('span', { className: 'mw-xs mw-muted', style: { marginLeft: 4 } }, item.badge) : null)))
 }
 
@@ -607,18 +1237,6 @@ function useConfirmState() {
     ],
   }, h('div', { className: 'mw-wrap' }, request.message), request.detail ? h('div', { className: 'mw-muted mw-small', style: { marginTop: 8 } }, request.detail) : null) : null
   return { ask, dialog }
-}
-
-function formatReminderState(remindAt, completed) {
-  if (completed) return { label: '', tone: 'gray', text: '' }
-  if (!remindAt) return { label: '', tone: 'gray', text: '' }
-  const at = new Date(remindAt)
-  const now = new Date()
-  if (Number.isNaN(at.getTime())) return { label: '', tone: 'gray', text: '' }
-  const diff = at.getTime() - now.getTime()
-  if (diff < 0) return { label: '已到期', tone: 'red', text: `已到提醒时间：${fmtDateTime(remindAt)}` }
-  if (diff < 24 * 3600 * 1000) return { label: '即将到期', tone: 'orange', text: `提醒：${fmtDateTime(remindAt)}` }
-  return { label: '', tone: 'gray', text: `提醒：${fmtDateTime(remindAt)}` }
 }
 
 
@@ -670,50 +1288,89 @@ function MeetingInfoForm({ meeting, updateMeeting, summaries, notify }) {
   ])
 }
 
-function CreateMeetingModal({ onClose, onCreate, initial = {}, notify }) {
+function CreateMeetingModal({ onClose, onCreate, initial = {}, quick = false }) {
   const [title, setTitle] = useState(initial.title || '')
   const [date, setDate] = useState(initial.date || localDateStr())
   const [startTime, setStartTime] = useState(initial.startTime || '')
   const [endTime, setEndTime] = useState(initial.endTime || '')
   const [location, setLocation] = useState(initial.location || '')
   const [theme, setTheme] = useState(initial.theme || '')
-  const [busy, setBusy] = useState(false)
-  const [more, setMore] = useState(false)
+  const [savingMode, setSavingMode] = useState('')
+  const [more, setMore] = useState(!!initial.theme)
+  const [error, setError] = useState('')
+  const [titleError, setTitleError] = useState(false)
+  const titleInput = useRef(null)
+  const submitting = useRef(false)
+  const formId = 'mw-create-meeting-form'
+  const busy = !!savingMode
+  const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ + Enter' : 'Ctrl + Enter'
+
   async function submit(mode) {
-    if (!title.trim()) { notify?.('请先填写会议名称'); return }
-    setBusy(true)
+    if (submitting.current) return
+    if (!title.trim()) {
+      setTitleError(true)
+      titleInput.current?.focus()
+      return
+    }
+    setError('')
+    submitting.current = true
+    setSavingMode(mode)
     try {
       await onCreate({
         title: title.trim(), date, startTime, endTime, location: location.trim(), theme,
         remarks: initial.remarks || '', status: 'upcoming', source: initial.source || null,
         participantText: initial.participantText || '', materials: initial.materials || [],
       }, mode)
-      onClose && onClose()
-    } finally { setBusy(false) }
+      onClose?.()
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      submitting.current = false
+      setSavingMode('')
+    }
   }
+
   return h(Modal, {
-    title: '新建会议', onClose, width: 600,
-    footer: [
-      h(Button, { key: 'cancel', onClick: onClose }, '取消'),
-      h(Button, { key: 'quick', onClick: () => submit('record'), busy }, '只填名称，快速开始记录'),
-      h(Button, { key: 'create', tone: 'primary', onClick: () => submit('info'), busy }, '创建并完善信息'),
-    ],
-  }, [
-    D({ key: 'main' }, [
-      h(Field, { key: 'title', label: '会议名称' }, h('input', { className: 'mw-input', autoFocus: true, value: title, placeholder: '例如：项目评审会', onChange: e => setTitle(e.target.value), onKeyDown: e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit('record') } })),
-      D({ key: 'time', className: 'mw-grid4', style: { marginTop: 10 } }, [
-        h(Field, { key: 'd', label: '日期' }, h('input', { className: 'mw-input', type: 'date', value: date, onChange: e => setDate(e.target.value) })),
-        h(Field, { key: 's', label: '开始' }, h('input', { className: 'mw-input', type: 'time', value: startTime, onChange: e => setStartTime(e.target.value) })),
-        h(Field, { key: 'e', label: '结束' }, h('input', { className: 'mw-input', type: 'time', value: endTime, onChange: e => setEndTime(e.target.value) })),
-        h(Field, { key: 'l', label: '地点' }, h('input', { className: 'mw-input', value: location, onChange: e => setLocation(e.target.value) })),
-      ]),
-      h('button', { key: 'more', type: 'button', className: 'mw-btn mw-btn-ghost mw-btn-sm', style: { marginTop: 8 }, onClick: () => setMore(v => !v) }, more ? '收起可选信息' : '展开主题等可选信息'),
-      more ? D({ key: 'extra', style: { marginTop: 8 } }, [
-        h(Field, { key: 'theme', label: '会议主题', style: { marginTop: 8 } }, h('textarea', { className: 'mw-textarea', rows: 2, value: theme, onChange: e => setTheme(e.target.value) })),
-      ]) : null,
-      h(Notice, { key: 'hint', tone: 'info', style: { marginTop: 12 } }, '会议创建后，参会人员、主题、资料等都可以在「会议信息」中继续补充。会议开始后直接进入记录，不需要先填完整表单。'),
-    ]),
-  ])
+    title: quick ? '快速记录' : '新建会议',
+    onClose: busy ? undefined : onClose,
+    width: quick ? 430 : 560,
+    className: 'mw-create-modal',
+    initialFocus: titleInput,
+    footer: D({ className: 'mw-create-footer' },
+      h(Button, { disabled: busy, tone: 'ghost', onClick: onClose }, '取消'),
+      D({ className: 'mw-create-submit' },
+        !quick && h(Button, { disabled: busy, busy: savingMode === 'record', onClick: () => submit('record'), title: shortcut },
+          savingMode === 'record' ? '正在创建…' : '创建并记录'),
+        h(Button, { tone: 'primary', type: 'submit', form: formId, disabled: busy, busy: savingMode === (quick ? 'record' : 'info') },
+          savingMode === (quick ? 'record' : 'info') ? '正在创建…' : quick ? '开始记录' : '创建会议'))),
+  }, h('form', { id: formId, onSubmit: event => { event.preventDefault(); void submit(quick ? 'record' : 'info') },
+    onKeyDown: event => {
+      if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.repeat || !(event.metaKey || event.ctrlKey)) return
+      event.preventDefault()
+      void submit('record')
+    } },
+    h('fieldset', { disabled: busy, className: 'mw-create-form' },
+      h(Field, { label: '会议名称' },
+        Inp({ ref: titleInput, className: 'mw-input', value: title, placeholder: '例如：项目评审会',
+          'aria-required': true, 'aria-invalid': titleError || undefined, 'aria-describedby': titleError ? 'mw-create-title-error' : undefined,
+          onChange: event => { setTitle(event.target.value); setTitleError(false); setError('') },
+          onKeyDown: event => { if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.repeat)) event.preventDefault() },
+        })),
+      titleError && D({ id: 'mw-create-title-error', role: 'alert', className: 'mw-create-error' }, '请输入会议名称'),
+      quick ? Span({ className: 'mw-small mw-muted' }, '按 Enter 开始记录，其他信息可稍后补充。') :
+        h(React.Fragment, null,
+          D({ className: 'mw-create-grid' },
+            h(Field, { label: '会议日期' }, Inp({ className: 'mw-input', type: 'date', value: date, onChange: e => setDate(e.target.value) })),
+            h(Field, { label: '会议地点' }, Inp({ className: 'mw-input', value: location, placeholder: '会议室或线上链接', onChange: e => setLocation(e.target.value) })),
+            h(Field, { label: '开始时间' }, Inp({ className: 'mw-input', type: 'time', value: startTime, onChange: e => setStartTime(e.target.value) })),
+            h(Field, { label: '结束时间' }, Inp({ className: 'mw-input', type: 'time', value: endTime, onChange: e => setEndTime(e.target.value) }))),
+          Btn({ type: 'button', className: 'mw-btn mw-btn-ghost mw-btn-sm mw-create-more', 'aria-expanded': more,
+            'aria-controls': 'mw-create-topic', onClick: () => setMore(value => !value) },
+            h(Icon, { name: more ? 'chevronUp' : 'chevronDown', size: 14 }), '会议主题'),
+          D({ id: 'mw-create-topic', hidden: !more },
+            h(Field, { label: '会议主题' }, h('textarea', { className: 'mw-textarea', rows: 3, value: theme,
+              placeholder: '填写会议议题或背景（选填）', onChange: e => setTheme(e.target.value) }))))),
+    error && D({ role: 'alert', className: 'mw-notice error mw-create-submit-error' }, error)))
 }
 
 
@@ -756,19 +1413,47 @@ function actionMissing(a) {
   return ACTION_FIELD_KEYS.filter(k => !String(a[k] || '').trim()).map(k => ACTION_FIELD_LABELS[k])
 }
 
-function ActionItemsEditor({ meeting, updateMeeting, workspace, compact = false, onLocate, notify, onFlush, readOnly = false }) {
+function ActionItemsEditor({ meeting, updateMeeting, workspace, standalone = false, onLocate, notify, onFlush, readOnly = false }) {
   const [extract, setExtract] = useState({ loading: false, result: null, candidates: [], error: '' })
   const [dragId, setDragId] = useState(null)
   const [dragOverId, setDragOverId] = useState(null)
   const items = [...(meeting.actionItems || [])].sort((a, b) => (a.order || 0) - (b.order || 0))
   const missingCount = items.filter(a => actionMissing(a).length).length
 
+  const [expanded, setExpanded] = useState(() => new Set(items.slice(0, 1).map(a => a.id)))
+  const root = useRef(null)
+  const focusField = useRef(null)
+  useLayoutEffect(() => {
+    if (!focusField.current) return
+    const { id, field } = focusField.current
+    const row = [...root.current.querySelectorAll('[data-action]')].find(el => el.dataset.action === id)
+    const input = row?.querySelector('[data-field="' + field + '"]')
+    input?.focus({ preventScroll: true })
+    input?.scrollIntoView({ block: 'center' })
+    focusField.current = null
+  })
+  function reveal(id, field) {
+    focusField.current = { id, field }
+    setExpanded(prev => new Set([...prev, id]))
+  }
+  function toggle(id) {
+    setExpanded(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+  const allOpen = items.every(a => expanded.has(a.id))
+  const firstGap = items.find(a => actionMissing(a).length)
   function updateOne(id, patch) {
     updateMeeting(m => ({ ...m, actionItems: m.actionItems.map(a => a.id === id ? { ...a, ...patch, updatedAt: nowIso() } : a) }))
   }
   function addBlank() {
+    const id = uid('action')
+    reveal(id, 'desc')
     updateMeeting(m => ({ ...m, actionItems: [...m.actionItems, {
-      id: uid('action'), desc: '', plan: '', standard: '', deadline: '', owner: '', department: '',
+      id, desc: '', plan: '', standard: '', deadline: '', owner: '', department: '',
       sourceAnnotationId: null, sourceQuote: '', order: m.actionItems.length, createdAt: nowIso(), updatedAt: nowIso(),
     }] }))
   }
@@ -832,6 +1517,7 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, compact = false,
       return notify?.('已采用建议，手动填写的字段已保留。')
     }
     let added = 0
+    let firstId
     updateMeeting(m => {
       const list = [...m.actionItems]
       const existing = new Set(list.map(a => String(a.desc || '').replace(/\s+/g, '').toLowerCase()).filter(Boolean))
@@ -840,8 +1526,10 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, compact = false,
         const norm = String(c.desc || '').replace(/\s+/g, '').toLowerCase()
         if (existing.has(norm)) continue
         existing.add(norm)
+        const id = uid('action')
+        firstId ||= id
         list.push({
-          id: uid('action'), desc: c.desc || '', plan: c.plan || '', standard: c.standard || '',
+          id, desc: c.desc || '', plan: c.plan || '', standard: c.standard || '',
           deadline: c.deadline || '', owner: c.owner || '', department: c.department || '',
           sourceAnnotationId: null, sourceQuote: c.sourceQuote || '', order: order++, createdAt: nowIso(), updatedAt: nowIso(),
         })
@@ -850,6 +1538,7 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, compact = false,
       return { ...m, actionItems: list }
     })
     setExtract({ loading: false, result: null, candidates: [], error: '' })
+    if (firstId) reveal(firstId, 'desc')
     notify?.(`已加入 ${added} 条 AI 提取的行动事项。所有字段仍可继续修改。`)
   }
   const ExtractingModal = extract.result ? h(Modal, {
@@ -882,12 +1571,20 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, compact = false,
     ]))) : h('div', { key: 'empty', className: 'mw-empty-inline' }, '没有发现需要新增的、与现有事项不重复的行动事项。'),
   ]) : null
 
-  return D({ className: 'mw-action-editor' }, [
-    D({ key: 'top', className: 'mw-row mw-row-wrap', style: { marginBottom: 6 } }, [
-      h('span', { key: 'c', className: 'mw-xs mw-muted' }, `${items.length} 条行动事项${missingCount ? ` · ${missingCount} 条有缺失字段` : ''}`),
-      h('span', { key: 'g', className: 'mw-grow' }),
-      !readOnly ? h(Button, { key: 'extract', size: 'sm', onClick: runExtract, busy: extract.loading, title: 'AI 只从正式记录中提取候选，不直接写入，须由你确认' }, [h(Icon, { key: 'i', name: 'sparkles', size: 12 }), extract.loading ? '识别中…' : 'AI 提取']) : null,
-      !readOnly ? h(Button, { key: 'add', size: 'sm', onClick: addBlank }, '+ 手动新增') : null,
+  return D({ ref: root, className: 'mw-action-editor' }, [
+    D({ key: 'top', className: 'mw-row mw-row-wrap mw-action-tools' }, [
+      Span({ key: 'c', className: 'mw-small mw-muted', role: 'status' },
+        standalone ? `共 ${items.length} 条 · ${items.length - missingCount} 条信息完整` : `${items.length} 条行动事项`),
+      standalone && firstGap && h(Button, { key: 'gap', size: 'sm', tone: 'ghost',
+        onClick: () => reveal(firstGap.id, ACTION_FIELD_KEYS.find(k => !String(firstGap[k] || '').trim())) },
+        h(Icon, { name: 'warning' }), `${missingCount} 条待补充`, h(Icon, { name: 'chevronRight', size: 13 })),
+      Span({ key: 'g', className: 'mw-grow' }),
+      standalone && items.length > 0 && h(Button, { key: 'toggle', size: 'sm', tone: 'ghost',
+        onClick: () => setExpanded(new Set(allOpen ? [] : items.map(a => a.id))) }, allOpen ? '全部收起' : '全部展开'),
+      !readOnly && h(Button, { key: 'extract', size: 'sm', onClick: () => runExtract(), busy: extract.loading,
+        title: '从会议记录提取候选，确认后添加' }, h(Icon, { name: 'sparkles' }), extract.loading ? '识别中…' : 'AI 提取'),
+      !readOnly && h(Button, { key: 'add', size: 'sm', tone: standalone ? 'primary' : '', onClick: addBlank },
+        h(Icon, { name: 'plus' }), standalone ? '新增事项' : '手动新增'),
     ]),
     extract.error ? h(Notice, { key: 'err', tone: 'error', style: { marginBottom: 6 } }, [
       D({ key: 'm' }, `AI 提取失败：${extract.error}`),
@@ -895,84 +1592,49 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, compact = false,
     ]) : null,
     items.length ? items.map((a, i) => {
       const missing = actionMissing(a)
+      const open = !standalone || expanded.has(a.id)
+      const summary = [a.owner, a.department, a.deadline].filter(Boolean).join(' · ')
       return D({
-        key: a.id, className: `mw-item-card ${dragOverId === a.id ? 'mw-drop-target' : ''}`,
-        onDragOver: !readOnly ? e => { e.preventDefault(); setDragOverId(a.id) } : undefined,
-        onDragLeave: !readOnly ? () => setDragOverId(prev => prev === a.id ? null : prev) : undefined,
-        onDrop: !readOnly ? e => { e.preventDefault(); reorderByDrag(dragId, a.id); setDragId(null); setDragOverId(null) } : undefined,
+        key: a.id, 'data-action': a.id, className: `mw-item-card mw-action-entry ${dragOverId === a.id ? 'mw-drop-target' : ''}`,
+        onDragOver: dragId ? e => { e.preventDefault(); setDragOverId(a.id) } : undefined,
+        onDragLeave: () => setDragOverId(prev => prev === a.id ? null : prev),
+        onDrop: dragId ? e => { e.preventDefault(); reorderByDrag(dragId, a.id); setDragId(null); setDragOverId(null) } : undefined,
       }, [
-        D({ key: 'h', className: 'mw-item-head' }, [
-          !readOnly ? h('span', { key: 'dh', className: 'mw-drag-handle', draggable: true, title: '拖动调整顺序', onDragStart: e => { setDragId(a.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', a.id) }, onDragEnd: () => { setDragId(null); setDragOverId(null) } }, '⠿') : null,
-          h('span', { key: 'i', className: 'mw-item-index' }, String(i + 1)),
-          missing.length ? h(Badge, { key: 'm', tone: 'yellow' }, `缺：${missing.join('、')}`) : h(Badge, { key: 'm', tone: 'green' }, '六字段完整'),
-          h('span', { key: 'sp', className: 'mw-grow' }),
-          !readOnly && a.sourceQuote ? h(Button,{key:'structure',size:'sm',disabled:extract.loading,onClick:()=>runExtract(a)},'AI 整理此项') : null,
-          !readOnly ? h(IconButton, { key: 'up', icon: 'chevronLeft', size: 12, title: '上移', disabled: i === 0, onClick: () => move(i, -1) }) : null,
-          !readOnly ? h(IconButton, { key: 'dn', icon: 'chevronRight', size: 12, title: '下移', disabled: i === items.length - 1, onClick: () => move(i, 1) }) : null,
-          !readOnly ? h(IconButton, { key: 'del', icon: 'trash', size: 13, title: '删除行动事项', onClick: () => { if (window.confirm('删除这条行动事项？原始会议记录不会被删除。')) remove(a.id) } }) : null,
-        ]),
-        D({ key: 'fields', className: 'mw-action-fields' }, [
-          D({ key: 'top', className: 'mw-action-top-grid', style: { gridTemplateColumns: compact ? 'minmax(0, 1fr)' : 'minmax(0, .8fr) minmax(0, 1.4fr)' } }, [
-            h('label', { key: 'desc', className: 'mw-field' }, [
-              h('span', { key: 'l', className: 'mw-compact-label' }, `事项描述${missing.includes(ACTION_FIELD_LABELS.desc) ? ' · 待补' : ''}`),
-              h('input', { key: 'i', className: 'mw-input', value: a.desc || '', readOnly, onChange: e => updateOne(a.id, { desc: e.target.value }) }),
-            ]),
-            h('label', { key: 'plan', className: 'mw-field' }, [
-              h('span', { key: 'l', className: 'mw-compact-label' }, `行动计划${missing.includes(ACTION_FIELD_LABELS.plan) ? ' · 待补' : ''}`),
-              h('textarea', {
-                key: 'i', className: 'mw-textarea mw-action-plan', value: a.plan || '', readOnly,
-                rows: Math.max(1, Math.min(4, Math.ceil((a.plan || '').length / (compact ? 26 : 65)))),
-                placeholder: '可填写几十个字的行动计划…', onChange: e => updateOne(a.id, { plan: e.target.value }),
-              }),
-            ]),
-          ]),
-          D({ key: 'short', className: 'mw-action-short-grid', style: { gridTemplateColumns: compact ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1.45fr) minmax(86px, .85fr) minmax(72px, .7fr) minmax(102px, 1fr)' } },
-            ['standard', 'deadline', 'owner', 'department'].map(key =>
-              h('label', { key, className: 'mw-field' }, [
-                h('span', { key: 'l', className: 'mw-compact-label' }, `${ACTION_FIELD_LABELS[key]}${missing.includes(ACTION_FIELD_LABELS[key]) ? ' · 待补' : ''}`),
-                h('input', { key: 'i', className: 'mw-input', value: a[key] || '', readOnly, onChange: e => updateOne(a.id, { [key]: e.target.value }) }),
-              ]))),
-        ]),
-        a.sourceQuote ? h('div', { key: 'q', className: 'mw-quote' }, [
-          `来源原文：${clipText(a.sourceQuote, compact ? 120 : 260)}`,
-          onLocate ? h('button', { key: 'l', type: 'button', className: 'mw-btn mw-btn-ghost mw-btn-sm', style: { marginLeft: 4 }, onClick: () => onLocate(a.sourceQuote, 0) }, '定位原文') : null,
-        ]) : null,
+        D({ key: 'h', className: 'mw-action-heading' },
+          !readOnly && Span({ className: 'mw-drag-handle', draggable: true, title: '拖动排序',
+            onDragStart: e => { setDragId(a.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', a.id) },
+            onDragEnd: () => { setDragId(null); setDragOverId(null) } }, '⠿'),
+          Span({ className: 'mw-action-number' }, i + 1),
+          standalone && Btn({ type: 'button', className: 'mw-action-toggle', 'aria-expanded': open, onClick: () => toggle(a.id) },
+            h(Icon, { name: open ? 'chevronDown' : 'chevronRight' }),
+            Span({ className: 'mw-list-main' }, Span({ className: 'mw-list-title' }, a.desc || '未命名行动事项'),
+              !open && summary && Span({ className: 'mw-list-sub' }, summary))),
+          Span({ className: 'mw-field-status', title: missing.join('、') },
+            h(Icon, { name: missing.length ? 'edit' : 'check', size: 13 }), missing.length ? `待补 ${missing.length} 项` : '信息完整'),
+          !standalone && Span({ className: 'mw-grow' }),
+          !readOnly && D({ className: 'mw-row mw-gap4' },
+            h(IconButton, { icon: 'chevronUp', title: '上移', disabled: i === 0, onClick: () => move(i, -1) }),
+            h(IconButton, { icon: 'chevronDown', title: '下移', disabled: i === items.length - 1, onClick: () => move(i, 1) }),
+            h(IconButton, { icon: 'trash', title: '删除行动事项', onClick: () => {
+              if (window.confirm('删除这条行动事项？原始会议记录不会被删除。')) remove(a.id)
+            } }))),
+        open && D({ key: 'fields', className: 'mw-action-fields' },
+          ...ACTION_FIELD_KEYS.map(key => {
+            const label = ACTION_FIELD_LABELS[key]
+            const props = { className: key === 'plan' ? 'mw-textarea' : 'mw-input', 'data-field': key, 'aria-label': label,
+              value: a[key] || '', readOnly, onChange: e => updateOne(a.id, { [key]: e.target.value }) }
+            return Lbl({ key, className: 'mw-field' },
+              Span({ className: 'mw-field-title' }, label, missing.includes(label) && Span({ className: 'mw-missing' }, '待补')),
+              key === 'plan' ? TA({ ...props, rows: 2, placeholder: '写明具体步骤和交付内容' }) : Inp(props))
+          })),
+        open && a.sourceQuote && D({ key: 'source', className: 'mw-action-source' },
+          h('details', { className: 'mw-grow' }, h('summary', null, '来源原文'), D({ className: 'mw-quote' }, a.sourceQuote)),
+          onLocate && h(Button, { size: 'sm', tone: 'ghost', onClick: () => onLocate(a.sourceQuote, 0) }, '定位原文'),
+          !readOnly && h(Button, { size: 'sm', tone: 'ghost', disabled: extract.loading, onClick: () => runExtract(a) },
+            h(Icon, { name: 'sparkles' }), 'AI 整理此项')),
       ])
-    }) : h(EmptyState, { title: '尚无行动事项' }, '可在会议记录中选中文字后点击「行动事项」，也可以手动新增，或让 AI 提取候选后再确认。'),
+    }) : h(EmptyState, { key: 'empty', title: '暂无行动事项' }, '选中会议记录中的文字并标记为「行动」，或手动新增。AI 提取的候选需确认后才会加入。'),
     ExtractingModal,
-  ])
-}
-
-function FollowUpFields({ follow, categories, onChange, showDetail = true, onGenerated, meeting, compact = false }) {
-  const cat = categories.find(c => c.id === follow.categoryId)
-  const isMeetingCategory = cat && cat.name === '会议安排'
-  return D({ className: compact ? '' : 'mw-item-card' }, [
-    D({ key: 't', className: 'mw-field' }, [
-      h('span', { key: 'l', className: 'mw-compact-label' }, '跟进事项标题'),
-      h('input', { key: 'i', className: 'mw-input', value: follow.title || '', placeholder: '例如：安排产品专题讨论会', onChange: e => onChange({ title: e.target.value }) }),
-    ]),
-    D({ key: 'meta', className: 'mw-grid2', style: { marginTop: 5 } }, [
-      h('label', { key: 'cat', className: 'mw-field' }, [
-        h('span', { key: 'l', className: 'mw-compact-label' }, '分类'),
-        h('select', { key: 's', className: 'mw-select', value: follow.categoryId || 'cat-other', onChange: e => onChange({ categoryId: e.target.value }) }, categories.map(c => h('option', { key: c.id, value: c.id }, c.name))),
-      ]),
-      h('label', { key: 'rem', className: 'mw-field' }, [
-        h('span', { key: 'l', className: 'mw-compact-label' }, '提醒时间'),
-        h('input', { key: 'i', className: 'mw-input', type: 'datetime-local', value: follow.remindAt || '', onChange: e => onChange({ remindAt: e.target.value }) }),
-      ]),
-    ]),
-    showDetail ? h('label', { key: 'd', className: 'mw-field', style: { marginTop: 5 } }, [
-      h('span', { key: 'l', className: 'mw-compact-label' }, '详细说明'),
-      h('textarea', { key: 'i', className: 'mw-textarea', rows: compact ? 2 : 3, value: follow.detail || '', onChange: e => onChange({ detail: e.target.value }) }),
-    ]) : null,
-    follow.completed ? h('label', { key: 'r', className: 'mw-field', style: { marginTop: 5 } }, [
-      h('span', { key: 'l', className: 'mw-compact-label' }, '处理结果 / 备注'),
-      h('textarea', { key: 'i', className: 'mw-textarea', rows: 2, value: follow.result || '', onChange: e => onChange({ result: e.target.value }) }),
-    ]) : null,
-    onGenerated ? h('div', { key: 'ai', className: 'mw-row', style: { marginTop: 5 } }, [
-      h(Button, { key: 'a', size: 'sm', onClick: onGenerated, busy: false }, [h(Icon, { key: 'i', name: 'sparkles', size: 12 }), 'AI 完善建议']),
-      isMeetingCategory ? h('span', { key: 'h', className: 'mw-xs mw-muted' }, '「会议安排」类事项可一键创建会议草稿') : null,
-    ]) : null,
   ])
 }
 
@@ -1013,146 +1675,238 @@ function AnnotationsPanel({ meeting, updateMeeting, onLocate, notify }) {
 
 /* ---- 40-home-calendar.js ---- */
 function MeetingInlineRow({ meeting, onOpen, showDate = true }) {
-  return D({ className: 'mw-home-row', role: 'button', tabIndex: 0, onClick: () => onOpen && onOpen(meeting.id, meeting._openTab), onKeyDown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen && onOpen(meeting.id, meeting._openTab) } } }, [
-    showDate ? D({ key: 'd', className: 'mw-dateblock' }, [
-      h('b', { key: 'd' }, meeting.date ? meeting.date.slice(8, 10) : '—'),
-      h('span', { key: 'm' }, meeting.date ? `${Number(meeting.date.slice(5, 7))}月 ${meeting.date <= localDateStr() ? '已到' : '待到'}` : '待定'),
-    ]) : h(Icon, { key: 'i', name: 'calendar', size: 16 }),
-    D({ key: 'm', className: 'mw-list-main' }, [
-      D({ key: 't', className: 'mw-list-title' }, meeting.title || '未命名会议'),
-      D({ key: 's', className: 'mw-list-sub' }, `${fmtDateCN(meeting.date, true)} · ${fmtTimeLabel(meeting)}${meeting.location ? ' · ' + meeting.location : ''}`),
-    ]),
-    h(StatusBadge, { key: 's', status: meeting.status }),
-  ])
+  const { date, title, location, status } = meeting
+  const subtitle = showDate ? fmtTimeLabel(meeting) : meeting.endTime ? '至 ' + meeting.endTime : ''
+  return Btn({ type: 'button', className: 'mw-home-row', onClick: () => onOpen(meeting.id), title },
+    Span({ className: 'mw-dateblock' }, showDate ? fmtShortDate(date) : meeting.startTime || (meeting.allDay ? '全天' : '待定')),
+    Span({ className: 'mw-list-main' },
+      Span({ className: 'mw-list-title' }, title || '未命名会议'),
+      Span({ className: 'mw-list-sub' }, [subtitle, location].filter(Boolean).join(' · '))),
+    h(StatusBadge, { status }), h(Icon, { name: 'chevronRight', size: 14 }))
 }
 
 function HomeView({ meetings, followUps, onOpenMeeting, onGo, onNewMeeting, onCompleteFollowUp, today }) {
-  const live = meetings.filter(m => !m.deletedAt)
-  const todayList = live.filter(m => m.date === today && m.status !== 'archived').sort(compareMeetingStart)
-  const upcoming = live.filter(m => m.date > today && m.status !== 'archived').sort(compareMeetingStart).slice(0, 6)
-  const pending = live.filter(m => m.date && m.date <= today && m.status !== 'archived' && m.status !== 'finalized').sort((a, b) => compareMeetingStart(b, a)).slice(0, 8)
-  const pendingFollow = followUps.filter(f => !f.completed).sort((a, b) => {
-    const ax = a.remindAt || '9999'
-    const bx = b.remindAt || '9999'
-    return ax.localeCompare(bx) || a.createdAt.localeCompare(b.createdAt)
-  }).slice(0, 8)
-
-  function openWhere(id, tab) {
-    const meeting = meetings.find(m => m.id === id)
-    if (!meeting) return
-    onOpenMeeting(id, tab || (meeting.status === 'upcoming' && meeting.date > today ? 'info' : (meeting.hasMinutes ? 'minutes' : 'record')))
+  const [selection, setSelection] = useState(null)
+  const day = selection || today
+  const date = new Date(day + 'T12:00:00')
+  const offset = (date.getDay() + 6) % 7
+  const relativeDay = n => localDateStr(new Date(date.getFullYear(), date.getMonth(), date.getDate() + n))
+  const live = meetings.filter(m => !m.deletedAt && m.status !== 'archived').sort(compareMeetingStart)
+  const days = new Map()
+  for (const m of live) {
+    if (!days.has(m.date)) days.set(m.date, [])
+    days.get(m.date).push(m)
   }
-  return D({ className: 'mw-page mw-scroll' }, [
-    D({ key: 'head', className: 'mw-page-head' }, [
-      D({ key: 'left' }, [
-        h('h1', { key: 't', className: 'mw-page-title' }, '会议工作台'),
-        h('p', { key: 's', className: 'mw-page-sub' }, `${fmtDateCN(today, true)} · 记录、整理、跟进，在同一处完成`),
-      ]),
-      D({ key: 'right', className: 'mw-grow mw-row mw-row-wrap', style: { justifyContent: 'flex-end' } }, [
-        h(Button, { key: 'new', tone: 'primary', onClick: onNewMeeting }, [h(Icon, { key: 'i', name: 'plus', size: 14 }), '新建会议']),
-        h(Button, { key: 'rec', onClick: () => onGo('record-quick') }, [h(Icon, { key: 'i', name: 'edit', size: 14 }), '快速开始记录']),
-        h(Button, { key: 'import', onClick: () => onGo('import') }, [h(Icon, { key: 'i', name: 'import', size: 14 }), '从 Coremail 导入']),
-      ]),
-    ]),
-    D({ key: 'grid', className: 'mw-home-grid' }, [
-      D({ key: 'left', className: 'mw-home-stack' }, [
-        D({ key: 'today', className: 'mw-panel mw-home-panel' }, [
-          D({ key: 'h', className: 'mw-home-head' }, [h('h3', { key: 't' }, '今日会议'), h('span', { key: 'c', className: 'mw-xs mw-muted' }, `${todayList.length} 场`)]),
-          todayList.length ? todayList.map(m => h(MeetingInlineRow, { key: m.id, meeting: m, onOpen: openWhere })) : h(EmptyState, { title: '今天暂时没有会议' }, '可以手动新建会议，或从 Coremail 导入已安排的行程。', h('div', { key: 'a', style: { marginTop: 8 } }, h(Button, { tone: 'primary', onClick: onNewMeeting }, '新建今日会议'))),
-        ]),
-        D({ key: 'upcoming', className: 'mw-panel mw-home-panel' }, [
-          D({ key: 'h', className: 'mw-home-head' }, [h('h3', { key: 't' }, '即将召开'), h('button', { key: 'all', type: 'button', className: 'mw-btn mw-btn-ghost mw-btn-sm', onClick: () => onGo('meetings') }, '查看会议管理')]),
-          upcoming.length ? upcoming.map(m => h(MeetingInlineRow, { key: m.id, meeting: m, onOpen: openWhere })) : h('div', { className: 'mw-empty-inline' }, '近期没有已纳入工作台的会议。'),
-        ]),
-        D({ key: 'pending', className: 'mw-panel mw-home-panel' }, [
-          D({ key: 'h', className: 'mw-home-head' }, [h('h3', { key: 't' }, '待整理纪要'), h('span', { key: 'c', className: 'mw-xs mw-muted' }, `${pending.length} 场`)]),
-          pending.length ? pending.map(m => h(MeetingInlineRow, { key: m.id, meeting: { ...m, _openTab: m.hasMinutes ? 'minutes' : 'record' }, onOpen: openWhere })) : h('div', { className: 'mw-empty-inline' }, '已召开的会议都已定稿或归档。'),
-        ]),
-      ]),
-      D({ key: 'right', className: 'mw-home-stack' }, [
-        D({ key: 'follow', className: 'mw-panel mw-home-panel' }, [
-          D({ key: 'h', className: 'mw-home-head' }, [h('h3', { key: 't' }, '我的待跟进'), h('button', { key: 'all', type: 'button', className: 'mw-btn mw-btn-ghost mw-btn-sm', onClick: () => onGo('followups') }, '查看全部')]),
-          pendingFollow.length ? pendingFollow.map(f => {
-            const state = formatReminderState(f.remindAt, f.completed)
-            return D({ key: f.id, className: 'mw-home-row' }, [
-              h('input', { key: 'c', type: 'checkbox', checked: false, title: '标记为已完成', onChange: () => onCompleteFollowUp(f) }),
-              D({ key: 'm', className: 'mw-list-main' }, [
-                D({ key: 't', className: 'mw-list-title', title: f.title }, f.title || '未命名跟进事项'),
-                D({ key: 's', className: 'mw-list-sub' }, `${f.meetingTitle || '未关联会议'}${state.text ? ' · ' + state.text : ' · 未设提醒'}`),
-              ]),
-              state.label ? h(Badge, { key: 'b', tone: state.tone }, state.label) : null,
-            ])
-          }) : h(EmptyState, { title: '没有待处理的个人跟进事项' }, '会议记录中选中一段话，点击「需跟进事项」即可加入这里。'),
-        ]),
-        D({ key: 'quick', className: 'mw-panel mw-home-panel' }, [
-          D({ key: 'h', className: 'mw-home-head' }, h('h3', null, '快捷操作')),
-          D({ key: 'b', className: 'mw-quickbar' }, [
-            h(Button, { key: 'n', onClick: onNewMeeting }, [h(Icon, { key: 'i', name: 'plus' }), '新建会议']),
-            h(Button, { key: 'i', onClick: () => onGo('import') }, [h(Icon, { key: 'i', name: 'import' }), '从 Coremail 导入']),
-            h(Button, { key: 'r', onClick: () => onGo('record-quick') }, [h(Icon, { key: 'i', name: 'edit' }), '快速开始记录']),
-            h(Button, { key: 'h', onClick: () => onGo('meetings') }, [h(Icon, { key: 'i', name: 'list' }), '历史会议']),
-            h(Button, { key: 'f', onClick: () => onGo('followups') }, [h(Icon, { key: 'i', name: 'followup' }), '我的跟进']),
-          ]),
-          h('div', { key: 'hint', className: 'mw-xs mw-muted', style: { marginTop: 10, lineHeight: 1.7 } }, '模型辅助不会自动写入任何结论。所有 AI 结果都要经你确认；原始会议记录始终单独保留。'),
-        ]),
-      ]),
-    ]),
-  ])
+  const agenda = days.get(day) || []
+  const upcoming = live.filter(m => m.date > today)
+  const currentTime = localDateTimeStr().slice(11)
+  const pending = live.filter(m => m.date && m.date <= today && m.status !== 'finalized' &&
+    (m.date < today || m.status !== 'upcoming' || (m.endTime && m.endTime <= currentTime))).reverse()
+  const tasks = followUps.filter(f => !f.completed)
+  function rows(list, showDate = true) {
+    return list.map(m => h(MeetingInlineRow, {
+      key: m.id, meeting: m, showDate,
+      onOpen: id => onOpenMeeting(id, m.status === 'upcoming' && m.date > today ? 'info' : m.hasMinutes ? 'minutes' : 'record'),
+    }))
+  }
+  function heading(icon, title, count, action) {
+    return D({ className: 'mw-home-head' }, h(Icon, { name: icon, size: 18 }), h('h3', null, title),
+      Span({ className: 'mw-count' }, count), Span({ className: 'mw-grow' }), action)
+  }
+  function link(label, page) {
+    return h(Button, { tone: 'ghost', size: 'sm', onClick: () => onGo(page) }, label, h(Icon, { name: 'chevronRight', size: 13 }))
+  }
+  return D({ className: 'mw-page mw-scroll' }, D({ className: 'mw-dashboard' },
+    D({ className: 'mw-page-head' },
+      D({ className: 'mw-grow' }, h('h1', { className: 'mw-page-title' }, '会议概览'),
+        P({ className: 'mw-page-sub' }, fmtDateCN(today, true))),
+      D({ className: 'mw-row' },
+        h(Button, { onClick: () => onGo('import') }, h(Icon, { name: 'import' }), '导入日程'),
+        h(Button, { tone: 'primary', onClick: () => onGo('record-quick') }, h(Icon, { name: 'edit' }), '快速记录'))),
+    D({ className: 'mw-home-grid' },
+      D({ className: 'mw-home-stack' },
+        D({ className: 'mw-panel mw-home-panel' },
+          heading('calendar', day === today ? '今日会议' : fmtShortDate(day) + ' 会议', agenda.length,
+            D({ className: 'mw-row mw-gap4' },
+              h(IconButton, { icon: 'chevronLeft', label: '上一周', onClick: () => setSelection(relativeDay(-7)) }),
+              h(Button, { size: 'sm', onClick: () => setSelection(null), disabled: day === today }, '今天'),
+              h(IconButton, { icon: 'chevronRight', label: '下一周', onClick: () => setSelection(relativeDay(7)) }))),
+          D({ className: 'mw-week' }, Array.from('一二三四五六日', (label, i) => {
+            const key = relativeDay(i - offset)
+            const count = days.get(key)?.length || 0
+            return Btn({ key, type: 'button', 'aria-pressed': key === day, 'aria-current': key === today ? 'date' : undefined,
+              title: fmtDateCN(key, true) + ' · ' + count + ' 场会议', onClick: () => setSelection(key) },
+              Span(null, '周' + label), h('b', null, Number(key.slice(-2))), h('i', { hidden: !count }))
+          })),
+          agenda.length ? rows(agenda, false) : D({ className: 'mw-agenda-empty' },
+            Span({ className: 'mw-empty-icon' }, h(Icon, { name: 'calendar', size: 26 })),
+            h('strong', null, day === today ? '今天暂无会议' : '当天暂无会议'),
+            h(Button, { tone: 'ghost', onClick: () => onNewMeeting(day) }, h(Icon, { name: 'plus' }), '安排会议'))),
+        D({ className: 'mw-panel mw-home-panel' },
+          heading('clock', '即将召开', upcoming.length, link('全部会议', 'meetings')),
+          upcoming.length ? rows(upcoming.slice(0, 6)) : D({ className: 'mw-empty-inline' }, '暂无后续会议安排'))),
+      D({ className: 'mw-home-stack' },
+        D({ className: 'mw-panel mw-home-panel' },
+          heading('followup', '我的待跟进', tasks.length, link('查看全部', 'followups')),
+          tasks.length ? tasks.slice(0, 8).map(f => {
+            return D({ key: f.id, className: 'mw-home-row' },
+              Inp({ type: 'checkbox', checked: false, 'aria-label': '完成跟进 ' + f.title, onChange: () => onCompleteFollowUp(f) }),
+              Btn({ type: 'button', className: 'mw-list-main', title: f.title, onClick: () => f.meetingId ?
+                onOpenMeeting(f.meetingId, f.sourceAnnotationId ? 'record' : 'followups') : onGo('followups') },
+                Span({ className: 'mw-list-title' }, f.title || '未命名跟进事项'),
+                Span({ className: 'mw-list-sub' }, f.meetingTitle || '未命名会议')))
+          }) : D({ className: 'mw-empty-inline' }, '暂无待跟进事项。在记录中选中文字，标记为「需跟进事项」即可添加。')),
+        h(PendingMinutes, { pending, heading, rows })))))
 }
 
-function CalendarView({ meetings, onOpenMeeting }) {
-  const now = new Date()
-  const [cursor, setCursor] = useState(new Date(now.getFullYear(), now.getMonth(), 1))
-  const [selectedDay, setSelectedDay] = useState(localDateStr())
-  const live = meetings.filter(m => !m.deletedAt)
-  const year = cursor.getFullYear()
-  const month = cursor.getMonth()
-  const first = new Date(year, month, 1)
-  const startOffset = (first.getDay() + 6) % 7
-  const start = new Date(year, month, 1 - startOffset)
-  const cells = Array.from({ length: 42 }, (_, i) => {
-    const date = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i)
-    return { date, key: localDateStr(date), inMonth: date.getMonth() === month }
-  })
-  const byDate = new Map()
-  for (const m of live) {
-    if (!m.date) continue
-    if (!byDate.has(m.date)) byDate.set(m.date, [])
-    byDate.get(m.date).push(m)
+function PendingMinutes({ pending, heading, rows }) {
+  const [expanded, setExpanded] = useState(false)
+  return D({ className: 'mw-panel mw-home-panel' },
+    heading('edit', '待整理纪要', pending.length, pending.length > 8 &&
+      h(Button, { tone: 'ghost', size: 'sm', onClick: () => setExpanded(!expanded) }, expanded ? '收起' : '展开全部')),
+    pending.length ? rows(expanded ? pending : pending.slice(0, 8)) : D({ className: 'mw-empty-inline' }, '暂无待整理的纪要'))
+}
+
+function calendarMonth(date, delta) {
+  const year = date.getFullYear(), month = date.getMonth() + delta
+  const last = new Date(year, month + 1, 0).getDate()
+  return new Date(year, month, Math.min(date.getDate(), last))
+}
+
+function MonthPicker({ date, onPick }) {
+  const [year, setYear] = useState(null)
+  const wrap = useRef(null)
+  const trigger = useRef(null)
+  const open = year !== null
+  useEffect(() => {
+    if (!open) return
+    const outside = e => { if (!wrap.current?.contains(e.target)) setYear(null) }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('focusin', outside)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('focusin', outside)
+    }
+  }, [open])
+  function close() {
+    setYear(null)
+    trigger.current.focus()
   }
-  for (const list of byDate.values()) list.sort(compareMeetingStart)
-  function shift(n) { setCursor(new Date(year, month + n, 1)) }
-  const dayList = (byDate.get(selectedDay) || []).sort(compareMeetingStart)
-  return D({ className: 'mw-page mw-scroll' }, [
-    D({ key: 'head', className: 'mw-page-head' }, [
-      D({ key: 'l' }, [h('h1', { key: 't', className: 'mw-page-title' }, '会议日历'), h('p', { key: 's', className: 'mw-page-sub' }, '查看已纳入工作台的会议，点击会议进入详情。')]),
-      D({ key: 'r', className: 'mw-grow mw-row', style: { justifyContent: 'flex-end', flexWrap: 'wrap' } }, [
-        h(Button, { key: 'p', onClick: () => shift(-1) }, [h(Icon, { key: 'i', name: 'chevronLeft', size: 13 }), '上个月']),
-        h('strong', { key: 'm', style: { fontSize: 15, minWidth: 100, textAlign: 'center' } }, `${year}年${month + 1}月`),
-        h(Button, { key: 'n', onClick: () => shift(1) }, ['下个月', h(Icon, { key: 'i', name: 'chevronRight', size: 13 })]),
-        h(Button, { key: 't', onClick: () => { setCursor(new Date(now.getFullYear(), now.getMonth(), 1)); setSelectedDay(localDateStr()) } }, '回到今天'),
-      ]),
-    ]),
-    D({ key: 'cal', className: 'mw-calendar-grid' }, [
-      ...['周一', '周二', '周三', '周四', '周五', '周六', '周日'].map(w => h('div', { key: w, className: 'mw-cal-weekday' }, w)),
-      ...cells.map(cell => {
-        const dayMeetings = byDate.get(cell.key) || []
-        return D({ key: cell.key, className: `mw-cal-cell ${cell.inMonth ? '' : 'other'} ${cell.key === localDateStr() ? 'today' : ''}`, onClick: () => setSelectedDay(cell.key), role: 'button', tabIndex: 0, onKeyDown: e => { if (e.key === 'Enter') setSelectedDay(cell.key) } }, [
-          D({ key: 'd', className: 'mw-cal-day' }, [h('span', { key: 'n' }, String(cell.date.getDate())), dayMeetings.length ? h('span', { key: 'c' }, `${dayMeetings.length} 场`) : null]),
-          ...dayMeetings.slice(0, 3).map(m => h('button', { key: m.id, type: 'button', className: 'mw-cal-event', title: `${m.title} ${fmtTimeLabel(m)}`, onClick: e => { e.stopPropagation(); onOpenMeeting(m.id) } }, `${m.startTime ? m.startTime + ' ' : ''}${m.title || '未命名会议'}`)),
-          dayMeetings.length > 3 ? h('div', { key: 'more', className: 'mw-xs mw-muted', style: { marginTop: 2 } }, `+${dayMeetings.length - 3} 场`) : null,
-        ])
-      }),
-    ]),
-    D({ key: 'day', className: 'mw-section' }, [
-      D({ key: 'h', className: 'mw-section-title' }, `${fmtDateCN(selectedDay, true)} 的会议`),
-      dayList.length ? D({ key: 'p', className: 'mw-panel mw-list' }, dayList.map(m => D({ key: m.id, className: 'mw-list-row' }, [
-        D({ key: 't', className: 'mw-list-main' }, [D({ key: 'a', className: 'mw-list-title' }, m.title || '未命名会议'), D({ key: 'b', className: 'mw-list-sub' }, `${fmtTimeLabel(m)}${m.location ? ' · ' + m.location : ''}`)]),
-        h(StatusBadge, { key: 's', status: m.status }),
-        h(Button, { key: 'o', size: 'sm', onClick: () => onOpenMeeting(m.id) }, '打开'),
-      ]))) : h('div', { key: 'e', className: 'mw-empty-inline' }, '这一天没有已纳入工作台的会议。'),
-    ]),
-  ])
+  return D({ ref: wrap, className: 'mw-month-picker', onKeyDown: e => {
+    if (open && e.key === 'Escape') { e.stopPropagation(); close() }
+  } },
+    Btn({ type: 'button', ref: trigger, className: 'mw-month-title', 'aria-expanded': open,
+      title: '跳转到月份', onClick: () => setYear(open ? null : date.getFullYear()) },
+      date.getFullYear() + '年' + (date.getMonth() + 1) + '月', h(Icon, { name: 'chevronDown' })),
+    open && D({ className: 'mw-month-popup', role: 'group', 'aria-label': '选择月份' },
+      D({ className: 'mw-row' },
+        h(IconButton, { icon: 'chevronLeft', title: '上一年', disabled: year <= 1000, onClick: () => setYear(year - 1) }),
+        h('strong', { className: 'mw-grow', 'aria-live': 'polite' }, year + '年'),
+        h(IconButton, { icon: 'chevronRight', title: '下一年', disabled: year >= 9999, onClick: () => setYear(year + 1) })),
+      D({ className: 'mw-month-options' }, Array.from({ length: 12 }, (_, i) =>
+        Btn({ key: i, type: 'button', 'aria-pressed': year === date.getFullYear() && i === date.getMonth(),
+          onClick: () => {
+            onPick(calendarMonth(date, (year - date.getFullYear()) * 12 + i - date.getMonth()))
+            close()
+          } }, i + 1 + '月')))))
+}
+
+function CalendarView({ meetings, selectedDay, onSelectDay, onOpenMeeting, onNewMeeting }) {
+  const today = localDateStr()
+  const date = new Date(selectedDay + 'T12:00:00')
+  const year = date.getFullYear(), month = date.getMonth()
+  const offset = (new Date(year, month, 1).getDay() + 6) % 7
+  const eventLimit = 4
+  const weeks = Math.ceil((offset + new Date(year, month + 1, 0).getDate()) / 7)
+  const weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+  const grid = useRef(null)
+  const focusDay = useRef(false)
+  const byDate = useMemo(() => {
+    const map = new Map()
+    for (const m of meetings) {
+      if (m.deletedAt || !m.date) continue
+      if (!map.has(m.date)) map.set(m.date, [])
+      map.get(m.date).push(m)
+    }
+    for (const list of map.values()) list.sort(compareMeetingStart)
+    return map
+  }, [meetings])
+  const agenda = byDate.get(selectedDay) || []
+  const monthCount = [...byDate].reduce((n, [key, list]) => n + (key.slice(0, 7) === selectedDay.slice(0, 7) ? list.length : 0), 0)
+  function select(target, focus = false) {
+    if (target.getFullYear() < 1000 || target.getFullYear() > 9999) return
+    const next = localDateStr(target)
+    focusDay.current = focus && next !== selectedDay
+    onSelectDay(next)
+  }
+  useLayoutEffect(() => {
+    const active = grid.current.querySelector('.mw-cal-day[aria-pressed=true]')
+    if (focusDay.current) active?.focus({ preventScroll: true })
+    active?.parentElement.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    focusDay.current = false
+  }, [selectedDay])
+  function move(e, day) {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+    const col = (day.getDay() + 6) % 7
+    const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7, Home: -col, End: 6 - col }[e.key]
+    if (delta !== undefined) {
+      e.preventDefault()
+      select(new Date(day.getFullYear(), day.getMonth(), day.getDate() + delta), true)
+    } else if (e.key === 'PageUp' || e.key === 'PageDown') {
+      e.preventDefault()
+      select(calendarMonth(day, e.key === 'PageUp' ? -1 : 1), true)
+    }
+  }
+  function open(m) {
+    onSelectDay(m.date)
+    onOpenMeeting(m.id)
+  }
+  function cell(i) {
+    const day = new Date(year, month, 1 + i - offset)
+    if (day.getFullYear() < 1000 || day.getFullYear() > 9999) {
+      return D({ key: i, className: 'mw-cal-cell', 'aria-hidden': true })
+    }
+    const key = localDateStr(day)
+    const list = byDate.get(key) || []
+    const selected = key === selectedDay
+    const label = fmtDateCN(key, true) + '，' + list.length + ' 场会议'
+    return D({ key, className: 'mw-cal-cell', 'data-other': day.getMonth() !== month, 'data-selected': selected },
+      Btn({ type: 'button', className: 'mw-cal-day', 'aria-label': label, title: label,
+        'aria-current': key === today ? 'date' : undefined, 'aria-pressed': selected, tabIndex: selected ? 0 : -1,
+        onClick: () => select(day), onKeyDown: e => move(e, day) },
+        Span({ className: 'mw-cal-number' }, day.getDate()),
+        list.length > 0 && Span({ className: 'mw-cal-count' }, list.length)),
+      ...list.slice(0, eventLimit).map(m => Btn({ key: m.id, type: 'button', className: 'mw-cal-event', 'data-status': m.status,
+        onClick: () => open(m), title: [fmtTimeLabel(m), m.title, m.location].filter(Boolean).join(' · ') },
+        m.startTime && Span(null, m.startTime), Span({ className: 'mw-ellipsis' }, m.title || '未命名会议'))),
+      list.length > eventLimit && Btn({ type: 'button', className: 'mw-cal-more', onClick: () => select(day) }, '另有 ' + (list.length - eventLimit) + ' 场'))
+  }
+  return D({ className: 'mw-calendar mw-scroll' },
+    D({ className: 'mw-calendar-main' },
+      D({ className: 'mw-calendar-head' },
+        h(MonthPicker, { date, onPick: select }),
+        Span({ className: 'mw-cal-total' }, monthCount + ' 场会议'),
+        Span({ className: 'mw-grow' }),
+        h(IconButton, { icon: 'chevronLeft', title: '上个月', onClick: () => select(calendarMonth(date, -1)) }),
+        h(Button, { size: 'sm', onClick: () => onSelectDay(today), title: '回到今天' }, '今天'),
+        h(IconButton, { icon: 'chevronRight', title: '下个月', onClick: () => select(calendarMonth(date, 1)) })),
+      D({ className: 'mw-calendar-grid', ref: grid, role: 'group', 'aria-label': '会议日历，方向键切换日期，Page Up 和 Page Down 切换月份',
+        style: { gridTemplateRows: '30px repeat(' + weeks + ', auto)', '--weeks': weeks } },
+        ...weekdays.map(w => D({ key: w, className: 'mw-cal-weekday' }, w)),
+        ...Array.from({ length: weeks * 7 }, (_, i) => cell(i)))),
+    h('section', { className: 'mw-agenda', 'aria-label': '当日安排' },
+      D({ className: 'mw-agenda-head' },
+        D({ className: 'mw-grow', 'aria-live': 'polite' },
+          h('h2', null, (month + 1) + '月' + date.getDate() + '日', Span(null, weekdays[(date.getDay() + 6) % 7])),
+          Span({ className: 'mw-small mw-muted' }, (selectedDay === today ? '今天 · ' : '') + agenda.length + ' 场会议')),
+        h(Button, { size: 'sm', onClick: () => onNewMeeting(selectedDay) }, h(Icon, { name: 'plus' }), '安排会议')),
+      D({ key: selectedDay, className: 'mw-agenda-list mw-scroll' },
+        agenda.length ? agenda.map(m => Btn({ key: m.id, type: 'button', className: 'mw-agenda-row', onClick: () => open(m) },
+          Span({ className: 'mw-row' }, h(Icon, { name: 'clock', size: 14 }), fmtTimeLabel(m),
+            Span({ className: 'mw-grow' }), h(StatusBadge, { status: m.status })),
+          h('strong', null, m.title || '未命名会议'),
+          m.location && Span({ className: 'mw-row mw-muted mw-small' }, h(Icon, { name: 'pin', size: 14 }), m.location))) :
+          D({ className: 'mw-cal-empty' }, h(Icon, { name: 'calendar', size: 24 }), '当天暂无会议'))))
 }
 
 function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestore, onArchive, onNewMeeting, onGo, notify }) {
@@ -1160,7 +1914,8 @@ function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestor
   const [status, setStatus] = useState('active')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
-  const [mode, setMode] = useState('list')
+  const hasFilters = query || from || to || status !== 'active'
+  function resetFilters() { setQuery(''); setFrom(''); setTo(''); setStatus('active') }
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     return meetings.filter(m => {
@@ -1178,40 +1933,38 @@ function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestor
     }).sort((a, b) => compareMeetingStart(b, a))
   }, [meetings, query, status, from, to])
 
-  if (mode === 'calendar') return D({ className: 'mw-root' }, [
-    D({ key: 'bar', className: 'mw-page-head', style: { padding: '14px 24px 0', marginBottom: 0, flex: '0 0 auto' } }, [
-      h('div', { key: 'l' }, [h('h1', { key: 't', className: 'mw-page-title' }, '会议日历'), h('p', { key: 's', className: 'mw-page-sub' }, '按月查看全部已纳入的会议。')]),
-      D({ key: 'r', className: 'mw-grow mw-row', style: { justifyContent: 'flex-end' } }, [h(Button, { key: 'v', onClick: () => setMode('list') }, [h(Icon, { key: 'i', name: 'list' }), '切换到列表'])]),
-    ]),
-    D({ key: 'cal', className: 'mw-grow mw-scroll' }, h(CalendarView, { meetings, onOpenMeeting })),
-  ])
-
   return D({ className: 'mw-page mw-scroll' }, [
     D({ key: 'head', className: 'mw-page-head' }, [
-      D({ key: 'left' }, [h('h1', { key: 't', className: 'mw-page-title' }, '会议管理'), h('p', { key: 's', className: 'mw-page-sub' }, '查找、复用、归档或删除会议。搜索覆盖会议名称、原始记录与正式纪要正文。')]),
+      D({ key: 'left' }, [h('h1', { key: 't', className: 'mw-page-title' }, '会议管理'), h('p', { key: 's', className: 'mw-page-sub' }, '搜索会议名称、地点、记录或纪要。')]),
       D({ key: 'right', className: 'mw-grow mw-row mw-row-wrap', style: { justifyContent: 'flex-end' } }, [
-        h(Button, { key: 'new', tone: 'primary', onClick: onNewMeeting }, [h(Icon, { key: 'i', name: 'plus' }), '新建会议']),
-        h(Button, { key: 'cal', onClick: () => setMode('calendar') }, [h(Icon, { key: 'i', name: 'calendar' }), '日历视图']),
+        h(Button, { key: 'cal', onClick: () => onGo('calendar') }, [h(Icon, { key: 'i', name: 'calendar' }), '日历视图']),
       ]),
     ]),
     D({ key: 'filters', className: 'mw-panel mw-panel-pad' }, [
-      D({ key: 'row1', className: 'mw-row mw-row-wrap' }, [
-        D({ key: 'search', className: 'mw-grow', style: { position: 'relative', minWidth: 220, flexBasis: 320 } }, [h(Icon, { name: 'search', style: { position: 'absolute', margin: '8px 0 0 8px', color: 'var(--dsw-alias-label-secondary)' } }), h('input', { className: 'mw-input', style: { paddingLeft: 28 }, value: query, placeholder: '搜索会议名称、会议记录或纪要正文…', onChange: e => setQuery(e.target.value) })]),
-        h('select', { key: 'st', className: 'mw-select', style: { width: 150 }, value: status, onChange: e => setStatus(e.target.value) }, [
+      D({ key: 'row1', className: 'mw-row mw-row-wrap mw-filters' }, [
+        D({ key: 'search', className: 'mw-grow', style: { position: 'relative', minWidth: 220, flexBasis: 320 } }, [h(Icon, { name: 'search', style: { position: 'absolute', margin: '8px 0 0 8px', color: 'var(--dsw-alias-label-secondary)' } }), h('input', { className: 'mw-input', style: { paddingLeft: 28 }, type: 'search', 'aria-label': '搜索会议', value: query, placeholder: '搜索会议名称、会议记录或纪要正文…', onChange: e => setQuery(e.target.value) })]),
+        h('select', { key: 'st', className: 'mw-select', 'aria-label': '会议状态', value: status, onChange: e => setStatus(e.target.value) }, [
           h('option', { key: 'a', value: 'active' }, '全部有效会议'), ...STATUS_ORDER.map(s => h('option', { key: s, value: s }, STATUS_META[s].label)), h('option', { key: 't', value: 'trash' }, '回收站'),
         ]),
-        h('label', { key: 'from', className: 'mw-row mw-xs mw-muted' }, ['从', h('input', { type: 'date', className: 'mw-input', style: { width: 128 }, value: from, onChange: e => setFrom(e.target.value) })]),
-        h('label', { key: 'to', className: 'mw-row mw-xs mw-muted' }, ['到', h('input', { type: 'date', className: 'mw-input', style: { width: 128 }, value: to, onChange: e => setTo(e.target.value) })]),
+        h('label', { key: 'from', className: 'mw-row mw-xs mw-muted' }, ['从', h('input', { type: 'date', className: 'mw-input', value: from, onChange: e => setFrom(e.target.value) })]),
+        h('label', { key: 'to', className: 'mw-row mw-xs mw-muted' }, ['到', h('input', { type: 'date', className: 'mw-input', value: to, onChange: e => setTo(e.target.value) })]),
       ]),
       D({ key: 'row2', className: 'mw-row mw-row-wrap', style: { marginTop: 8 } }, [
-        h('span', { key: 'c', className: 'mw-xs mw-muted' }, `找到 ${filtered.length} 场会议`),
+        h('span', { key: 'c', className: 'mw-small mw-muted', role: 'status' }, from && to && from > to ? '开始日期不能晚于结束日期' : `找到 ${filtered.length} 场会议`),
+        hasFilters && h(Button, { key: 'reset', size: 'sm', tone: 'ghost', onClick: resetFilters }, '重置筛选'),
         h('span', { key: 'sp', className: 'mw-grow' }),
-        h('input', { key: 'file', type: 'file', accept: '.ics,text/calendar', style: { display: 'none' }, id: 'mw-list-ics-file', onChange: async e => { const file = e.target.files?.[0]; if (!file) return; const text = await readFileAsText(file); onGo && onGo('import', { icsText: text, icsFileName: file.name }); e.target.value = '' } }),
-        h('label', { key: 'ics', htmlFor: 'mw-list-ics-file', className: 'mw-btn' }, [h(Icon, { key: 'i', name: 'upload' }), '导入 ICS 文件']),
+        h('input', { key: 'file', type: 'file', accept: '.ics,text/calendar', style: { display: 'none' }, id: 'mw-list-ics-file', onChange: async e => { const file = e.target.files?.[0]; if (!file) return; e.target.value = ''
+          try {
+            const text = await readFileAsText(file)
+            if (!text.trim()) throw new Error('文件为空')
+            onGo('import', { icsText: text, icsFileName: file.name })
+          } catch (error) { notify('读取日历失败：' + errorMessage(error), 'error') }
+         } }),
+        h(Button, { key: 'ics', onClick: () => document.getElementById('mw-list-ics-file')?.click() }, [h(Icon, { key: 'i', name: 'upload' }), '导入 ICS 文件']),
       ]),
     ]),
     D({ key: 'list', className: 'mw-section' }, [
-      filtered.length ? D({ className: 'mw-panel' }, h('table', { className: 'mw-table' }, [
+      filtered.length ? D({ className: 'mw-panel mw-meeting-list' }, h('table', { className: 'mw-table' }, [
         h('thead', { key: 'h' }, h('tr', null, [h('th', { key: 't' }, '会议'), h('th', { key: 'd' }, '时间'), h('th', { key: 's' }, '状态'), h('th', { key: 'c' }, '事项'), h('th', { key: 'a' }, '操作')])),
         h('tbody', { key: 'b' }, filtered.map(m => h('tr', { key: m.id }, [
           h('td', { key: 't', style: { minWidth: 220 } }, [h('button', { type: 'button', className: 'mw-btn mw-btn-ghost', style: { padding: 0, minHeight: 0, fontWeight: 600, textAlign: 'left', whiteSpace: 'normal' }, onClick: () => onOpenMeeting(m.id) }, m.title || '未命名会议'), h('div', { key: 'x', className: 'mw-xs mw-muted' }, m.location || '地点待定')]),
@@ -1291,14 +2044,33 @@ function applyAnnotationHighlights(editor, annotations) {
   }
 }
 
-function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate, notify }) {
+function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate, notify, tools, footer }) {
   const [findOpen, setFindOpen] = useState(false)
   const [findText, setFindText] = useState('')
   const [replaceText, setReplaceText] = useState('')
   const [selection, setSelection] = useState(null)
   const selectionRef = useRef(null)
   const annotationsRef = useRef(annotations)
-  const findState = useRef({ query: '', index: 0 })
+  const searchRef = useRef(null)
+  const matchRef = useRef(null)
+  const resumeAt = useRef(null)
+  const [matchLabel, setMatchLabel] = useState('')
+  const [format, setFormat] = useState({})
+  function closeSearch() {
+    setFindOpen(false)
+    editorRef.current?.focus()
+  }
+  function searchKeys(e) {
+    if (e.nativeEvent.isComposing) return
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+      e.preventDefault()
+      setFindOpen(true)
+      searchRef.current?.select()
+    } else if (findOpen && e.key === 'Escape') {
+      e.stopPropagation()
+      closeSearch()
+    }
+  }
   annotationsRef.current = annotations
   selectionRef.current = selection
 
@@ -1312,12 +2084,11 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
     updateMeeting(m => {
       const annotations = reanchorMarks(m.annotations,before,after)
       const links = new Map(annotations.filter(a=>!a.orphaned).map(a=>[a.id,a.quote]))
-      const followUps = m.followUps.map(f=>{
+      const beforeLinks = new Map(m.annotations.map(a => [a.id, a.quote]))
+      const followUps = m.followUps.map(f => {
         const quote = links.get(f.sourceAnnotationId)
-        if (!quote || quote === f.sourceQuote) return f
-        const title = text => text.replace(/\s+/g,' ').trim().slice(0,120)
-        return {...f,sourceQuote:quote,detail:f.detail===f.sourceQuote?quote:f.detail,
-          title:f.title===title(f.sourceQuote || '')?title(quote):f.title}
+        const old = beforeLinks.get(f.sourceAnnotationId)
+        return quote && old && quote !== old && f.title === old.trim() ? { ...f, title: quote.trim() } : f
       })
       let actionItems = m.actionItems
       for (const [i,a] of m.actionItems.entries()) {
@@ -1356,6 +2127,11 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
     if (!el) return
     const onSelection = () => {
       const sel = window.getSelection()
+      if (el.contains(sel?.anchorNode)) {
+        const next = { block: document.queryCommandValue('formatBlock').toLowerCase() }
+        for (const command of ['bold', 'insertOrderedList', 'insertUnorderedList']) next[command] = document.queryCommandState(command)
+        setFormat(prev => Object.keys(next).every(k => next[k] === prev[k]) ? prev : next)
+      }
       if (!sel || sel.rangeCount === 0 || sel.isCollapsed) { setSelection(null); return }
       const range = sel.getRangeAt(0)
       if (!el.contains(range.commonAncestorContainer)) { setSelection(null); return }
@@ -1366,14 +2142,20 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
       try { before.setEnd(range.startContainer, range.startOffset) } catch { setSelection(null); return }
       const start = before.toString().length
       const rect = range.getBoundingClientRect()
+      const bounds = el.getBoundingClientRect()
+      if (rect.bottom < bounds.top || rect.top > bounds.bottom) { setSelection(null); return }
       setSelection({
         quote, start, end: start + quote.length,
-        left: Math.max(8, Math.min((window.innerWidth || 1200) - 450, rect.left)),
-        top: Math.max(8, (rect.top || 0) - 46),
+        left: Math.max(bounds.left + 4, Math.min(bounds.right - 248, rect.left)),
+        top: Math.max(8, rect.top - 44),
       })
     }
     document.addEventListener('selectionchange', onSelection)
-    return () => document.removeEventListener('selectionchange', onSelection)
+    el.addEventListener('scroll', onSelection)
+    return () => {
+      document.removeEventListener('selectionchange', onSelection)
+      el.removeEventListener('scroll', onSelection)
+    }
   }, [meeting.id, editorRef])
 
   function chooseAnnotation(type) {
@@ -1413,33 +2195,50 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
     try { document.execCommand('insertText', false, text) } catch {}
     emit()
   }
-  function doFind() {
+  // Keep the match separate from the browser selection while typing a replacement.
+  useLayoutEffect(() => {
+    matchRef.current = null
+    setMatchLabel('')
+    if (findOpen && findText && resumeAt.current != null) doFind(1, resumeAt.current)
+    resumeAt.current = null
+    return () => globalThis.CSS?.highlights?.delete('mw-search')
+  }, [findOpen, findText, meeting.record.html])
+  function doFind(direction = 1, from = null) {
     const el = editorRef.current
-    const query = findText
-    if (!el || !query) return
-    const text = el.textContent || ''
-    const state = findState.current
-    let index = state.query === query ? state.index : 0
-    const from = index >= 0 ? text.indexOf(query, index) : -1
-    const at = from >= 0 ? from : text.indexOf(query)
-    if (at < 0) { notify?.('未找到匹配文字'); return }
-    const range = textOffsetRange(el, at, at + query.length)
-    if (!range) { notify?.('未找到匹配文字'); return }
-    const sel = window.getSelection()
-    sel.removeAllRanges()
-    sel.addRange(range)
-    findState.current = { query, index: at + query.length }
-    try { range.startContainer.parentElement?.scrollIntoView({ block: 'center' }) } catch {}
+    if (!el || !findText) return
+    const text = el.textContent
+    const offsets = []
+    for (let i = text.indexOf(findText); i >= 0; i = text.indexOf(findText, i + findText.length)) offsets.push(i)
+    if (!offsets.length) { setMatchLabel('无匹配'); return }
+    const previous = matchRef.current?.index ?? (direction === 1 ? -1 : 0)
+    const index = from == null ? (previous + direction + offsets.length) % offsets.length :
+      Math.max(0, offsets.findIndex(offset => offset >= from))
+    const start = offsets[index]
+    const range = textOffsetRange(el, start, start + findText.length)
+    if (!range) return
+    matchRef.current = { index, range, start }
+    setMatchLabel(`${index + 1} / ${offsets.length}`)
+    if (globalThis.CSS?.highlights) CSS.highlights.set('mw-search', new Highlight(range))
+    else { const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range) }
+    const rect = range.getBoundingClientRect()
+    el.scrollTop += rect.top - el.getBoundingClientRect().top - el.clientHeight / 2
   }
   function doReplace() {
     const el = editorRef.current
-    if (!el || !findText) return
+    const range = matchRef.current?.range
+    if (!range || !el.contains(range.commonAncestorContainer) || range.toString() !== findText) { doFind(); return }
+    el.focus()
     const sel = window.getSelection()
-    if (!sel || sel.rangeCount === 0 || sel.toString() !== findText) { doFind(); return }
-    try { document.execCommand('insertText', false, replaceText) } catch {}
+    sel.removeAllRanges()
+    sel.addRange(range)
+    if (replaceText === findText) { doFind(); return }
+    resumeAt.current = matchRef.current.start + replaceText.length
+    if (!document.execCommand('insertText', false, replaceText)) {
+      resumeAt.current = null
+      notify?.('替换失败，请重新选择文字。', 'error')
+      return
+    }
     emit()
-    findState.current = { query: findText, index: 0 }
-    doFind()
   }
   function clearFormat() {
     cmd('removeFormat')
@@ -1457,77 +2256,68 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
     emit()
   }
 
-  const q = selection ? selection.quote : ''
-  return D({ className: 'mw-editor-wrap' }, [
-    D({ key: 'toolbar', className: 'mw-toolbar', onMouseDown: e => { if (e.target.closest('button')) e.preventDefault() } }, [
-      h(Button, { key: 'undo', size: 'sm', tone: 'ghost', title: '撤销', onClick: () => cmd('undo') }, '↶'),
-      h(Button, { key: 'redo', size: 'sm', tone: 'ghost', title: '重做', onClick: () => cmd('redo') }, '↷'),
-      h('span', { key: 's1', className: 'mw-toolsep' }),
-      h(Button, { key: 'b', size: 'sm', tone: 'ghost', title: '加粗', onClick: () => cmd('bold'), style: { fontWeight: 700 } }, 'B'),
-      h(Button, { key: 'h1', size: 'sm', tone: 'ghost', title: '一级标题', onClick: () => block('h1') }, 'H1'),
-      h(Button, { key: 'h2', size: 'sm', tone: 'ghost', title: '二级标题', onClick: () => block('h2') }, 'H2'),
-      h(Button, { key: 'h3', size: 'sm', tone: 'ghost', title: '三级标题', onClick: () => block('h3') }, 'H3'),
-      h(Button, { key: 'p', size: 'sm', tone: 'ghost', title: '正文段落', onClick: () => block('p') }, '正文'),
-      h('span', { key: 's2', className: 'mw-toolsep' }),
-      h(Button, { key: 'ol', size: 'sm', tone: 'ghost', title: '有序列表', onClick: () => cmd('insertOrderedList') }, '1.'),
-      h(Button, { key: 'ul', size: 'sm', tone: 'ghost', title: '无序列表', onClick: () => cmd('insertUnorderedList') }, '•'),
-      h(Button, { key: 'ind', size: 'sm', tone: 'ghost', title: '增加缩进', onClick: () => cmd('indent') }, '→'),
-      h(Button, { key: 'out', size: 'sm', tone: 'ghost', title: '减少缩进', onClick: () => cmd('outdent') }, '←'),
-      h('span', { key: 's3', className: 'mw-toolsep' }),
-      h(Button, { key: 'hl', size: 'sm', tone: 'ghost', title: '高亮（使用文字标记）', onClick: highlightSelection }, '高亮'),
-      h(Button, { key: 'cf', size: 'sm', tone: 'ghost', title: '清除文字格式', onClick: clearFormat }, '清除格式'),
-      h('span', { key: 'sp', className: 'mw-grow' }),
-      h(Button, { key: 'find', size: 'sm', tone: 'ghost', onClick: () => setFindOpen(v => !v) }, '查找 / 替换'),
-    ]),
-    findOpen ? D({ key: 'find', className: 'mw-panel mw-panel-pad', style: { margin: '6px 10px 0', display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' } }, [
-      h('input', { key: 'q', className: 'mw-input', style: { width: 180 }, value: findText, placeholder: '查找内容', onChange: e => setFindText(e.target.value), onKeyDown: e => { if (e.key === 'Enter') { e.preventDefault(); doFind() } } }),
-      h('input', { key: 'r', className: 'mw-input', style: { width: 180 }, value: replaceText, placeholder: '替换为', onChange: e => setReplaceText(e.target.value), onKeyDown: e => { if (e.key === 'Enter') { e.preventDefault(); doReplace() } } }),
-      h(Button, { key: 'f', size: 'sm', onClick: doFind }, '查找下一个'),
-      h(Button, { key: 'rep', size: 'sm', onClick: doReplace }, '替换当前'),
-      h(Button, { key: 'x', size: 'sm', tone: 'ghost', onClick: () => setFindOpen(false) }, '收起'),
-    ]) : null,
+  function tool(icon, label, command, action) {
+    return Btn({ type: 'button', className: 'mw-toolbtn', title: label, 'aria-label': label,
+      'aria-pressed': format[command], onClick: action || (() => cmd(command)) },
+      icon === 'bold' ? h('b', null, 'B') : h(Icon, { name: icon, size: 16 }))
+  }
+  const divider = () => Span({ className: 'mw-toolsep' })
+  return D({ className: 'mw-editor-wrap', onKeyDown: searchKeys },
+    D({ className: 'mw-toolbar', role: 'group', 'aria-label': '记录工具',
+      onMouseDown: e => { if (e.target.closest('button')) e.preventDefault() } },
+      D({ className: 'mw-format-tools' },
+        tool('undo', '撤销', 'undo'), tool('redo', '重做', 'redo'), divider(),
+        ...['p', 'h1', 'h2', 'h3'].map((tag, i) => Btn({ type: 'button', key: tag, className: 'mw-toolbtn',
+          'aria-pressed': format.block === tag, onClick: () => block(tag), title: i ? i + ' 级标题' : '正文' }, i ? 'H' + i : '正文')),
+        divider(), tool('bold', '加粗', 'bold'), tool('marker', '高亮文字', null, highlightSelection),
+        tool('clear', '清除格式', null, clearFormat), divider(),
+        tool('ordered', '有序列表', 'insertOrderedList'), tool('list', '无序列表', 'insertUnorderedList'),
+        tool('outdent', '减少缩进', 'outdent'), tool('indent', '增加缩进', 'indent')),
+      D({ className: 'mw-record-tools' },
+        h(IconButton, { icon: 'search', title: '查找与替换', onClick: () => findOpen ? closeSearch() : setFindOpen(true) }), tools)),
+    findOpen && D({ className: 'mw-find' },
+      Inp({ ref: searchRef, type: 'search', autoFocus: true, className: 'mw-input', value: findText, placeholder: '查找', 'aria-label': '查找内容',
+        onChange: e => setFindText(e.target.value), onKeyDown: e => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); doFind(e.shiftKey ? -1 : 1) }
+        } }),
+      Span({ role: 'status', className: 'mw-small mw-muted' }, matchLabel),
+      h(IconButton, { icon: 'chevronUp', title: '上一个', disabled: !findText, onClick: () => doFind(-1) }),
+      h(IconButton, { icon: 'chevronDown', title: '下一个', disabled: !findText, onClick: () => doFind() }),
+      Inp({ className: 'mw-input', value: replaceText, placeholder: '替换为', 'aria-label': '替换为', onChange: e => setReplaceText(e.target.value),
+        onKeyDown: e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) doReplace() } }),
+      h(Button, { size: 'sm', disabled: !findText, onClick: doReplace }, '替换当前'),
+      h(IconButton, { icon: 'close', title: '关闭查找', onClick: closeSearch })),
     h('div', {
       key: 'editor', ref: editorRef, className: 'mw-editor', contentEditable: true, suppressContentEditableWarning: true,
       role: 'textbox', 'aria-multiline': 'true', 'aria-label': '原始会议记录',
-      'data-placeholder': '在这里开始记录会议内容…\n可以粘贴文本；选中文字后使用浮动条或 Alt/Option + 1–6 快速标注。',
+      'data-placeholder': '开始记录…选中文字可标记行动、跟进或重点。',
       onInput: emit, onPaste, onKeyDown,
-      onBlur: () => {},
     }),
-    selection ? D({ key: 'selbar', className: 'mw-selection-bar', style: { left: selection.left, top: selection.top }, role: 'toolbar', 'aria-label': '快速标注' }, [
-      h('span', { key: 'label', className: 'mw-xs mw-muted', style: { padding: '0 4px' } }, '标注选中文字：'),
+    footer,
+    selection && !findOpen ? D({ key: 'selbar', className: 'mw-selection-bar', style: { left: selection.left, top: selection.top }, role: 'toolbar', 'aria-label': '快速标注' }, [
       ...Object.entries(ANN_META).map(([type, meta]) => h('button', {
         key: type, type: 'button', className: 'mw-annbtn', title: `${meta.label}（Alt/Option+${meta.key}）`,
         onMouseDown: e => e.preventDefault(), onClick: () => chooseAnnotation(type),
       }, [h('span', { key: 'd', className: `mw-dot ${meta.tone}` }), meta.short])),
     ]) : null,
-  ])
-}
-
-function normalizeAnnCategory(text, categories) {
-  const name = /会议|安排|组织|邀请|专题讨论|协调时间/.test(text) ? '会议安排'
-    : /核实|确认|数据|销售额|药品.*名称|进度/.test(text) ? '信息核实'
-    : /资料|材料|进度表|汇报|索取/.test(text) ? '资料收集'
-    : /联系|沟通|协调/.test(text) ? '沟通协调'
-    : /纪要|表述|原意|决议/.test(text) ? '纪要确认' : '其他事项'
-  return categories.find(c => c.name === name)?.id || categories.find(c => c.name === '其他事项')?.id || categories[0]?.id || 'cat-other'
+  )
 }
 
 function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab, notify, onFlush }) {
   const editorRef = useRef(null)
-  const viewportWidth = useViewportWidth()
+  const shell = useRef(null)
+  const width = usePanelWidth(shell)
+  const narrow = width < 800
   const [sideTab, setSideTab] = useState('actions')
-  const [sideOpen, setSideOpen] = useState(() => window.innerWidth >= 1080)
+  const [sideChoice, setSideOpen] = useState(null)
+  const sideOpen = sideChoice ?? width >= 980
   const [rightWidth, setRightWidth] = useState(() => { try { return Number(localStorage.getItem('mw.rightWidth')) || 360 } catch { return 360 } })
   const [drag, setDrag] = useState(null)
   const [focusMode, setFocusMode] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [previewVersion, setPreviewVersion] = useState(null)
   useEffect(() => { try { localStorage.setItem('mw.rightWidth', String(rightWidth)) } catch {} }, [rightWidth])
-  useEffect(() => {
-    // Narrow windows collapse the side panel so the record editor keeps room.
-    // The user can still reopen it manually from the toolbar.
-    if (viewportWidth < 1080) setSideOpen(false)
-  }, [viewportWidth])
+  useEffect(() => { if (narrow) setSideOpen(null) }, [narrow])
   useEffect(() => {
     if (!drag) return
     const move = event => {
@@ -1541,10 +2331,10 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
   }, [drag])
   useEffect(() => {
     if (!focusMode) return
-    const onKey = e => { if (e.key === 'Escape') setFocusMode(false) }
+    const onKey = e => { if (e.key === 'Escape' && !e.isComposing && !historyOpen) setFocusMode(false) }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [focusMode])
+  }, [focusMode, historyOpen])
 
   function annotate(type, selection) {
     const quote = String(selection.quote || '')
@@ -1558,9 +2348,9 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
       let followUps = [...m.followUps]
       if (type === 'action') {
         actionItems.push({ id: uid('action'), desc: quote.replace(/\s+/g, ' ').trim(), plan: '', standard: '', deadline: '', owner: '', department: '', sourceAnnotationId: ann.id, sourceQuote: quote, order: actionItems.length, createdAt: now, updatedAt: now })
-        message = '已加入行动事项，请在右侧补充六个字段。'
+        message = '已加入行动事项，可在事项面板补充详情。'
       } else if (type === 'followup') {
-        followUps.push({ id: uid('followup'), title: quote.replace(/\s+/g, ' ').trim().slice(0, 120), detail: quote, categoryId: normalizeAnnCategory(quote, workspace.categories), meetingId: m.id, sourceAnnotationId: ann.id, sourceQuote: quote, remindAt: '', completed: false, createdAt: now, completedAt: null, result: '', dshScheduleId: null })
+        followUps.push({ id: uid('followup'), title: quote.trim(), meetingId: m.id, sourceAnnotationId: ann.id, completed: false })
         message = '已加入个人跟进事项，不会进入正式纪要或 Word。'
       } else message = `已标记为${ANN_META[type].label}。`
       return { ...m, annotations, actionItems, followUps }
@@ -1568,7 +2358,7 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
     if (type === 'action') setSideTab('actions')
     if (type === 'followup') setSideTab('followups')
     if (type === 'highlight') setSideTab('annotations')
-    setSideOpen(true)
+    if (!focusMode && !narrow) setSideOpen(true)
     notify?.(message)
   }
 
@@ -1576,6 +2366,8 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
     const el = editorRef.current
     const found = locateTextQuote(el, quote, hint || 0)
     if (!found) { notify?.('未在当前原文中定位到这段文字，可能已被修改或删除。关联事项仍然保留。'); return }
+    if (narrow) setSideOpen(false)
+    el.focus()
     const sel = window.getSelection()
     sel.removeAllRanges()
     sel.addRange(found.range)
@@ -1609,63 +2401,37 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
     notify?.('已恢复历史版本，当前记录也已保留为历史版本。')
   }
 
-  function addBlankFollowUp() {
-    const now = nowIso()
-    updateMeeting(m => ({ ...m, followUps: [...m.followUps, {
-      id: uid('followup'), title: '', detail: '', categoryId: 'cat-other', meetingId: m.id, sourceAnnotationId: null,
-      sourceQuote: '', remindAt: '', completed: false, createdAt: now, completedAt: null, result: '', dshScheduleId: null,
-    }] }))
-    setSideTab('followups'); setSideOpen(true)
-  }
-  function updateFollowUp(id, patch) { updateMeeting(m => ({ ...m, followUps: m.followUps.map(f => f.id === id ? { ...f, ...patch } : f) })) }
-  function deleteFollowUp(id) { if (!window.confirm('删除这条个人跟进事项？')) return; updateMeeting(m => ({ ...m, followUps: m.followUps.filter(f => f.id !== id) })) }
-
   const charCount = (meeting.record.plainText || '').length
   const saveMeta = saveState === 'saving' ? '正在保存…' : saveState === 'error' ? '保存失败，点击重试' : (lastSavedAt ? `已保存 ${fmtDateTime(lastSavedAt).slice(11)}` : '已保存')
 
-  const center = D({ key: 'center', className: 'mw-center' }, [
-    D({ key: 'bar', className: 'mw-row mw-row-wrap', style: { padding: '5px 10px', borderBottom: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-1)' } }, [
-      h(Button, { key: 'r', size: 'sm', tone: 'ghost', onClick: () => setSideOpen(v => !v), title: '显示/隐藏右侧事项面板' }, sideOpen ? '收起事项面板' : '事项面板'),
-      h('span', { key: 'sp', className: 'mw-grow' }),
-      h('span', { key: 'cc', className: 'mw-xs mw-muted' }, `${charCount} 字`),
-      h(Button, { key: 'hist', size: 'sm', tone: 'ghost', onClick: () => setHistoryOpen(true) }, [h(Icon, { key: 'i', name: 'clock', size: 13 }), '历史版本']),
-      h(Button, { key: 'min', size: 'sm', tone: 'ghost', onClick: () => onSwitchTab && onSwitchTab('minutes') }, [h(Icon, { key: 'i', name: 'sparkles', size: 13 }), '整理正式纪要']),
-      h(Button, { key: 'foc', size: 'sm', onClick: () => setFocusMode(true), title: '隐藏周边内容，只保留记录编辑区' }, [h(Icon, { key: 'i', name: 'eye', size: 13 }), '专注记录']),
-    ]),
-    h('div', { key: 'rh', className: 'mw-row mw-xs mw-muted', style: { padding: '4px 14px', borderBottom: '1px solid var(--dsw-alias-border-l1)' } }, [
-      h('span', { key: 'hint' }, '快捷键：Alt/Option + 1 行动 · 2 跟进 · 3 重点'),
-    ]),
-    h(RichEditor, { key: 'editor', meeting, updateMeeting, editorRef, annotations: meeting.annotations, onAnnotate: annotate, notify }),
-  ])
-
-  const side = sideOpen ? [
-    D({ key: 'resz', className: `mw-resizer ${drag?.side === 'right' ? 'mw-dragging' : ''}`, style: { width: 4 }, onPointerDown: e => { e.preventDefault(); setDrag({ side: 'right', startX: e.clientX, startWidth: rightWidth }) } }),
-    D({ key: 'side', className: 'mw-side', style: { width: rightWidth } }, [
+  const tools = h(Fragment, null,
+    h(IconButton, { icon: 'clock', title: '历史版本', onClick: () => setHistoryOpen(true) }),
+    !focusMode && h(IconButton, { icon: 'expand', title: '专注记录', onClick: () => setFocusMode(true) }),
+    !focusMode && Btn({ type: 'button', className: 'mw-toolbtn', 'aria-pressed': sideOpen,
+      onClick: () => setSideOpen(!sideOpen), title: '事项面板' }, h(Icon, { name: 'panel' }), '事项'))
+  const footer = D({ className: 'mw-editor-footer' },
+    Span(null, charCount + ' 字'), Span({ className: 'mw-shortcuts' }, 'Alt / ⌥ + 1 行动 · 2 跟进 · 3 重点'),
+    Span({ className: 'mw-grow' }),
+    h(Button, { size: 'sm', tone: 'ghost', onClick: () => onSwitchTab('minutes') }, '整理纪要', h(Icon, { name: 'chevronRight' })))
+  const center = D({ key: 'center', className: 'mw-center' },
+    h(RichEditor, { meeting, updateMeeting, editorRef, annotations: meeting.annotations, onAnnotate: annotate, notify, tools, footer }))
+  const panelWidth = narrow ? Math.min(width, 380) : Math.max(260, Math.min(rightWidth, width - 500))
+  const side = sideOpen && !focusMode ? [
+    narrow ? Btn({ key: 'mask', className: 'mw-drawer-mask', 'aria-label': '关闭事项面板', onClick: () => setSideOpen(false) }) :
+    D({ key: 'resz', className: `mw-resizer ${drag?.side === 'right' ? 'mw-dragging' : ''}`, style: { width: 4 }, onPointerDown: e => { e.preventDefault(); setDrag({ side: 'right', startX: e.clientX, startWidth: panelWidth }) } }),
+    D({ key: 'side', className: 'mw-side', style: { width: panelWidth } }, [
       D({ key: 'head', className: 'mw-side-head' }, [
         D({ key: 'tabs', className: 'mw-side-tabs' }, [
           ['actions', `行动事项 ${meeting.actionItems.length}`], ['followups', `需跟进 ${meeting.followUps.filter(f => !f.completed).length}`], ['annotations', `标注 ${meeting.annotations.length}`],
-        ].map(([id, label]) => h('button', { key: id, type: 'button', className: `mw-side-tab ${sideTab === id ? 'mw-on' : ''}`, onClick: () => setSideTab(id) }, label))),
+        ].map(([id, label]) => h('button', { key: id, type: 'button', 'aria-pressed': sideTab === id, className: `mw-side-tab ${sideTab === id ? 'mw-on' : ''}`, onClick: () => setSideTab(id) }, label))),
         h(IconButton, { key: 'x', icon: 'close', title: '收起事项面板', onClick: () => setSideOpen(false) }),
       ]),
       D({ key: 'scroll', className: 'mw-side-scroll' }, [
-        sideTab === 'actions' ? h(ActionItemsEditor, { meeting, updateMeeting, workspace, compact: true, onLocate: locateQuote, notify, onFlush }) : null,
-        sideTab === 'followups' ? D({ key: 'fl' }, [
-          (meeting.followUps || []).length ? meeting.followUps.map(f => D({ key: f.id, className: 'mw-item-card' }, [
-            D({ key: 'h', className: 'mw-row', style: { marginBottom: 5 } }, [
-              h('input', { key: 'c', type: 'checkbox', checked: f.completed, title: '标记完成', onChange: e => updateFollowUp(f.id, { completed: e.target.checked, completedAt: e.target.checked ? nowIso() : null }) }),
-              h('span', { key: 'l', className: 'mw-xs mw-muted' }, f.completed ? '已完成' : '待处理'),
-              h('span', { key: 'sp', className: 'mw-grow' }),
-              h(IconButton, { key: 'x', icon: 'trash', title: '删除跟进事项', onClick: () => deleteFollowUp(f.id) }),
-            ]),
-            h(FollowUpFields, { key: 'fields', follow: f, categories: workspace.categories, onChange: patch => updateFollowUp(f.id, patch), compact: true }),
-            f.sourceQuote ? h('div', { key: 'q', className: 'mw-quote' }, [f.sourceQuote, h('button', { key: 'l', type: 'button', className: 'mw-btn mw-btn-ghost mw-btn-sm', onClick: () => locateQuote(f.sourceQuote, 0) }, '定位原文')]) : null,
-            f.completed ? h('div', { key: 'done', className: 'mw-xs mw-muted', style: { marginTop: 4 } }, `已完成 ${fmtDateTime(f.completedAt)}`) : null,
-          ])) : h(EmptyState, { title: '尚无个人跟进事项' }, '选中记录中的一段话后点“需跟进事项”。它们独立管理，不会进入正式纪要。'),
-        ]) : null,
+        sideTab === 'actions' ? h(ActionItemsEditor, { meeting, updateMeeting, workspace, onLocate: locateQuote, notify, onFlush }) : null,
+        sideTab === 'followups' ? h(MeetingFollowUpsTab, { key: 'fl', meeting, updateMeeting, compact: true }) : null,
         sideTab === 'annotations' ? h(AnnotationsPanel, { meeting, updateMeeting, onLocate: locateQuote, notify }) : null,
       ]),
       D({ key: 'foot', className: 'mw-side-foot' }, [
-        sideTab === 'followups' ? h(Button, { key: 'add', size: 'sm', onClick: addBlankFollowUp }, '+ 手动新增跟进') : null,
         sideTab === 'actions' ? h('span', { key: 'h', className: 'mw-xs mw-muted' }, '行动事项只用于正式纪要，不设进度或完成状态。') : null,
         h('span', { key: 'sp', className: 'mw-grow' }),
         sideTab !== 'annotations' ? h(Button, { key: 'all', size: 'sm', tone: 'ghost', onClick: () => onSwitchTab && onSwitchTab(sideTab === 'followups' ? 'followups' : 'actions') }, '展开全部') : null,
@@ -1673,7 +2439,7 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
     ]),
   ] : []
 
-  const gridCols = sideOpen ? `minmax(0, 1fr) 4px ${rightWidth}px` : 'minmax(0, 1fr)'
+  const gridCols = sideOpen && !focusMode && !narrow ? `minmax(0, 1fr) 4px ${panelWidth}px` : 'minmax(0, 1fr)'
 
   const historyModal = historyOpen ? h(Modal, {
     title: '会议记录历史版本', width: 880, onClose: () => { setHistoryOpen(false); setPreviewVersion(null) },
@@ -1692,27 +2458,20 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
     ]),
   ]) : null
 
-  if (focusMode) {
-    return D({ className: 'mw-focus-root' }, [
-      D({ key: 'fh', className: 'mw-row', style: { padding: '8px 14px', borderBottom: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-1)' } }, [
+  return D({ ref: shell, className: focusMode ? 'mw-focus-root' : 'mw-record-shell' }, [
+      focusMode && D({ key: 'fh', className: 'mw-row mw-focus-head', style: { padding: '8px 14px', borderBottom: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-1)' } }, [
         h('strong', { key: 't' }, meeting.title || '会议记录'),
         h('span', { key: 's', className: 'mw-xs mw-muted' }, `${fmtDateCN(meeting.date, true)} · ${fmtTimeLabel(meeting)}`),
         h('span', { key: 'sp', className: 'mw-grow' }),
         h('span', { key: 'sv', className: `mw-save-state ${saveState === 'error' ? 'error' : saveState === 'saving' ? 'saving' : ''}` }, [h('span', { key: 'd', className: 'mw-save-dot' }), saveMeta]),
         h(Button, { key: 'exit', size: 'sm', onClick: () => setFocusMode(false), title: '退出专注记录模式（Esc）' }, '退出专注记录'),
       ]),
-      saveState === 'error' ? h(Notice, { key: 'ferr', tone: 'error', style: { margin: '8px 14px 0', flex: '0 0 auto' } }, [
+      focusMode && saveState === 'error' ? h(Notice, { key: 'ferr', tone: 'error', style: { margin: '8px 14px 0', flex: '0 0 auto' } }, [
         h('div', { key: 'm' }, saveError || '保存失败，内容仍在本机草稿中。'),
         D({ key: 'b', className: 'mw-row', style: { marginTop: 5 } }, [
           h(Button, { key: 'retry', size: 'sm', tone: 'primary', onClick: onSaveNow }, '重试保存'),
         ]),
       ]) : null,
-      h('div', { key: 'body', style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, center),
-      historyModal,
-    ])
-  }
-
-  return D({ className: 'mw-record-shell' }, [
     D({ key: 'body', className: 'mw-record-body', style: { gridTemplateColumns: gridCols } }, [center, ...side]),
     historyModal,
   ])
@@ -1983,7 +2742,34 @@ function MinutesRewriteDialog({ rewrite, onClose, onApply, onFlush, notify }) {
 }
 
 function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onApplySaved, notify, onSwitchTab, onOpenExport }) {
-  const viewportWidth = useViewportWidth()
+  const shell = useRef(null)
+  const draft = useRef(null)
+  const width = usePanelWidth(shell)
+  const narrow = width < 900
+  const [sourceChoice, setSourceChoice] = useState(null)
+  const sourceOpen = sourceChoice ?? !narrow
+  const [section, setSection] = useState('base')
+  const focusNext = useRef(null)
+  useEffect(() => { setSourceChoice(null) }, [narrow])
+  useLayoutEffect(() => {
+    if (!focusNext.current) return
+    draft.current.querySelector(focusNext.current)?.focus()
+    focusNext.current = null
+  }, [meeting.minutes.data])
+  function jumpTo(id) {
+    const el = draft.current.querySelector('[data-section="' + id + '"]')
+    if (!el) return
+    el.focus({ preventScroll: true })
+    draft.current.scrollTop = el.offsetTop
+    setSection(id)
+  }
+  function trackSection(event) {
+    const el = event.currentTarget
+    const sections = [...el.querySelectorAll('[data-section]')]
+    const current = el.scrollTop > 0 && el.scrollHeight - el.scrollTop <= el.clientHeight + 2 ?
+      sections.at(-1) : sections.filter(node => node.offsetTop <= el.scrollTop + 32).at(-1)
+    setSection(current?.dataset.section || 'base')
+  }
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [proposal,setProposal] = useState(null)
@@ -1994,7 +2780,7 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
   const [rewrite, setRewrite] = useState(null)
   const data = meeting.minutes.data
   const revisedAfterFinal = !!data && !meeting.minutes.finalizedAt && (meeting.minutes.versions || []).some(v => v.kind === 'final')
-  const stackColumns = viewportWidth < 1100
+  const final = !!meeting.minutes.finalizedAt
 
   function editData(recipe) {
     updateMeeting(m => {
@@ -2010,9 +2796,15 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
   }
   function setField(key, value) { editData(d => { d[key] = value; return d }) }
   function setResolution(g, i, value) { editData(d => { d.会议决议[g].条目[i] = value; return d }) }
-  function addTopic() { editData(d => { d.会议决议.push({ 议题: '', 条目: [''] }); return d }) }
-  function addItem(g) { editData(d => { d.会议决议[g].条目.push(''); return d }) }
-  function removeItem(g, i) { editData(d => { d.会议决议[g].条目.splice(i, 1); if (!d.会议决议[g].条目.length) d.会议决议[g].条目.push(''); return d }) }
+  function addTopic() {
+    focusNext.current = '.mw-topic:last-child .mw-item-head input'
+    editData(d => { d.会议决议.push({ 议题: '', 条目: [''] }); return d }) }
+  function addItem(g) {
+    focusNext.current = `.mw-topic:nth-child(${g + 1}) .mw-resolution:last-of-type textarea`
+    editData(d => { d.会议决议[g].条目.push(''); return d }) }
+  function removeItem(g, i) {
+    if (data.会议决议[g].条目[i].trim() && !window.confirm('删除这条决议？')) return
+    editData(d => { d.会议决议[g].条目.splice(i, 1); if (!d.会议决议[g].条目.length) d.会议决议[g].条目.push(''); return d }) }
   function removeTopic(g) {
     if (window.confirm('删除这个议题及其中全部条目？'))
       editData(d => { d.会议决议.splice(g, 1); if (!d.会议决议.length) d.会议决议.push({ 议题: '', 条目: [''] }); return d })
@@ -2024,6 +2816,7 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
     editData(d => { const n = i + delta; if (n < 0 || n >= d.会议决议[g].条目.length) return d; ;[d.会议决议[g].条目[i], d.会议决议[g].条目[n]] = [d.会议决议[g].条目[n], d.会议决议[g].条目[i]]; return d })
   }
   function initManual() {
+    focusNext.current = '[data-section=base] input'
     updateMeeting(m => ({
       ...m, status: m.status === 'archived' ? m.status : 'draft',
       minutes: { ...m.minutes, data: defaultMinutesData(m, workspace), sourceStamp:sourceStamp(m), updatedAt: nowIso(), warnings: [] },
@@ -2107,18 +2900,22 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
   }
   function startItemRewrite(gi, ii, text) { setRewrite({ meetingId:meeting.id, target: 'item', gi, ii, label: `议题 ${cnNum(gi + 1)} · 条目 ${ii + 1}`, text }) }
   const actionSummary = `${(meeting.actionItems || []).length} 条行动事项`
-  return D({ className: 'mw-page mw-scroll' }, [
-    D({ key: 'head', className: 'mw-page-head' }, [
-      D({ key: 'l' }, [h('h1', { key: 't', className: 'mw-page-title' }, '正式会议纪要'), h('p', { key: 's', className: 'mw-page-sub' }, '左栏是原始依据，右栏是独立保存的正式草稿。采用 AI 新稿时会自动保存旧稿。')]),
-      D({ key: 'r', className: 'mw-grow mw-row mw-row-wrap', style: { justifyContent: 'flex-end' } }, [
-        h(Button, { key: 'save', onClick: onSaveNow }, [h(Icon, { key: 'i', name: 'save', size: 13 }), '立即保存']),
-        h(Button, { key: 'gen', tone: data ? '' : 'primary', busy: busy === 'ai', onClick: generate }, [h(Icon, { key: 'i', name: 'sparkles', size: 13 }), data ? 'AI 重新生成' : 'AI 生成正式纪要']),
-        data ? h(Button, { key: 'hist', onClick: () => setHistoryOpen(true) }, [h(Icon, { key: 'i', name: 'clock', size: 13 }), '历史版本']) : null,
-        data ? h(Button, { key: 'prev', onClick: () => setPreviewOpen(true) }, [h(Icon, { key: 'i', name: 'eye', size: 13 }), '预览']) : null,
-        h(Button, { key: 'final', tone: data ? 'primary' : '', onClick: finalize, disabled: !data }, [h(Icon, { key: 'i', name: 'check', size: 13 }), '确认定稿']),
-        h(Button, { key: 'export', onClick: () => setExportOpen(true), disabled: !data || busy === 'ai' }, [h(Icon, { key: 'i', name: 'download', size: 13 }), '导出 Word']),
-      ]),
-    ]),
+  return D({ ref: shell, className: 'mw-minutes', onKeyDown: e => {
+    if (e.key === 'Escape' && narrow && sourceOpen) setSourceChoice(false)
+  } }, [
+    D({ key: 'head', className: 'mw-minutes-bar' },
+      Btn({ type: 'button', className: 'mw-toolbtn', 'aria-pressed': sourceOpen,
+        onClick: () => setSourceChoice(!sourceOpen) }, h(Icon, { name: 'panel' }), '原始记录'),
+      Span({ className: 'mw-grow' }),
+      data && h(Fragment, null,
+        h(Button, { size: 'sm', tone: 'ghost', onClick: generate, busy: busy === 'ai' }, h(Icon, { name: 'sparkles' }), 'AI 重新生成'),
+        h(IconButton, { icon: 'save', title: '保存版本', onClick: saveVersion }),
+        h(IconButton, { icon: 'clock', title: '历史版本与对比', onClick: () => setHistoryOpen(true) }),
+        Span({ className: 'mw-toolsep' }),
+        h(Button, { size: 'sm', tone: 'ghost', onClick: () => setPreviewOpen(true) }, h(Icon, { name: 'eye' }), '预览'),
+        h(Button, { size: 'sm', tone: final ? 'ghost' : 'primary', onClick: finalize, disabled: !!busy }, final ? '重新定稿' : '确认定稿'),
+        h(Button, { size: 'sm', tone: final ? 'primary' : '', onClick: () => setExportOpen(true), disabled: !!busy },
+          h(Icon, { name: 'download' }), '导出 Word'))),
     busy === 'ai' ? h(Notice, { key: 'busy', style: { marginBottom: 8 } }, [h('span', { key: 's', className: 'mw-spinner', style: { marginRight: 6 } }), 'AI 正在整理纪要与核查结构；原始会议记录、已有草稿备份和所有个人事项不受影响。']) : null,
     error ? h(Notice, { key: 'error', tone: 'error', style: { marginBottom: 8 } }, [h('div', { key: 'm' }, error), h(Button, { key: 'r', size: 'sm', onClick: generate, style: { marginTop: 5 }, disabled: busy === 'ai' }, '重试 AI 生成')]) : null,
     notice ? h(Notice, { key: 'notice', style: { marginBottom: 8 } }, notice) : null,
@@ -2139,14 +2936,17 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
       h('div', { key: 't', className: 'mw-bold' }, '上次生成留下的待核对提示（不会写入 Word 正文）'),
       ...meeting.minutes.warnings.map((w, i) => h('div', { key: i }, '• ' + w)),
     ]) : null,
-    D({ key: 'grid', className: 'mw-minutes-layout', style: { display: 'grid', gridTemplateColumns: stackColumns ? 'minmax(0,1fr)' : 'minmax(270px,.70fr) minmax(0,1.30fr)', gap: 14, alignItems: 'start' } }, [
-      D({ key: 'left', className: 'mw-panel mw-panel-pad', style: { position: stackColumns ? 'static' : 'sticky', top: 0, maxHeight: stackColumns ? 'none' : '72vh', overflow: 'auto' } }, [
-        D({ key: 'h', className: 'mw-row', style: { marginBottom: 8 } }, [h('strong', { key: 't' }, '原始会议记录'), h('span', { key: 's', className: 'mw-grow' }), h(Button, { key: 'r', size: 'sm', tone: 'ghost', onClick: () => onSwitchTab && onSwitchTab('record') }, '去编辑')]),
+    D({ key: 'grid', className: 'mw-minutes-layout' }, [
+      sourceOpen && narrow && Btn({ key: 'mask', className: 'mw-drawer-mask', 'aria-label': '关闭原始记录', onClick: () => setSourceChoice(false) }),
+      sourceOpen && D({ key: 'left', className: 'mw-source mw-scroll' }, [
+        D({ key: 'h', className: 'mw-row mw-source-title' }, h('strong', null, '原始会议记录'), Span({ className: 'mw-grow' }),
+          h(Button, { size: 'sm', tone: 'ghost', onClick: () => onSwitchTab('record') }, h(Icon, { name: 'edit' }), '编辑'),
+          h(IconButton, { icon: 'close', title: '收起原始记录', onClick: () => setSourceChoice(false) })),
         D({ key: 'meta', className: 'mw-xs mw-muted', style: { marginBottom: 8 } }, `${meeting.record.plainText ? meeting.record.plainText.length : 0} 字 · ${(meeting.annotations || []).length} 条标注 · ${actionSummary}`),
-        meeting.record.plainText ? h('pre', { key: 't', className: 'mw-pre', style: { whiteSpace: 'pre-wrap', fontSize: 12, lineHeight: 1.8 } }, meeting.record.plainText) : h('div', { key: 'e', className: 'mw-empty-inline' }, '原始会议记录为空。可以返回“会议记录”开始记录。'),
+        meeting.record.plainText ? h('pre', { key: 't', className: 'mw-pre', style: { whiteSpace: 'pre-wrap', fontSize: 14, lineHeight: 1.85 } }, meeting.record.plainText) : h('div', { key: 'e', className: 'mw-empty-inline' }, '原始会议记录为空。可以返回“会议记录”开始记录。'),
         D({ key: 'ann', className: 'mw-section' }, [
           D({ key: 'at', className: 'mw-section-title' }, '人工标注依据'),
-          ...(meeting.annotations || []).slice(0, 30).map(a => D({ key: a.id, className: 'mw-row', style: { alignItems: 'flex-start', marginTop: 3 } }, [
+          ...(meeting.annotations || []).map(a => D({ key: a.id, className: 'mw-row', style: { alignItems: 'flex-start', marginTop: 3 } }, [
             h(Badge, { key: 'b', tone: ANN_META[a.type]?.tone || 'gray' }, ANN_META[a.type]?.short || a.type),
             h('span', { key: 'q', className: 'mw-small', style: { whiteSpace: 'normal' } }, clipText(a.quote, 100)),
           ])),
@@ -2154,13 +2954,19 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
         ]),
         D({ key: 'priv', className: 'mw-xs mw-muted', style: { marginTop: 12, lineHeight: 1.7, paddingTop: 8, borderTop: '1px solid var(--dsw-alias-border-l1)' } }, '隐私隔离：生成纪要时排除个人跟进原文。若标注无法定位或出现重复，请先在记录中核对。'),
       ]),
-      D({ key: 'right' }, data ? [
-        D({ key: 'top', className: 'mw-row mw-row-wrap', style: { marginBottom: 6 } }, [
-          h('span', { key: 's', className: 'mw-xs mw-muted' }, `草稿更新：${fmtDateTime(meeting.minutes.updatedAt) || '尚未保存'}${meeting.minutes.generatedBy ? ` · ${meeting.minutes.generatedBy.provider}/${meeting.minutes.generatedBy.model}` : ''}`),
-          h('span', { key: 'sp', className: 'mw-grow' }),
-          h(Button, { key: 'sync', size: 'sm', onClick: syncBasics, title: '把会议信息中的名称、时间、地点、主题和实际参会人员同步过来' }, '同步会议信息'),
-        ]),
-        D({ key: 'base', className: 'mw-panel mw-panel-pad' }, [
+      D({ key: 'right', className: 'mw-draft' },
+        data && D({ className: 'mw-sections', role: 'navigation', 'aria-label': '纪要章节' },
+          ...[['base', '基本信息'], ['res', '会议决议'], ['pub', '发布信息'], ['act', '行动事项']].map(([id, label]) =>
+            Btn({ key: id, type: 'button', className: 'mw-toolbtn', 'aria-current': section === id ? 'location' : undefined,
+              onClick: () => jumpTo(id) }, label))),
+        D({ ref: draft, className: 'mw-draft-scroll mw-scroll', onScroll: trackSection }, data ? [
+        D({ key: 'base', 'data-section': 'base', tabIndex: -1 }, [
+          D({ key: 'top', className: 'mw-row mw-row-wrap mw-doc-heading' },
+            h('strong', null, '基本信息'),
+            h(Badge, { tone: final ? 'green' : 'gray' }, final ? '已定稿' : revisedAfterFinal ? '修订稿' : '草稿'),
+            Span({ className: 'mw-grow mw-small mw-muted mw-ellipsis', title: meeting.minutes.generatedBy?.model },
+              [fmtDateTime(meeting.minutes.updatedAt), meeting.minutes.generatedBy?.model].filter(Boolean).join(' · ')),
+          h(Button, { key: 'sync', size: 'sm', onClick: syncBasics, title: '把会议信息中的名称、时间、地点、主题和实际参会人员同步过来' }, '同步会议信息')),
           D({ key: 'g2', className: 'mw-grid2' }, [
             h(Field, { key: 'name', label: '会议名称（完整标题）' }, h('input', { className: 'mw-input', value: data.会议名称 || '', onChange: e => setField('会议名称', e.target.value), placeholder: '使用最终确认的完整标题，不要重复加“会议纪要”' })),
             h(Field, { key: 'time', label: '会议时间' }, h('input', { className: 'mw-input', value: data.会议时间 || '', onChange: e => setField('会议时间', e.target.value) })),
@@ -2169,33 +2975,33 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
             h(Field, { key: 'loc', label: '会议地点' }, h('input', { className: 'mw-input', value: data.会议地点 || '', onChange: e => setField('会议地点', e.target.value) })),
             h(Field, { key: 'theme', label: '会议主题' }, h('input', { className: 'mw-input', value: data.会议主题 || '', onChange: e => setField('会议主题', e.target.value) })),
           ]),
-          h(Field, { key: 'people', label: '参会人员（每行一个分组，顺序即输出顺序）', hint: '正式纪要使用实际参会人员；允许按公司习惯不显示部门。' }, h('textarea', { className: 'mw-textarea', rows: 4, value: (data.参会人员 || []).join('\n'), onChange: e => setField('参会人员', e.target.value.split(/\n/)) })),
+          h(Field, { key: 'people', label: '参会人员', hint: '每行一个分组，按填写顺序输出。', style: { marginTop: 12 } }, h('textarea', { className: 'mw-textarea', rows: 4, value: (data.参会人员 || []).join('\n'), onChange: e => setField('参会人员', e.target.value.split(/\n/)) })),
         ]),
-        D({ key: 'res', className: 'mw-panel mw-panel-pad', style: { marginTop: 10 } }, [
-          D({ key: 'h', className: 'mw-row', style: { marginBottom: 6 } }, [h('strong', { key: 't' }, '会议决议'), h('span', { key: 's', className: 'mw-xs mw-muted' }, '编号由程序生成'), h('span', { key: 'sp', className: 'mw-grow' }), h(Button, { key: 'add', size: 'sm', onClick: addTopic }, '+ 添加议题')]),
+        D({ key: 'res', 'data-section': 'res', tabIndex: -1 }, [
+          D({ key: 'h', className: 'mw-row mw-row-wrap', style: { marginBottom: 6 } }, [h('strong', { key: 't' }, '会议决议'), h('span', { key: 's', className: 'mw-xs mw-muted' }, '自动编号'), h('span', { key: 'sp', className: 'mw-grow' }), h(Button, { key: 'add', size: 'sm', onClick: addTopic }, '+ 添加议题')]),
           h(Field, { key: 'summary', label: '决议概述' }, [
             h('textarea', { key: 'i', className: 'mw-textarea', rows: 2, value: data.决议概述 || '', onChange: e => setField('决议概述', e.target.value) }),
             h('button', { key: 'ai', type: 'button', className: 'mw-btn mw-btn-ghost mw-btn-sm', style: { alignSelf: 'flex-start' }, onClick: () => setRewrite({ meetingId:meeting.id, target: 'summary', label: '决议概述', text: data.决议概述 || '（空，请基于会议记录撰写）' }) }, [h(Icon, { key: 'x', name: 'sparkles', size: 12 }), 'AI 润色此段']),
           ]),
-          D({ key: 'groups', style: { marginTop: 8 } }, (data.会议决议 || []).map((group, gi) => D({ key: gi, className: 'mw-item-card' }, [
+          D({ key: 'groups', className: 'mw-topics', style: { marginTop: 8 } }, (data.会议决议 || []).map((group, gi) => D({ key: gi, className: 'mw-topic' }, [
             D({ key: 'gh', className: 'mw-item-head' }, [
               h('strong', { key: 'n', style: { minWidth: 30 } }, `${cnNum(gi + 1)}、`),
-              h('input', { key: 't', className: 'mw-input mw-grow', value: group.议题 || '', placeholder: '一级议题名称', onChange: e => editData(d => { d.会议决议[gi].议题 = e.target.value; return d }) }),
+              h('input', { key: 't', className: 'mw-input mw-grow', value: group.议题 || '', 'aria-label': `议题 ${gi + 1} 名称`, placeholder: '一级议题名称', onChange: e => editData(d => { d.会议决议[gi].议题 = e.target.value; return d }) }),
               h(Button,{key:'polish',size:'sm',disabled:!group.条目.some(t=>t.trim()),onClick:()=>setRewrite({
                 meetingId:meeting.id,target:'group',gi,label:group.议题,mode:'custom',
                 instruction:'只润色当前议题。每条一行，保持条数、原意、专业名称、数据和决策力度，不加标题或序号。',
                 text:group.条目.filter(t=>t.trim()).join('\n')
               })},'润色本议题'),
-              h(IconButton, { key: 'up', icon: 'chevronLeft', size: 12, title: '上移议题', disabled: gi === 0, onClick: () => moveTopic(gi, -1) }),
-              h(IconButton, { key: 'dn', icon: 'chevronRight', size: 12, title: '下移议题', disabled: gi === data.会议决议.length - 1, onClick: () => moveTopic(gi, 1) }),
+              h(IconButton, { key: 'up', icon: 'chevronUp', size: 15, title: '上移议题', disabled: gi === 0, onClick: () => moveTopic(gi, -1) }),
+              h(IconButton, { key: 'dn', icon: 'chevronDown', size: 15, title: '下移议题', disabled: gi === data.会议决议.length - 1, onClick: () => moveTopic(gi, 1) }),
               h(IconButton, { key: 'del', icon: 'trash', size: 13, title: '删除议题', onClick: () => removeTopic(gi) }),
             ]),
-            (group.条目 || []).map((item, ii) => D({ key: ii, className: 'mw-row', style: { alignItems: 'flex-start', marginTop: 5 } }, [
+            (group.条目 || []).map((item, ii) => D({ key: ii, className: 'mw-resolution' }, [
               h('span', { key: 'n', className: 'mw-small mw-muted', style: { minWidth: 20, paddingTop: 6 } }, `${ii + 1}.`),
-              h('textarea', { key: 'i', className: 'mw-textarea', rows: Math.max(1, Math.ceil((item || '').length / 45)), value: item || '', placeholder: '具体条目；不要手写编号', onChange: e => setResolution(gi, ii, e.target.value) }),
+              h('textarea', { key: 'i', className: 'mw-textarea', rows: 2, 'aria-label': `议题 ${gi + 1} 条目 ${ii + 1}`, value: item || '', placeholder: '具体条目；不要手写编号', onChange: e => setResolution(gi, ii, e.target.value) }),
               D({ key: 'ops', className: 'mw-row mw-gap4' }, [
-                h(IconButton, { key: 'up', icon: 'chevronLeft', size: 11, title: '上移条目', disabled: ii === 0, onClick: () => moveItem(gi, ii, -1) }),
-                h(IconButton, { key: 'dn', icon: 'chevronRight', size: 11, title: '下移条目', disabled: ii === group.条目.length - 1, onClick: () => moveItem(gi, ii, 1) }),
+                h(IconButton, { key: 'up', icon: 'chevronUp', size: 15, title: '上移条目', disabled: ii === 0, onClick: () => moveItem(gi, ii, -1) }),
+                h(IconButton, { key: 'dn', icon: 'chevronDown', size: 15, title: '下移条目', disabled: ii === group.条目.length - 1, onClick: () => moveItem(gi, ii, 1) }),
                 h(IconButton, { key: 'ai', icon: 'sparkles', size: 12, title: 'AI 局部修改此条', onClick: () => startItemRewrite(gi, ii, item || '（空，请基于会议记录撰写）') }),
                 h(IconButton, { key: 'del', icon: 'trash', size: 12, title: '删除条目', onClick: () => removeItem(gi, ii) }),
               ]),
@@ -2203,7 +3009,7 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
             h(Button, { key: 'add', size: 'sm', onClick: () => addItem(gi), style: { marginTop: 5 } }, '+ 添加条目'),
           ]))),
         ]),
-        D({ key: 'pub', className: 'mw-panel mw-panel-pad', style: { marginTop: 10 } }, [
+        D({ key: 'pub', 'data-section': 'pub', tabIndex: -1 }, [
           D({ key: 'h', className: 'mw-section-title' }, '发布信息'),
           D({ key: 'g1', className: 'mw-grid3' }, [
             h(Field, { key: 'to', label: '主送' }, h('input', { className: 'mw-input', value: data.主送 || '', onChange: e => setField('主送', e.target.value) })),
@@ -2216,20 +3022,14 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
           ]),
           h('div', { key: 'hint', className: 'mw-xs mw-muted', style: { marginTop: 8, lineHeight: 1.6 } }, '默认值来自设置；修改这里只影响当前纪要，不会改动设置，也不会修改已经生成的历史纪要。'),
         ]),
-        D({ key: 'act', className: 'mw-panel mw-panel-pad', style: { marginTop: 10 } }, [
+        D({ key: 'act', 'data-section': 'act', tabIndex: -1 }, [
           D({ key: 'h', className: 'mw-section-title' }, ['行动事项表', h('span', { key: 'c', className: 'mw-xs mw-muted' }, `${meeting.actionItems.length} 条 · 将自动写入 Word 表格`)]),
           h(ActionItemsEditor, { key: 'ed', meeting, updateMeeting, workspace, onLocate: undefined, notify, onFlush }),
         ]),
-        D({ key: 'tail', className: 'mw-row mw-row-wrap', style: { marginTop: 12 } }, [
-          h(Button, { key: 'save', onClick: saveVersion }, [h(Icon, { key: 'i', name: 'save', size: 13 }), '保存版本']),
-          h(Button, { key: 'hist', onClick: () => setHistoryOpen(true) }, '历史版本 / 对比'),
-          h(Button, { key: 'final', onClick: finalize }, '确认定稿'),
-          h(Button, { key: 'export', onClick: () => setExportOpen(true), tone: 'primary' }, [h(Icon, { key: 'i', name: 'download', size: 13 }), '导出前检查并导出 Word']),
-        ]),
-      ] : h(EmptyState, { key: 'empty', title: '尚无正式会议纪要', children: '可以手动建立一份空白纪要逐项编辑，或让 DSH 已配置的 AI 先整理一份结构化草稿。原始会议记录会始终独立保存。', action: h('div', { key: 'btns', className: 'mw-row mw-row-wrap', style: { justifyContent: 'center' } }, [
-        h(Button, { key: 'gen', tone: 'primary', onClick: generate, busy: busy === 'ai' }, [h(Icon, { key: 'i', name: 'sparkles', size: 13 }), 'AI 生成正式纪要']),
-        h(Button, { key: 'manual', onClick: initManual }, '手动创建空白纪要'),
-      ]) }),
+      ] : h(EmptyState, { key: 'empty', title: '创建会议纪要', children: '可从原始记录生成草稿，核对后再采用。也可以手动编写。', action: h('div', { key: 'btns', className: 'mw-row mw-row-wrap', style: { justifyContent: 'center' } }, [
+        h(Button, { key: 'gen', tone: 'primary', onClick: generate, busy: busy === 'ai' }, [h(Icon, { key: 'i', name: 'sparkles', size: 13 }), 'AI 生成草稿']),
+        h(Button, { key: 'manual', onClick: initManual }, '手动编写'),
+      ]) })),
     ),
       ]),
     historyOpen ? h(MinutesVersionModal, { key: 'hist', meeting, workspace, updateMeeting, onClose: () => setHistoryOpen(false), notify }) : null,
@@ -2241,213 +3041,69 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
 
 
 /* ---- 65-followups.js ---- */
-function MeetingFollowUpsTab({ meeting, workspace, updateMeeting, notify, onGoFollowups }) {
-  function update(id, patch) { updateMeeting(m => ({ ...m, followUps: m.followUps.map(f => f.id === id ? { ...f, ...patch } : f) })) }
+// Old recovery drafts may still contain the former follow-up form.
+function simpleFollowUp(item, meetingId) {
+  return {
+    id: item.id, title: item.title || '', completed: !!item.completed, meetingId,
+    ...(item.sourceAnnotationId ? { sourceAnnotationId: item.sourceAnnotationId } : {}),
+  }
+}
+
+function FollowUpRow({ item, source, onOpen, onChange, onDelete, autoFocus }) {
+  const title = item.title || ''
+  return D({ className: 'mw-follow-row', 'data-done': !!item.completed },
+    Inp({ type: 'checkbox', checked: !!item.completed,
+      'aria-label': (item.completed ? '取消完成 ' : '完成 ') + (title || '未命名事项'),
+      onChange: e => onChange({ completed: e.target.checked }) }),
+    TA({ className: 'mw-follow-text', 'aria-label': '事项内容', value: title, rows: 1,
+      autoFocus, placeholder: '填写事项内容', onChange: e => onChange({ title: e.target.value }) }),
+    onOpen ? Btn({ type: 'button', className: 'mw-follow-link', onClick: onOpen, title: source },
+      h(Icon, { name: 'calendar', size: 14 }), Span({ className: 'mw-ellipsis' }, source), h(Icon, { name: 'chevronRight', size: 13 })) : null,
+    onDelete && h(IconButton, { icon: 'trash', title: '删除跟进事项', onClick: onDelete }))
+}
+
+function MeetingFollowUpsTab({ meeting, updateMeeting, onGoFollowups, compact = false }) {
+  const added = useRef(null)
   function add() {
-    const now = nowIso()
-    updateMeeting(m => ({ ...m, followUps: [...m.followUps, {
-      id: uid('followup'), title: '', detail: '', categoryId: 'cat-other', meetingId: m.id, sourceAnnotationId: null,
-      sourceQuote: '', remindAt: '', completed: false, createdAt: now, completedAt: null, result: '', dshScheduleId: null,
-    }] }))
+    const item = simpleFollowUp({ id: uid('followup') }, meeting.id)
+    added.current = item.id
+    updateMeeting(m => ({ ...m, followUps: [...m.followUps, item] }))
   }
-  return D({ className: 'mw-section' }, [
-    D({ key: 'h', className: 'mw-row', style: { marginBottom: 9 } }, [
-      h('span', { key: 't', style: { fontWeight: 650 } }, `当前会议的个人跟进事项（${meeting.followUps.length}）`),
-      h('span', { key: 'sp', className: 'mw-grow' }),
-      h(Button, { key: 'all', size: 'sm', onClick: onGoFollowups }, '在“我的跟进”集中查看'),
-      h(Button, { key: 'add', size: 'sm', tone: 'primary', onClick: add }, '+ 新增跟进事项'),
-    ]),
-    h(Notice, { key: 'n', style: { marginBottom: 9 } }, '这些是用户本人在会后需要处理的事项，独立于正式纪要。它们不会进入 AI 输入和 Word 导出；归档会议后仍可继续处理。'),
-    meeting.followUps.length ? meeting.followUps.map(f => D({ key: f.id, className: 'mw-panel mw-panel-pad', style: { marginBottom: 8 } }, [
-      D({ key: 'hash', className: 'mw-row' }, [
-        h('input', { key: 'c', type: 'checkbox', checked: f.completed, onChange: e => update(f.id, { completed: e.target.checked, completedAt: e.target.checked ? nowIso() : null }) }),
-        h('span', { key: 'l', className: 'mw-bold' }, f.completed ? '已完成' : '待处理'),
-        h('span', { key: 'sp', className: 'mw-grow' }),
-        h(Button, { key: 's', size: 'sm', tone: 'ghost', onClick: () => { if (window.confirm('删除这条个人跟进事项？')) updateMeeting(m => ({ ...m, followUps: m.followUps.filter(x => x.id !== f.id) })) } }, '删除'),
-      ]),
-      h(FollowUpFields, { key: 'fields', follow: f, categories: workspace.categories, onChange: patch => update(f.id, patch), meeting, compact: false }),
-      f.sourceQuote ? h('div', { key: 'q', className: 'mw-quote' }, `来源记录：${f.sourceQuote}`) : null,
-      f.dshScheduleId ? D({ key: 'sch', className: 'mw-xs mw-muted', style: { marginTop: 4 } }, `已同步 DSH 定时提醒：${f.dshScheduleId}`) : null,
-    ])) : h(EmptyState, { key: 'e', title: '本场会议还没有个人跟进事项' }, '在会议记录中选中文字后点击“需跟进事项”，或手动新增。'),
-  ])
+  function remove(id) {
+    if (window.confirm('删除这条跟进事项？')) {
+      updateMeeting(m => ({ ...m, followUps: m.followUps.filter(f => f.id !== id) }))
+    }
+  }
+  return D({ className: 'mw-follow-local' },
+    D({ className: 'mw-row mw-row-wrap' },
+      !compact && h('h1', { className: 'mw-page-title' }, '需跟进事项'),
+      Span({ className: 'mw-grow' }),
+      onGoFollowups && h(Button, { tone: 'ghost', size: 'sm', onClick: onGoFollowups }, '我的跟进', h(Icon, { name: 'chevronRight' })),
+      h(Button, { size: 'sm', tone: compact ? 'ghost' : 'primary', onClick: add }, h(Icon, { name: 'plus' }), '新增事项')),
+    meeting.followUps.length ? meeting.followUps.map(item => h(FollowUpRow, {
+      key: item.id, item, autoFocus: added.current === item.id,
+      onChange: patch => updateMeeting(m => ({
+        ...m, followUps: m.followUps.map(f => f.id === item.id ? { ...f, ...patch } : f),
+      })),
+      onDelete: () => remove(item.id),
+    })) : h(EmptyState, { title: '暂无跟进事项' }, '选中记录中的文字并标记为「跟进」，或直接新增。'))
 }
 
-function CategoryManager({ workspace, updateWorkspace, followUps, notify, onClose }) {
-  const categories = [...(workspace.categories || [])].sort((a, b) => a.order - b.order)
-  const [newName, setNewName] = useState('')
-  async function save(next) {
-    const clean = next.map((c, i) => ({ ...c, order: i }))
-    await updateWorkspace(ws => ({ ...ws, categories: clean }))
-  }
-  async function add() {
-    const name = newName.trim()
-    if (!name) return
-    if (categories.some(c => c.name === name)) { notify?.('已有同名分类'); return }
-    await save([...categories, { id: uid('category'), name, order: categories.length, builtin: false }])
-    setNewName(''); notify?.('已添加分类')
-  }
-  async function rename(category) {
-    const name = window.prompt('修改分类名称', category.name)
-    if (!name || !name.trim()) return
-    await save(categories.map(c => c.id === category.id ? { ...c, name: name.trim() } : c))
-  }
-  async function remove(category) {
-    const used = followUps.filter(f => f.categoryId === category.id).length
-    if (used) { notify?.(`“${category.name}”下仍有 ${used} 条跟进事项，请先修改这些事项的分类再删除。`); return }
-    if (!window.confirm(`删除分类“${category.name}”？`)) return
-    if (categories.length <= 1) { notify?.('至少保留一个分类。'); return }
-    await save(categories.filter(c => c.id !== category.id))
-  }
-  async function move(index, delta) {
-    const next = [...categories]
-    const target = index + delta
-    if (target < 0 || target >= next.length) return
-    ;[next[index], next[target]] = [next[target], next[index]]
-    await save(next)
-  }
-  return h(Modal, { title: '分类管理', width: 580, onClose, footer: h(Button, { key: 'close', onClick: onClose }, '完成') }, [
-    D({ key: 'add', className: 'mw-row', style: { marginBottom: 10 } }, [
-      h('input', { key: 'i', className: 'mw-input', value: newName, placeholder: '新分类名称', onChange: e => setNewName(e.target.value), onKeyDown: e => { if (e.key === 'Enter') add() } }),
-      h(Button, { key: 'b', tone: 'primary', onClick: add }, '新增分类'),
-    ]),
-    D({ key: 'list', className: 'mw-panel mw-list' }, categories.map((c, i) => D({ key: c.id, className: 'mw-list-row' }, [
-      h('span', { key: 'h', className: 'mw-drag-handle', draggable: true, title: '拖到其他行上可调整顺序', onDragStart: e => e.dataTransfer.setData('text/plain', String(i)) }, '⠿'),
-      D({ key: 'm', className: 'mw-list-main' }, [D({ key: 't', className: 'mw-list-title' }, c.name), D({ key: 's', className: 'mw-list-sub' }, `${followUps.filter(f => f.categoryId === c.id).length} 条跟进事项`)]),
-      h(IconButton, { key: 'up', icon: 'chevronLeft', size: 12, title: '上移', disabled: i === 0, onClick: () => move(i, -1) }),
-      h(IconButton, { key: 'dn', icon: 'chevronRight', size: 12, title: '下移', disabled: i === categories.length - 1, onClick: () => move(i, 1) }),
-      h(Button, { key: 'e', size: 'sm', onClick: () => rename(c) }, '改名'),
-      h(IconButton, { key: 'x', icon: 'trash', title: '删除分类', onClick: () => remove(c) }),
-    ]))),
-    h('div', { key: 'hint', className: 'mw-xs mw-muted', style: { marginTop: 8 } }, '分类的顺序同时用于会议详情和“我的跟进”的展示。'),
-  ])
-}
-
-function FollowupsView({ followUps, workspace, onOpenMeeting, onPatch, onCreateMeetingFromFollowup, onScheduleReminder, updateWorkspace, notify }) {
-  const [tab, setTab] = useState('pending')
-  const [query, setQuery] = useState('')
-  const [categoryId, setCategoryId] = useState('')
-  const [meetingId, setMeetingId] = useState('')
-  const [sort, setSort] = useState('remind')
-  const [categoryOpen, setCategoryOpen] = useState(false)
-  const [busyId, setBusyId] = useState('')
-  const meetings = [...new Map(followUps.map(f => [f.meetingId, { id: f.meetingId, title: f.meetingTitle || '未命名会议' }])).values()].filter(x => x.id)
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    const today = localDateStr(), limit = new Date()
-    limit.setDate(limit.getDate()+6)
-    let list = followUps.filter(f => {
-      if (tab !== 'completed' && f.completed) return false
-      const day = f.remindAt?.slice(0,10)
-      if (tab==='today' && day!==today) return false
-      if (tab==='week' && (!day || day<today || day>localDateStr(limit))) return false
-      if (tab==='none' && day) return false
-      if (tab === 'completed' && !f.completed) return false
-      if (categoryId && f.categoryId !== categoryId) return false
-      if (meetingId && f.meetingId !== meetingId) return false
-      if (q && !`${f.title}\n${f.detail}\n${f.result}\n${f.sourceQuote}\n${f.meetingTitle}`.toLowerCase().includes(q)) return false
-      return true
-    })
-    list.sort((a, b) => {
-      if (sort === 'created') return b.createdAt.localeCompare(a.createdAt)
-      if (sort === 'title') return a.title.localeCompare(b.title)
-      const ax = a.remindAt || '9999-12-31T23:59'
-      const bx = b.remindAt || '9999-12-31T23:59'
-      return ax.localeCompare(bx) || a.createdAt.localeCompare(b.createdAt)
-    })
-    return list
-  }, [followUps, tab, query, categoryId, meetingId, sort])
-  const pendingCount = followUps.filter(f => !f.completed).length
-  const completedCount = followUps.length - pendingCount
-
-  async function complete(f, checked) {
-    await onPatch(f.id, f.meetingId, { completed: checked, ...(checked ? {} : { completedAt: null }) })
-  }
-  async function aiFill(f) {
-    setBusyId(f.id)
-    try {
-      if (!window.confirm('将把这条个人跟进的原文和会议名称发送给 DSH 当前配置的模型，用于建议分类和提醒时间。是否继续？')) return
-      const suggestion = await mwApi('ai.suggest-followup', {
-        quote: f.sourceQuote || f.detail || f.title, meetingTitle: f.meetingTitle, meetingDate: f.meetingDate,
-      })
-      const text = `AI 建议：\n\n事项名称：${suggestion.title}\n分类：${workspace.categories.find(c => c.id === suggestion.categoryId)?.name || '其他事项'}\n提醒时间：${suggestion.remindAt || '未确定'}${suggestion.reason ? '\n说明：' + suggestion.reason : ''}\n\n是否采用这些建议？原分类、提醒时间、标题和详细说明将被更新；不会自动发送任何通知或邮件。`
-      if (window.confirm(text)) await onPatch(f.id, f.meetingId, {
-        title: suggestion.title, detail: suggestion.detail, categoryId: suggestion.categoryId,
-        ...(suggestion.remindAt ? { remindAt: suggestion.remindAt } : {}),
-      })
-    } catch (e) { notify?.(`AI 完善失败：${errorMessage(e)}`) } finally { setBusyId('') }
-  }
-  async function createMeeting(f) {
-    setBusyId(f.id)
-    try { await onCreateMeetingFromFollowup(f) } catch (e) { notify?.(`创建会议失败：${errorMessage(e)}`) } finally { setBusyId('') }
-  }
-  async function schedule(f) {
-    setBusyId(f.id)
-    try {
-      const result = await onScheduleReminder(f)
-      notify?.('已创建 DSH 定时提醒。到期时 DSH 会发送一条本地提醒，不会自动通知其他人员。')
-    } catch (e) { notify?.(errorMessage(e)) } finally { setBusyId('') }
-  }
-  const categoryName = id => workspace.categories.find(c => c.id === id)?.name || '未分类'
-
-  return D({ className: 'mw-page mw-scroll' }, [
-    D({ key: 'head', className: 'mw-page-head' }, [
-      D({ key: 'l' }, [h('h1', { key: 't', className: 'mw-page-title' }, '我的跟进'), h('p', { key: 's', className: 'mw-page-sub' }, '只管理本人会后需要安排、核实、沟通或处理的事项。不进入正式纪要，不导出 Word，不自动发给任何人。')]),
-      D({ key: 'r', className: 'mw-grow mw-row', style: { justifyContent: 'flex-end' } }, [
-        h(Button, { key: 'cat', onClick: () => setCategoryOpen(true) }, [h(Icon, { key: 'i', name: 'list', size: 13 }), '分类管理']),
-      ]),
-    ]),
-    h(Tabs, { key: 'tabs', value: tab, onChange: setTab, items: [
-      { id: 'pending', label: '待处理', badge: pendingCount }, { id: 'completed', label: '已完成', badge: completedCount },
-      {id:'today',label:'今天'},{id:'week',label:'未来 7 天'},{id:'none',label:'未设提醒'},
-    ] }),
-    [
-      D({ key: 'filters', className: 'mw-panel mw-panel-pad' }, [
-        D({ key: 'r1', className: 'mw-row mw-row-wrap' }, [
-          D({ key: 'q', style: { position: 'relative', flex: '1 1 240px' } }, [h(Icon, { name: 'search', style: { position: 'absolute', margin: '8px 0 0 8px', color: 'var(--dsw-alias-label-secondary)' } }), h('input', { className: 'mw-input', style: { paddingLeft: 28 }, value: query, placeholder: '搜索跟进事项、说明、处理结果…', onChange: e => setQuery(e.target.value) })]),
-          h('select', { key: 'c', className: 'mw-select', style: { width: 140 }, value: categoryId, onChange: e => setCategoryId(e.target.value) }, [h('option', { key: 'a', value: '' }, '全部分类'), ...workspace.categories.map(c => h('option', { key: c.id, value: c.id }, c.name))]),
-          h('select', { key: 'm', className: 'mw-select', style: { width: 180 }, value: meetingId, onChange: e => setMeetingId(e.target.value) }, [h('option', { key: 'a', value: '' }, '全部来源会议'), ...meetings.map(m => h('option', { key: m.id, value: m.id }, clipText(m.title, 24)))]),
-          h('select', { key: 's', className: 'mw-select', style: { width: 126 }, value: sort, onChange: e => setSort(e.target.value) }, [h('option', { key: 'remind', value: 'remind' }, '按提醒时间'), h('option', { key: 'created', value: 'created' }, '按创建时间'), h('option', { key: 'title', value: 'title' }, '按事项名称')]),
-        ]),
-        D({ key: 'c', className: 'mw-xs mw-muted', style: { marginTop: 6 } }, `共 ${visible.length} 条${tab === 'completed' ? '已完成' : '待处理'}事项`),
-      ]),
-      visible.length ? D({ key: 'list', className: 'mw-section' }, visible.map(f => {
-        const state = formatReminderState(f.remindAt, f.completed)
-        const canCreateMeeting = categoryName(f.categoryId) === '会议安排' && !f.completed
-        return D({ key: f.id, className: 'mw-panel mw-panel-pad', style: { marginBottom: 8 } }, [
-          D({ key: 'h', className: 'mw-row mw-row-wrap' }, [
-            h('input', { key: 'c', type: 'checkbox', checked: f.completed, title: f.completed ? '恢复为待处理' : '标记为已完成', onChange: e => complete(f, e.target.checked) }),
-            h('span', { key: 't', className: 'mw-bold mw-grow', style: { whiteSpace: 'normal' } }, f.title || '未命名跟进事项'),
-            h(Badge, { key: 'cat', tone: 'gray' }, categoryName(f.categoryId)),
-            state.label ? h(Badge, { key: 'st', tone: state.tone }, state.label) : null,
-            f.completed ? h(Badge, { key: 'done', tone: 'green' }, '已完成') : h(Badge, { key: 'p', tone: 'yellow' }, '待处理'),
-          ]),
-          f.meetingTitle ? D({ key: 'src', className: 'mw-row mw-row-wrap mw-xs mw-muted', style: { marginTop: 3 } }, [h('span', { key: 's' }, `来源：${f.meetingTitle}${f.meetingDate ? ' · ' + fmtDateCN(f.meetingDate) : ''}`), h(Button, { key: 'o', size: 'sm', tone: 'ghost', onClick: () => onOpenMeeting(f.meetingId, f.sourceAnnotationId ? 'record' : 'followups') }, '回到来源会议')]) : null,
-          !f.completed && !f.dshScheduleId ? D({key:'quick',className:'mw-row',style:{marginTop:6}},
-            (new Date().getDay()===0 ? ['明天'] : ['明天','下周一']).map((label,i)=>h(Button,{key:label,size:'sm',onClick:()=>{
-              const date=new Date()
-              date.setDate(date.getDate()+(i?8-(date.getDay()||7):1))
-              date.setHours(9,0,0,0)
-              onPatch(f.id,f.meetingId,{remindAt:localDateTimeStr(date)},true)
-            }},label+' 09:00'))) : null,
-          f.dshScheduleId ? D({ key: 'sch', className: 'mw-xs mw-muted', style: { marginTop: 3 } }, `已同步 DSH 定时提醒 ${f.dshScheduleId}`) : null,
-          D({ key: 'fields', style: { marginTop: 8 } }, h(FollowUpFields, { key: 'f', follow: f, categories: workspace.categories, onChange: patch => onPatch(f.id, f.meetingId, patch), compact: false })),
-          f.sourceQuote ? h('div', { key: 'q', className: 'mw-quote' }, `来源原文：${f.sourceQuote}`) : null,
-          D({ key: 'ops', className: 'mw-row mw-row-wrap', style: { marginTop: 8 } }, [
-            h(Button, { key: 'ai', size: 'sm', onClick: () => aiFill(f), busy: busyId === f.id }, [h(Icon, { key: 'i', name: 'sparkles', size: 12 }), 'AI 完善建议']),
-            canCreateMeeting ? h(Button, { key: 'm', size: 'sm', onClick: () => createMeeting(f), busy: busyId === f.id }, [h(Icon, { key: 'i', name: 'calendar', size: 12 }), '创建会议草稿']) : null,
-            f.remindAt && !f.completed && !f.dshScheduleId ? h(Button, { key: 'rem', size: 'sm', onClick: () => schedule(f), busy: busyId === f.id }, [h(Icon, { key: 'i', name: 'clock', size: 12 }), '同步为 DSH 定时提醒']) : null,
-            h('span', { key: 'sp', className: 'mw-grow' }),
-            f.completed ? h(Button, { key: 'undo', size: 'sm', onClick: () => complete(f, false) }, '恢复为待处理') : null,
-          ]),
-        ])
-      })) : h(EmptyState, { key: 'empty', title: tab === 'completed' ? '还没有已完成的跟进事项' : '没有待处理的个人跟进事项' }, '会议记录中选中文字后点“需跟进事项”，即可用最短路径记下来，稍后再补充分类和提醒时间。'),
-    ],
-    categoryOpen ? h(CategoryManager, { key: 'catm', workspace, updateWorkspace, followUps, notify, onClose: () => setCategoryOpen(false) }) : null,
-  ])
+function FollowupsView({ followUps, onOpenMeeting, onPatch }) {
+  return D({ className: 'mw-page mw-scroll mw-follow-page' },
+    D({ className: 'mw-follow-sheet' },
+      h('h1', { className: 'mw-page-title' }, '我的跟进'),
+      followUps.length ? h(Fragment, null,
+        D({ className: 'mw-follow-columns' }, Span(null, '完成'), Span(null, '事项内容'), Span(null, '来源会议')),
+        followUps.map(item => h(FollowUpRow, {
+          key: item.id, item, source: item.meetingTitle || '未命名会议',
+          onOpen: () => onOpenMeeting(item.meetingId, 'followups'),
+          onChange: patch => onPatch(item.id, item.meetingId, patch),
+        }))) : h(EmptyState, { title: '暂无跟进事项' }, '在会议记录中选中文字并标记为「跟进」即可添加。')))
 }
 
 
-/* ---- 70-settings-import.js ---- */
+/* ---- 69-import.js ---- */
 function addDaysToDateString(value, days) {
   const d = new Date(`${value}T00:00:00`)
   d.setDate(d.getDate() + days)
@@ -2456,515 +3112,569 @@ function addDaysToDateString(value, days) {
 
 function occurrenceKey(o) { return `${o.uid}|${o.occurrenceId}` }
 
-function ImportOccurrenceTable({ items, selected, setSelected, sourceKind, onCommitSelected, onApplyChange, onOpenMeeting, busy, query, notify }) {
-  const visible = items.filter(o => !query.trim() || `${o.title}\n${o.location}\n${o.organizer}`.toLowerCase().includes(query.trim().toLowerCase()))
-  function toggle(key, checked) {
-    setSelected(prev => { const next = new Set(prev); if (checked) next.add(key); else next.delete(key); return next })
-  }
-  const newVisible = visible.filter(o => o.importStatus === 'new')
-  const selectedCount = [...selected].filter(key => items.some(o => occurrenceKey(o) === key && o.importStatus === 'new')).length
-  return D({ className: 'mw-section' }, [
-    D({ key: 'head', className: 'mw-row mw-row-wrap', style: { marginBottom: 8 } }, [
-      h('strong', { key: 't' }, `可导入行程（${visible.length}）`),
-      h('span', { key: 'c', className: 'mw-xs mw-muted' }, `已选择 ${selectedCount} 项 · 未选中的行程不会创建为会议`),
-      h('span', { key: 'sp', className: 'mw-grow' }),
-      h(Button, { key: 'all', size: 'sm', onClick: () => setSelected(new Set(newVisible.map(occurrenceKey))) }, '全选新增'),
-      h(Button, { key: 'none', size: 'sm', onClick: () => setSelected(new Set()) }, '清空选择'),
-      h(Button, { key: 'imp', size: 'sm', tone: 'primary', disabled: !selectedCount, busy: busy === 'commit', onClick: () => onCommitSelected(visible) }, `导入所选 ${selectedCount} 条`),
-    ]),
-    visible.length ? D({ key: 'list', className: 'mw-panel mw-list' }, visible.map(o => {
-      const key = occurrenceKey(o)
-      const status = o.importStatus
-      const statusMeta = status === 'new' ? ['green', '可导入'] : status === 'changed' ? ['orange', '日历有变更'] : status === 'cancelled' ? ['red', '日历中已取消'] : ['gray', '已导入']
-      return D({ key, className: 'mw-list-row', style: { alignItems: 'flex-start', flexWrap: 'wrap' } }, [
-        status === 'new' ? h('input', { key: 'c', type: 'checkbox', checked: selected.has(key), onChange: e => toggle(key, e.target.checked), style: { marginTop: 3 } }) : h('span', { key: 'c', style: { width: 13 } }),
-        D({ key: 'm', className: 'mw-grow', style: { flexBasis: 280 } }, [
-          D({ key: 't', className: 'mw-row mw-row-wrap' }, [h('strong', { key: 't', style: { fontSize: 13 } }, o.title || '未命名会议'), h(Badge, { key: 'b', tone: statusMeta[0] }, statusMeta[1]), o.recurring ? h(Badge, { key: 'r', tone: 'gray' }, '周期会议 · 单次') : null, o.cancelled ? h(Badge, { key: 'x', tone: 'red' }, 'CANCELLED') : null]),
-          D({ key: 's', className: 'mw-list-sub' }, `${fmtDateCN(o.startDate, true)} · ${o.allDay ? '全天' : (o.startTime || '时间待定') + (o.endTime ? '–' + o.endTime : '')}${o.location ? ' · ' + o.location : ''}${o.organizer ? ' · 组织人：' + o.organizer : ''}`),
-          o.changes?.length ? h('div', { key: 'chg', className: 'mw-notice warn', style: { marginTop: 5, padding: '4px 7px' } }, o.changes.map((c, i) => h('div', { key: i }, `${c.label}：${c.from || '（空）'} → ${c.to || '（空）'}`))) : null,
-          o.description ? h('div', { key: 'd', className: 'mw-xs mw-muted', style: { marginTop: 3, whiteSpace: 'pre-wrap' } }, clipText(o.description, 180)) : null,
-        ]),
-        D({ key: 'a', className: 'mw-row', style: { flexWrap: 'wrap' } }, [
-          status === 'changed' ? h(Button, { key: 'ap', size: 'sm', tone: 'primary', onClick: () => onApplyChange(o) }, '应用日历更新…') : null,
-          o.existingMeetingId ? h(Button, { key: 'o', size: 'sm', onClick: () => onOpenMeeting(o.existingMeetingId, 'info') }, '打开已导入会议') : null,
-          status === 'cancelled' ? h('span', { key: 'c', className: 'mw-xs mw-muted' }, '日历源已取消，不会自动删除或覆盖你的人工记录。') : null,
-        ]),
-      ])
-    })) : h(EmptyState, { key: 'e', title: '没有匹配的日历行程' }, '可调整日期范围、清除名称搜索，或使用下方 ICS 文件手动导入。'),
-    sourceKind ? h('div', { key: 'source', className: 'mw-xs mw-muted', style: { marginTop: 6 } }, `当前列表来源：${sourceKind === 'coremail' ? 'Coremail / CalDAV 日历' : 'ICS 文件'} · 只导入你勾选的“可导入”会议`) : null,
-  ])
+const IMPORT_STATES = {
+  new: ['可导入', 'green'], changed: ['有变更', 'orange'],
+  imported: ['已导入', 'gray'], cancelled: ['已取消', 'gray'],
 }
 
-function ImportView({ workspace, coremail, meetings, notify, onRefresh, onRefreshSummaries, onOpenMeeting, onGo, initialIcs }) {
+function importTime(item) {
+  const end = item.endDate && item.endDate !== item.startDate ? fmtShortDate(item.endDate) : ''
+  if (item.allDay) return end ? '全天至 ' + end : '全天'
+  return [item.startTime || '时间待定', [end, item.endTime].filter(Boolean).join(' ')].filter(Boolean).join('–')
+}
+
+function CalendarChanges({ item }) {
+  if (!item.changes?.length) return D({ className: 'mw-small mw-muted' }, '该日程已恢复。')
+  return D({ className: 'mw-change-list' }, item.changes.map(c =>
+    D({ key: c.field }, Span({ className: 'mw-muted' }, c.label),
+      h('del', null, c.from || '空'), Span(null, '→'), Span(null, c.to || '空'))))
+}
+
+function ImportTitle({ item }) {
+  const title = item.title || '未命名会议'
+  return Span({ className: 'mw-import-text' },
+    h('strong', { title }, title),
+    item.location && Span({ className: 'mw-import-meta', title: item.location }, item.location),
+    item.recurring && Span({ className: 'mw-small mw-muted' }, '周期会议'))
+}
+
+function ImportRow({ item, checked, onCheck, onUpdate, onOpen, disabled }) {
+  const [label, tone] = IMPORT_STATES[item.importStatus]
+  const title = item.title || '未命名会议'
+  const selectable = item.importStatus === 'new'
+  return D({ className: 'mw-import-row', 'data-checked': checked },
+    h(selectable ? 'label' : 'div', { className: 'mw-import-main' },
+      selectable ? Inp({ type: 'checkbox', checked, disabled, 'aria-label': '选择 ' + title,
+        onChange: e => onCheck(e.target.checked) }) : Span({ className: 'mw-import-marker' },
+        h(Icon, { name: item.importStatus === 'changed' ? 'refresh' : item.cancelled ? 'close' : 'check', size: 14 })),
+      Span({ className: 'mw-import-time' }, importTime(item)),
+      h(ImportTitle, { item })),
+    D({ className: 'mw-import-actions' },
+      h(Badge, { tone }, label),
+      item.importStatus === 'changed' && h(Button, { size: 'sm', onClick: onUpdate, disabled }, '核对变更'),
+      item.existingMeetingId && h(Button, { size: 'sm', tone: 'ghost', disabled, onClick: () => onOpen(item.existingMeetingId, 'info') },
+        '打开', h(Icon, { name: 'chevronRight', size: 13 }))),
+    item.description && h('details', { className: 'mw-import-description' },
+      h('summary', null, '日程说明'), D({ className: 'mw-wrap' }, item.description)))
+}
+
+function ImportView({ coremail, onRefreshSummaries, onOpenMeeting, onGo, initialIcs }) {
   const today = localDateStr()
-  const initialDays = Number(coremail?.defaultRangeDays) || 30
+  const [source, setSource] = useState(initialIcs || !coremail?.hasSecret ? 'ics-file' : 'coremail')
   const [from, setFrom] = useState(today)
-  const [to, setTo] = useState(addDaysToDateString(today, initialDays - 1))
-  const [query, setQuery] = useState('')
-  const [items, setItems] = useState([])
-  const [sourceKind, setSourceKind] = useState('')
+  const [to, setTo] = useState(() => addDaysToDateString(today, (Number(coremail?.defaultRangeDays) || 30) - 1))
+  const [file, setFile] = useState(initialIcs || null)
+  const [pasted, setPasted] = useState(null)
+  const [dragging, setDragging] = useState(false)
+  const [preview, setPreview] = useState(null)
   const [selected, setSelected] = useState(new Set())
+  const [query, setQuery] = useState('')
+  const [status, setStatus] = useState('all')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
-  const [info, setInfo] = useState('')
-  const [fileName, setFileName] = useState('')
-
-  function showCalendarResult(value) {
-    const check = value.validation
-    const summary = check?.ok ? check.message : ''
-    setError(check && !check.ok ? check.message : '')
-    setInfo(summary + value.range.from + ' 至 ' + value.range.to + ' 范围内有 ' +
-      value.occurrences.length + ' 条日程。' + (value.occurrences.length ? '请勾选需要导入的会议。' : ''))
+  const [feedback, setFeedback] = useState('')
+  const [review, setReview] = useState(null)
+  const fileInput = useRef(null)
+  const page = useRef(null)
+  const isFile = source === 'ics-file'
+  const invalid = !from || !to || from > to
+  const items = preview?.occurrences || []
+  const validation = preview?.validation
+  const search = query.trim().toLowerCase()
+  const matches = items.filter(o => !search || [o.title, o.location].some(v => v?.toLowerCase().includes(search)))
+  const visible = matches.filter(o => status === 'all' || o.importStatus === status)
+  const available = visible.filter(o => o.importStatus === 'new')
+  const chosen = items.filter(o => selected.has(occurrenceKey(o)) && o.importStatus === 'new')
+  const hidden = chosen.length - available.filter(o => selected.has(occurrenceKey(o))).length
+  const days = new Map()
+  for (const item of visible) {
+    if (!days.has(item.startDate)) days.set(item.startDate, [])
+    days.get(item.startDate).push(item)
   }
-
-  async function doFetch() {
-    if (!from || !to || from > to) { notify?.('请填写有效的日期范围（开始日期不能晚于结束日期）。'); return }
-    if (!coremail?.hasSecret) { setError('尚未配置并保存 Coremail 日历凭据。请先在设置中完成连接；也可以用下方 ICS 文件手动导入。'); return }
-    setSelected(new Set()); setItems([])
-    setBusy('fetch'); setError(''); setInfo('')
-    try {
-      const value = await mwApi('coremail.fetch', { from, to, query: '' })
-      setItems(value.occurrences || [])
-      setSourceKind('coremail')
-      setSelected(new Set())
-      showCalendarResult(value)
-    } catch (e) { setError(errorMessage(e)) } finally { setBusy('') }
+  function reset() {
+    setFeedback(''); setPreview(null); setSelected(new Set()); setError(''); setQuery(''); setStatus('all')
   }
-  async function previewIcs(text, name) {
-    setSelected(new Set()); setItems([])
-    setBusy('ics'); setError(''); setInfo('')
-    try {
-      const value = await mwApi('ics.preview', { icsText: text, fileName: name, from: from || today, to: to || addDaysToDateString(today, 89) })
-      setItems(value.occurrences || []); setSourceKind('ics-file'); setFileName(name || 'ICS 文件')
-      setSelected(new Set())
-      setInfo(`已解析 ${value.occurrences.length} 条日历行程（${name || 'ICS 文件'}）。请选择要导入的会议。`)
-    } catch (e) { setError(errorMessage(e)) } finally { setBusy('') }
+  function range(start, end) {
+    if (start === from && end === to) return
+    setFrom(start); setTo(end); reset()
   }
-  async function onFileChange(e) {
-    const file = e.target.files?.[0]
-    if (!file) return
-    try { await previewIcs(await readFileAsText(file), file.name) } catch (e) { setError(errorMessage(e)) }
-    e.target.value = ''
-  }
-  useEffect(() => {
-    if (initialIcs?.text) previewIcs(initialIcs.text, initialIcs.name || '粘贴的 ICS 内容')
-  }, [])
-  async function commitSelected(visible) {
-    const keys = [...selected].filter(key => items.some(o => occurrenceKey(o) === key && o.importStatus === 'new'))
-    if (!keys.length) { notify?.('请先勾选至少一场可导入的会议。'); return }
-    setBusy('commit'); setError('')
-    try {
-      const result = await mwApi('import.commit', { occurrences: items, selectedKeys: keys, sourceKind: sourceKind || 'ics-file', applyChanges: false })
-      const createdByKey = new Map((result.created || []).map(x => [x.key, x.id]))
-      setItems(prev => prev.map(o => createdByKey.has(occurrenceKey(o)) ? { ...o, importStatus: 'imported', existingMeetingId: createdByKey.get(occurrenceKey(o)), changes: [] } : o))
-      setSelected(new Set())
-      await onRefreshSummaries?.()
-      notify?.(`已导入 ${result.created.length} 场会议。未选择的行程没有导入；已导入的会议会出现在会议管理中。`)
-    } catch (e) { setError(errorMessage(e)) } finally { setBusy('') }
-  }
-  async function applyChange(occ) {
-    if (!window.confirm(`应用日历变更到“${occ.existingTitle || occ.title}”？\n只更新仍与上次导入一致的字段；你手动改过的字段会被保留，并显示跳过提示。`)) return
-    setBusy('commit'); setError('')
-    try {
-      const result = await mwApi('import.commit', { occurrences: [occ], selectedKeys: [occurrenceKey(occ)], sourceKind: sourceKind || 'ics-file', applyChanges: true })
-      const skipped = result.updated?.[0]?.manualProtected || []
-      await onRefreshSummaries?.()
-      await doFetchSilently()
-      notify?.(skipped.length ? `已应用未被人工修改的日历字段；以下人工修改字段已保留：${skipped.map(x => x.label).join('、')}。` : '已应用日历更新，会议记录、行动事项和个人跟进事项均未改变。')
-    } catch (e) { setError(errorMessage(e)) } finally { setBusy('') }
-  }
-  async function doFetchSilently() {
-    setSelected(new Set())
-    if (sourceKind !== 'coremail') return
-    try {
-      const value = await mwApi('coremail.fetch', { from, to, query: '' })
-      setItems(value.occurrences || []); setSelected(new Set())
-      showCalendarResult(value)
-    } catch (e) { setInfo(''); setError(errorMessage(e)) }
-  }
-  const statusText = coremail?.lastTest?.ok ? `上次测试成功：${coremail.lastTest.message}` : coremail?.lastTest && coremail.lastTest.at ? `上次测试失败：${coremail.lastTest.message}` : '尚未测试连接'
-  return D({ className: 'mw-page mw-scroll' }, [
-    D({ key: 'head', className: 'mw-page-head' }, [
-      D({ key: 'l' }, [h('h1', { key: 't', className: 'mw-page-title' }, '日历导入'), h('p', { key: 's', className: 'mw-page-sub' }, '从 Coremail 日历选择性导入会议，或使用 ICS 文件作为备用方案。读取不等于导入，未选择的行程不会创建到工作台。')]),
-      D({ key: 'r', className: 'mw-grow mw-row', style: { justifyContent: 'flex-end' } }, [h(Button, { key: 's', onClick: () => onGo('settings', { section: 'coremail' }) }, [h(Icon, { key: 'i', name: 'settings', size: 13 }), 'Coremail 连接设置'])]),
-    ]),
-    D({ key: 'conn', className: 'mw-panel mw-panel-pad', style: { marginBottom: 12 } }, [
-      D({ key: 'h', className: 'mw-row mw-row-wrap' }, [
-        h('strong', { key: 't' }, 'Coremail / CalDAV 连接'), h('span', { key: 'sp', className: 'mw-grow' }), h(Badge, { key: 'b', tone: coremail?.hasSecret ? 'green' : 'gray' }, coremail?.hasSecret ? '凭据已保存' : '尚未配置凭据'),
-        coremail?.lastTest?.ok ? h(Badge, { key: 't', tone: 'green' }, '最近测试成功') : coremail?.lastTest?.at ? h(Badge, { key: 't', tone: 'red' }, '最近测试失败') : null,
-      ]),
-      D({ key: 's', className: 'mw-xs mw-muted', style: { marginTop: 4 } }, statusText),
-      !coremail?.hasSecret ? h(Notice, { key: 'n', tone: 'warn', style: { marginTop: 8 } }, '当前还没有可用于读取日历的凭据。请在设置中输入公司邮箱和客户端专用密码，点击「自动发现并连接」；本页下方仍可直接使用 ICS 文件。') : null,
-      D({ key: 'range', className: 'mw-row mw-row-wrap', style: { marginTop: 10 } }, [
-        h('label', { key: 'f', className: 'mw-row mw-xs mw-muted' }, ['从', h('input', { type: 'date', className: 'mw-input', style: { width: 138 }, value: from, onChange: e => setFrom(e.target.value) })]),
-        h('label', { key: 't', className: 'mw-row mw-xs mw-muted' }, ['到', h('input', { type: 'date', className: 'mw-input', style: { width: 138 }, value: to, onChange: e => setTo(e.target.value) })]),
-        D({ key: 'q', style: { position: 'relative', flex: '1 1 200px' } }, [h(Icon, { name: 'search', style: { position: 'absolute', margin: '8px 0 0 8px', color: 'var(--dsw-alias-label-secondary)' } }), h('input', { className: 'mw-input', style: { paddingLeft: 28 }, value: query, placeholder: '按会议名称 / 地点 / 组织人筛选', onChange: e => setQuery(e.target.value) })]),
-        h(Button, { key: 'fetch', tone: 'primary', busy: busy === 'fetch', onClick: doFetch, disabled: !coremail?.hasSecret }, [h(Icon, { key: 'i', name: 'refresh', size: 13 }), '读取日历']),
-      ]),
-      error ? h(Notice, { key: 'err', tone: 'error', style: { marginTop: 8 } }, [h('div', { key: 'm' }, error), !coremail?.hasSecret ? h(Button, { key: 's', size: 'sm', onClick: () => onGo('settings', { section: 'coremail' }), style: { marginTop: 5 } }, '前往设置') : null]) : null,
-      info ? h(Notice, { key: 'info', style: { marginTop: 8 } }, info) : null,
-    ]),
-    sourceKind === 'coremail' && items.length ? h(ImportOccurrenceTable, { key: 'coremail-list', items, selected, setSelected, sourceKind, onCommitSelected: commitSelected, onApplyChange: applyChange, onOpenMeeting, busy, query, notify }) : null,
-    D({ key: 'ics', className: 'mw-panel mw-panel-pad', style: { marginTop: 14 } }, [
-      D({ key: 'h', className: 'mw-section-title' }, 'ICS 文件导入（备用方案）'),
-      D({ key: 'desc', className: 'mw-small mw-muted', style: { lineHeight: 1.7 } }, '无需配置邮箱连接。可从 Coremail 日历导出 .ics 文件，或粘贴 ICS 文本。导入前同样会按你选择的日期范围解析、筛选和去重。'),
-      D({ key: 'row', className: 'mw-row mw-row-wrap', style: { marginTop: 8 } }, [
-        h('label', { key: 'file', className: 'mw-btn' }, [h(Icon, { key: 'i', name: 'upload', size: 13 }), '选择 .ics 文件', h('input', { type: 'file', accept: '.ics,text/calendar', style: { display: 'none' }, onChange: onFileChange })]),
-        h('input', { key: 'y', type: 'date', className: 'mw-input', style: { width: 138 }, value: from, onChange: e => setFrom(e.target.value), title: '解析起始日期' }),
-        h('span', { key: 'to', className: 'mw-xs mw-muted' }, '至'),
-        h('input', { key: 'z', type: 'date', className: 'mw-input', style: { width: 138 }, value: to, onChange: e => setTo(e.target.value), title: '解析结束日期' }),
-        h(Button, { key: 'fetch', busy: busy === 'fetch', onClick: doFetch, disabled: !coremail?.hasSecret }, '重新读取 Coremail'),
-      ]),
-    ]),
-    sourceKind === 'ics-file' && items.length ? h(ImportOccurrenceTable, { key: 'ics-list', items, selected, setSelected, sourceKind, fileName, onCommitSelected: commitSelected, onApplyChange: applyChange, onOpenMeeting, busy, query, notify }) : null,
-  ])
-}
-
-function CoremailSettings({ coremail, onRefresh, notify }) {
-  const [manual, setManual] = useState(coremail.provider === 'ics-url' && coremail.hasSecret)
-  const [provider, setProvider] = useState(coremail.provider || 'caldav')
-  const [serverUrl, setServerUrl] = useState(coremail.serverUrl || '')
-  const [calendarUrl, setCalendarUrl] = useState(coremail.calendarUrl || '')
-  const [account, setAccount] = useState(coremail.account || '')
-  const [authType, setAuthType] = useState(coremail.authType || 'basic')
-  const [defaultRangeDays, setDefaultRangeDays] = useState(String(coremail.defaultRangeDays || 30))
-  const [secret, setSecret] = useState('')
-  const [busy, setBusy] = useState('')
-  const [message, setMessage] = useState('')
-  useEffect(() => {
-    setProvider(coremail.provider || 'caldav'); setServerUrl(coremail.serverUrl || ''); setCalendarUrl(coremail.calendarUrl || '')
-    setAccount(coremail.account || ''); setAuthType(coremail.authType || 'basic'); setDefaultRangeDays(String(coremail.defaultRangeDays || 30)); setSecret('')
-  }, [coremail])
-  async function discover() {
-    if (busy || !account.trim() || !secret) return
-    setBusy('discover'); setMessage('')
-    try {
-      const result = await mwApi('coremail.discover', { account:account.trim(), secret })
-      setSecret('')
-      setMessage('已找到并保存默认日历。'+result.coremail.lastTest.message)
-      await onRefresh?.()
-    } catch (e) {
-      setMessage(errorMessage(e))
-    } finally { setBusy('') }
-  }
-  async function testSaved() {
-    setBusy('test'); setMessage('')
-    try {
-      const result = await mwApi('coremail.test')
-      notify?.(result.test.message)
-    } catch (e) { setMessage(errorMessage(e)) }
-    finally { await onRefresh?.().catch(()=>{}); setBusy('') }
-  }
-  async function save(silent = false) {
-    if (!secret && coremail.hasSecret && (serverUrl.trim()!==coremail.serverUrl || calendarUrl.trim()!==coremail.calendarUrl ||
-        account.trim()!==coremail.account || authType!==coremail.authType || provider!==coremail.provider)) {
-      setMessage('连接地址或账号已变更，请重新输入专用密码或令牌。');return false
-    }
-    if (!serverUrl.trim()) { setMessage('请填写服务地址或日历地址。'); return false }
-    setBusy('save'); setMessage('')
-    try {
-      const value = await mwApi('coremail.save', { provider, serverUrl, calendarUrl, account, authType, defaultRangeDays, ...(secret ? { secret } : {}) })
-      setSecret('')
-      await onRefresh?.()
-      if (!silent) { notify?.('已保存 Coremail 配置；保存配置不等于连接成功，请点击“测试连接”。'); setMessage('已保存。请点击“测试连接”验证真实连接。') }
-      return true
-    } catch (e) { setMessage(errorMessage(e)); return false } finally { setBusy('') }
-  }
-  async function test() {
-    setBusy('test'); setMessage('')
-    const saved = await save(true)
-    if (!saved) { setBusy(''); return }
-    try {
-      const value = await mwApi('coremail.test', {})
-      await onRefresh?.()
-      setBusy('')
-      if (value.test?.ok) notify?.(value.test.message)
-      else setMessage(value.test?.message || '连接测试未通过')
-    } catch (e) {
-      await onRefresh?.().catch(() => {})
-      setBusy(''); setMessage(errorMessage(e))
-    }
-  }
-  async function disconnect() {
-    if (!window.confirm('断开 Coremail 连接并删除安全凭据存储中的密码/令牌？\n服务器地址和账号会保留；已导入的会议和会议记录不会受影响。')) return
-    setBusy('disconnect')
-    try { await mwApi('coremail.save', { disconnect: true }); await onRefresh?.(); setMessage('已断开连接并清除保存的密码/令牌。'); notify?.('已断开 Coremail 连接。') }
-    catch (e) { setMessage(errorMessage(e)) } finally { setBusy('') }
-  }
-  const last = coremail.lastTest
-  return D({ className: 'mw-panel mw-panel-pad' }, [
-    D({ key: 'h', className: 'mw-section-title' }, ['Coremail 连接', h(Badge, { key: 'b', tone: coremail.hasSecret ? 'green' : 'gray' }, coremail.hasSecret ? '凭据已保存' : '未保存凭据')]),
-    D({key:'mode', className:'mw-row mw-row-wrap',style:{marginBottom:14}},[
-      ...[false,true].map(value=>h(Button,{key:String(value),tone:manual===value?'primary':'ghost',disabled:!!busy,
-        onClick:()=>{setManual(value);setMessage('');setSecret('');setAccount(coremail.account || '')}},
-        value?'手动配置':'自动发现'))
-    ]),
-    !manual ? D({key:'auto',style:{maxWidth:820}},[
-      D({key:'hint',className:'mw-small mw-muted',style:{marginBottom:12}},'输入公司邮箱和客户端专用密码。找到默认日历并验证读取成功后，才会保存连接。'),
-      D({key:'fields',className:'mw-grid2'},[
-        h(Field,{key:'account',label:'邮箱账号'},h('input',{className:'mw-input',type:'email',autoComplete:'username',
-          value:account,disabled:!!busy,placeholder:'name@example.invalid',onChange:e=>setAccount(e.target.value)})),
-        h(Field,{key:'secret',label:'客户端专用密码'},h('input',{className:'mw-input',type:'password',autoComplete:'off',
-          disabled:!!busy,value:secret,placeholder:'由公司邮箱生成的专用密码',onChange:e=>setSecret(e.target.value),
-          onKeyDown:e=>{if(e.key==='Enter' && !e.nativeEvent.isComposing) void discover()}}))
-      ]),
-      D({key:'ops',className:'mw-row mw-row-wrap',style:{marginTop:14}},[
-        h(Button,{key:'go',tone:'primary',busy:busy==='discover',disabled:!!busy || !account.trim() || !secret,onClick:discover},
-          busy==='discover'?'正在查找并测试…':'自动发现并连接'),
-        coremail.hasSecret ? h(Button,{key:'verify',disabled:!!busy,busy:busy==='test',onClick:testSaved},'测试已保存连接') : null,
-        coremail.hasSecret ? h(Button,{key:'disconnect',disabled:!!busy,tone:'ghost',onClick:disconnect},'断开连接') : null,
-      ]),
-      coremail.hasSecret ? D({key:'saved',className:'mw-small mw-muted mw-wrap',style:{marginTop:14}},
-        '当前连接 · '+coremail.account+'  /  '+(coremail.provider==='ics-url'?'ICS 订阅':'CalDAV')+'  /  '+(coremail.serverUrl || '').split('/')[2]) : null,
-      D({key:'tip',className:'mw-xs mw-muted',style:{marginTop:8}},'密码仅保存在 DSH 凭据存储中。特殊服务器地址、ICS 订阅和查询天数可在手动配置中设置。')
-    ]) : [
-    D({ key: 'g', className: 'mw-grid2' }, [
-      h(Field, { key: 'p', label: '接入方式' }, h('select', { className: 'mw-select', value: provider, onChange: e => setProvider(e.target.value) }, [h('option', { key: 'caldav', value: 'caldav' }, 'CalDAV 日历接口（推荐先验证）'), h('option', { key: 'ics', value: 'ics-url' }, 'ICS 订阅地址（只读 ICS）')])),
-      h(Field, { key: 's', label: '服务器或服务地址', hint: 'CalDAV：填写管理员提供的日历集合 URL；ICS 订阅：填写完整的 .ics 地址。' }, h('input', { className: 'mw-input', value: serverUrl, placeholder: 'https://…', onChange: e => setServerUrl(e.target.value) })),
-      h(Field, { key: 'c', label: 'CalDAV 日历集合 URL（可选）', hint: '若日历集合与基础服务地址不同，可在此单独填写；它优先于上方服务地址。' }, h('input', { className: 'mw-input', value: calendarUrl, placeholder: 'https://…/calendar/', onChange: e => setCalendarUrl(e.target.value) })),
-      h(Field, { key: 'a', label: '邮箱账号' }, h('input', { className: 'mw-input', value: account, placeholder: 'name@example.invalid', onChange: e => setAccount(e.target.value) })),
-      h(Field, { key: 't', label: '授权方式' }, h('select', { className: 'mw-select', value: authType, onChange: e => setAuthType(e.target.value) }, [h('option', { key: 'b', value: 'basic' }, 'Basic：账号 + 密码 / 应用专用密码'), h('option', { key: 'b2', value: 'bearer' }, 'Bearer：授权令牌')])),
-      h(Field, { key: 'r', label: '默认日历查询范围（天）' }, h('input', { className: 'mw-input', type: 'number', min: 1, max: 365, value: defaultRangeDays, onChange: e => setDefaultRangeDays(e.target.value) })),
-    ]),
-    D({ key: 'secret', className: 'mw-row mw-row-wrap', style: { marginTop: 10, alignItems: 'flex-end' } }, [
-      D({ key: 'i', className: 'mw-grow', style: { flexBasis: 280 } }, h(Field, { label: authType === 'bearer' ? '授权令牌' : '密码 / 应用专用密码' }, h('input', { className: 'mw-input', type: 'password', autoComplete: 'off', value: secret, placeholder: coremail.hasSecret ? '已安全保存；留空表示不修改' : '仅保存在 DSH 系统凭据存储中', onChange: e => setSecret(e.target.value) }))),
-      h(Button, { key: 'save', onClick: () => save(false), busy: busy === 'save' }, '保存配置'),
-      h(Button, { key: 'test', tone: 'primary', onClick: test, busy: busy === 'test' }, '测试连接'),
-      h(Button, { key: 'disconnect', tone: 'danger', onClick: disconnect, busy: busy === 'disconnect', disabled: !coremail.hasSecret }, '断开连接'),
-    ]),
-    ],
-    message ? h(Notice, { key: 'msg', tone: /失败|错误|请|必须/.test(message) ? 'warn' : 'info', style: { marginTop: 8 } }, message) : null,
-    !message && last ? h(Notice, { key: 'last', tone: last.ok ? 'info' : 'error', style: { marginTop: 8 } }, `${last.ok ? '连接测试成功' : '连接测试失败'}：${last.message}（${fmtDateTime(last.at)}）`) : message ? null : h('div', { key: 'notest', className: 'mw-xs mw-muted', style: { marginTop: 8 } }, '尚未测试连接。未进行真实连接测试前，本插件不会把配置状态当作已连接。'),
-    manual ? h('div', { key: 'simple', className: 'mw-xs mw-muted', style: { marginTop: 8, lineHeight: 1.7 } }, '公司 Coremail 部署差异较大：如管理员确认 CalDAV 地址与授权方式，请按实际信息填写并点“测试连接”。测试失败会保留原因，不会退回模拟成功。无法连接时，仍可在“日历导入”使用 ICS 文件功能。') : null,
-  ])
-}
-
-function moveArray(list, index, delta) {
-  const next = [...list]
-  const target = index + delta
-  if (target < 0 || target >= next.length) return list
-  ;[next[index], next[target]] = [next[target], next[index]]
-  return next
-}
-
-function PublicationSettings({ workspace, updateWorkspace, notify }) {
-  const [draft, setDraft] = useState(() => ({ ...(workspace.settings.defaultPublication || {}) }))
-  const [busy, setBusy] = useState(false)
-  const field = (key, value) => setDraft(prev => ({ ...prev, [key]: value }))
-  async function save() {
-    setBusy(true)
-    try { await updateWorkspace(ws => ({ ...ws, settings: { ...ws.settings, defaultPublication: draft } })); notify?.('已保存默认发布信息。只影响今后生成的纪要。') }
-    catch (e) { notify?.(errorMessage(e)) } finally { setBusy(false) }
-  }
-  return D({ className: 'mw-panel mw-panel-pad' }, [
-    D({ key: 'h', className: 'mw-row' }, [h('strong', { key: 't' }, '默认发布信息'), h('span', { key: 'sp', className: 'mw-grow' }), h(Button, { key: 's', tone: 'primary', onClick: save, busy }, '保存默认发布信息')]),
-    h('div', { key: 'hint', className: 'mw-xs mw-muted', style: { margin: '6px 0 10px' } }, '修改默认值不会改动已经生成的会议纪要。纪要中的发布信息始终可以在单场纪要里单独修改。'),
-    D({ key: 'g', className: 'mw-grid3' }, [
-      h(Field, { key: 'to', label: '默认主送' }, h('input', { className: 'mw-input', value: draft.to || '', onChange: e => field('to', e.target.value) })),
-      h(Field, { key: 'cc', label: '默认抄送' }, h('input', { className: 'mw-input', value: draft.cc || '', onChange: e => field('cc', e.target.value) })),
-      h(Field, { key: 'cl', label: '默认密级' }, h('input', { className: 'mw-input', value: draft.classification || '', onChange: e => field('classification', e.target.value) })),
-      h(Field, { key: 'd', label: '默认发布部门' }, h('input', { className: 'mw-input', value: draft.department || '', onChange: e => field('department', e.target.value) })),
-      h(Field, { key: 'r', label: '默认记录人' }, h('input', { className: 'mw-input', value: draft.recorder || '', placeholder: '可留空', onChange: e => field('recorder', e.target.value) })),
-      h(Field, { key: 's', label: '默认审核 / 签发人' }, h('input', { className: 'mw-input', value: draft.signer || '', placeholder: '可留空', onChange: e => field('signer', e.target.value) })),
-    ]),
-  ])
-}
-
-function AiSettings({ workspace, models, defaults, updateWorkspace, notify }) {
-  const ai = workspace.settings.ai
-  const [provider, setProvider] = useState(ai.provider || '')
-  const [model, setModel] = useState(ai.model || '')
-  const [effort, setEffort] = useState(ai.reasoningEffort || '')
-  const [prompt, setPrompt] = useState(ai.prompt || '')
-  const [style, setStyle] = useState(ai.style || '')
-  const [terminology, setTerminology] = useState(() => (ai.terminology || []).join('\n'))
-  const [departmentNames, setDepartmentNames] = useState(() => (ai.departmentNames || []).join('\n'))
-  const [styleReference, setStyleReference] = useState(ai.styleReference || '')
-  const [useHistoricalStyle, setUseHistoricalStyle] = useState(!!ai.useHistoricalStyle)
-  const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    setProvider(ai.provider || ''); setModel(ai.model || ''); setEffort(ai.reasoningEffort || ''); setPrompt(ai.prompt || ''); setStyle(ai.style || '')
-    setTerminology((ai.terminology || []).join('\n')); setDepartmentNames((ai.departmentNames || []).join('\n')); setStyleReference(ai.styleReference || ''); setUseHistoricalStyle(!!ai.useHistoricalStyle)
-  }, [workspace.settings.ai])
-  const modelList = models?.models || []
-  const currentKey = provider && model ? `${provider}||${model}` : ''
-  const selectedModelInfo = modelList.find(m => m.provider === provider && m.model === model)
-  function selectModel(value) {
-    if (!value) { setProvider(''); setModel(''); setEffort(''); return }
-    const info = modelList.find(m => `${m.provider}||${m.model}` === value)
-    if (!info) return
-    setProvider(info.provider); setModel(info.model); setEffort(info.defaultReasoningEffort || '')
-  }
-  async function save() {
-    setBusy(true)
-    try {
-      const next = {
-        ...ai, provider, model, reasoningEffort: effort, prompt, style,
-        terminology: terminology.split(/\n/).map(x => x.trim()).filter(Boolean),
-        departmentNames: departmentNames.split(/\n/).map(x => x.trim()).filter(Boolean),
-        styleReference, useHistoricalStyle,
+  function check(list, value) {
+    setSelected(prev => {
+      const next = new Set(prev)
+      for (const o of list) {
+        if (value) next.add(occurrenceKey(o))
+        else next.delete(occurrenceKey(o))
       }
-      await updateWorkspace(ws => ({ ...ws, settings: { ...ws.settings, ai: next } }))
-      notify?.('已保存 AI 写作偏好。新生成的纪要会立即使用这些设置。')
-    } catch (e) { notify?.(errorMessage(e)) } finally { setBusy(false) }
+      return next
+    })
   }
-  return D({ className: 'mw-panel mw-panel-pad' }, [
-    D({ key: 'h', className: 'mw-row' }, [h('strong', { key: 't' }, 'AI 写作偏好'), h('span', { key: 'sp', className: 'mw-grow' }), h(Button, { key: 's', tone: 'primary', onClick: save, busy }, '保存写作偏好')]),
-    h(Notice, { key: 'n', style: { margin: '8px 0 10px' } }, '会议工作台只调用 DSH 已配置并允许使用的模型服务，不新增外部 AI 账号，也不会把真实会议数据发往 DSH 之外的临时服务。未配置或模型不可用时，仍可手动记录、编辑和导出 Word。'),
-    D({ key: 'model', className: 'mw-grid2' }, [
-      h(Field, { key: 'm', label: '会议纪要整理使用的模型', hint: '留空表示使用 DSH 当前默认模型；此处仅显示 DSH 模型目录中允许选择的模型。' }, h('select', { className: 'mw-select', value: currentKey, onChange: e => selectModel(e.target.value) }, [
-        h('option', { key: 'default', value: '' }, '沿用 DSH 默认模型'),
-        ...(currentKey && !selectedModelInfo ? [h('option', { key: currentKey, value: currentKey }, `${provider} / ${model}（当前设置）`)] : []),
-        ...modelList.map(m => h('option', { key: `${m.provider}||${m.model}`, value: `${m.provider}||${m.model}` }, `${m.providerName || m.provider} / ${m.name || m.model}`)),
-      ])),
-      h(Field, { key: 'e', label: '推理强度', hint: '部分模型可能不支持手动选择；留空使用模型默认值。' }, h('select', { className: 'mw-select', value: effort, onChange: e => setEffort(e.target.value) }, [
-        h('option', { key: 'default', value: '' }, '模型默认'),
-        ...(selectedModelInfo?.reasoningEfforts || []).map(e => h('option', { key: e, value: e }, e)),
-        ...(effort && !(selectedModelInfo?.reasoningEfforts || []).includes(effort) ? [h('option', { key: 'cur', value: effort }, effort)] : []),
-      ])),
-    ]),
-    models?.failures?.length ? h(Notice, { key: 'f', tone: 'warn', style: { marginTop: 8 } }, ['部分模型提供方不可用：', ...models.failures.map(f => `${f.name || f.id}：${f.message}`)].join('\n')) : null,
-    D({ key: 'prompt', style: { marginTop: 10 } }, [
-      D({ key: 'h', className: 'mw-row' }, [h('span', { key: 't', className: 'mw-section-title', style: { margin: 0 } }, '会议纪要 AI 系统提示词'), h('span', { key: 'sp', className: 'mw-grow' }), h(Button, { key: 'reset', size: 'sm', onClick: () => { if (window.confirm('恢复默认 AI 系统提示词？当前编辑的提示词会被替换。')) setPrompt(defaults?.aiPrompt || '') } }, '恢复默认提示词')]),
-      h('textarea', { key: 'i', className: 'mw-textarea', rows: 15, value: prompt, onChange: e => setPrompt(e.target.value), style: { fontFamily: 'inherit', lineHeight: 1.75 } }),
-      h('div', { key: 'hint', className: 'mw-xs mw-muted', style: { marginTop: 4, lineHeight: 1.7 } }, '这里可独立维护写作角色、语言风格和准确性规则。程序会固定附加 JSON 输出契约、编号生成、字段校验和模板填充，不依赖提示词保证格式。'),
-    ]),
-    D({ key: 'style', className: 'mw-grid2', style: { marginTop: 10 } }, [
-      h(Field, { key: 's', label: '正式公文写作风格' }, h('textarea', { className: 'mw-textarea', rows: 3, value: style, onChange: e => setStyle(e.target.value) })),
-      h(Field, { key: 't', label: '常用专业术语 / 药品及产品名称（每行一个）', hint: '会要求模型原样保留这些名称。' }, h('textarea', { className: 'mw-textarea', rows: 3, value: terminology, placeholder: '示例产品\n用户体验\n试运行\n…', onChange: e => setTerminology(e.target.value) })),
-      h(Field, { key: 'd', label: '常用部门名称（每行一个）', hint: '用于统一部门名称的规范写法。' }, h('textarea', { className: 'mw-textarea', rows: 3, value: departmentNames, placeholder: '设计组\n项目组\n…', onChange: e => setDepartmentNames(e.target.value) })),
-      h('div', { key: 'hist' }, [
-        h('label', { key: 'c', className: 'mw-check-row' }, [h('input', { type: 'checkbox', checked: useHistoricalStyle, onChange: e => setUseHistoricalStyle(e.target.checked) }), '授权使用以下历史写作风格参考']),
-        h('textarea', { key: 'i', className: 'mw-textarea', rows: 3, value: styleReference, disabled: !useHistoricalStyle, placeholder: '粘贴用户授权的优秀历史纪要表达片段。仅借鉴格式和表达风格，不得引入具体会议事实。', onChange: e => setStyleReference(e.target.value) }),
-      ]),
-    ]),
-    D({ key: 'warn', className: 'mw-xs mw-muted', style: { marginTop: 10, lineHeight: 1.7 } }, '历史风格参考只会在你主动勾选后加入提示词；提示词会明确要求不得把历史会议中的具体决议、人员、数据或行动事项带入本次纪要。'),
-  ])
-}
-
-function TemplateSettings({ workspace, templates, refreshData, notify }) {
-  const [busy, setBusy] = useState('')
-  const [testResult, setTestResult] = useState(null)
-  const [error, setError] = useState('')
-  async function upload(file) {
-    if (!file) return
-    setBusy('upload'); setError(''); setTestResult(null)
+  async function read(input = file) {
+    if (busy || invalid) return
+    reset()
+    setBusy('read')
     try {
-      const base64 = await readFileAsBase64(file)
-      await mwApi('template.upload', { name: file.name.replace(/\.[^.]+$/, ''), base64 })
-      await refreshData?.()
-      notify?.('已上传并激活 Word 模板；已检查必需字段。建议点击“用示例数据测试”。')
-    } catch (e) { setError(errorMessage(e)) } finally { setBusy('') }
+      let value
+      if (isFile) {
+        if (!input) throw new Error('请选择 ICS 文件或粘贴日历文本。')
+        const text = input instanceof File ? await readFileAsText(input) : input.text
+        if (!text?.trim()) throw new Error('日历内容为空，请重新选择文件或粘贴文本。')
+        value = await mwApi('ics.preview', { icsText: text, fileName: input.name, from, to })
+      } else value = await mwApi('coremail.fetch', { from, to, query: '' })
+      setPreview(value)
+    } catch (e) { setError(errorMessage(e)) }
+    finally { setBusy('') }
   }
-  async function activate(t) {
-    if (t.active) return
-    setBusy('activate'); setError('')
-    try { await mwApi('template.activate', { id: t.id }); await refreshData?.(); notify?.(`已切换到模板：${t.name}`); setTestResult(null) }
-    catch (e) { setError(errorMessage(e)) } finally { setBusy('') }
+  function chooseFile(input) {
+    if (!input || busy) return
+    reset()
+    setFile(input)
+    if (!invalid) void read(input)
   }
-  async function remove(t) {
-    if (t.source === 'builtin') return
-    if (!window.confirm(`删除模板“${t.name}”？已导出的 Word 文件不受影响。`)) return
-    setBusy('delete'); setError('')
-    try { await mwApi('template.delete', { id: t.id }); await refreshData?.(); notify?.('已删除模板') }
-    catch (e) { setError(errorMessage(e)) } finally { setBusy('') }
+  useEffect(() => { if (initialIcs?.text) void read(initialIcs) }, [])
+  async function commit() {
+    if (busy || !review) return
+    const change = review.change
+    const list = change ? [change] : chosen
+    if (!list.length) return
+    setFeedback('')
+    setBusy('commit')
+    setError('')
+    try {
+      const result = await mwApi('import.commit', {
+        occurrences: list, selectedKeys: list.map(occurrenceKey), sourceKind: source, applyChanges: !!change,
+      })
+      const imported = new Map([...result.created, ...result.updated].map(m => [m.key, m.id]))
+      for (const skipped of result.skipped) {
+        if (skipped.reason === 'already_imported') imported.set(skipped.key, skipped.meetingId)
+      }
+      setPreview(prev => ({ ...prev, occurrences: prev.occurrences.map(o => {
+        const id = imported.get(occurrenceKey(o))
+        return id ? { ...o, importStatus: 'imported', existingMeetingId: id, changes: [] } : o
+      }) }))
+      if (!change) setSelected(new Set())
+      const kept = result.updated[0]?.manualProtected || []
+      if (change && result.updated.length) {
+        setFeedback(kept.length ? '已更新日历，保留手动修改的字段：' + kept.map(c => c.label).join('、') : '已更新会议，原始记录和纪要已保留。')
+      } else if (!change && result.created.length) setFeedback('已导入 ' + result.created.length + ' 场会议。')
+      if (result.skipped.length) setError(result.skipped.length + ' 条日程状态已变化，已跳过。请重新读取后核对。')
+      try { await onRefreshSummaries() }
+      catch { setError('导入操作已完成，会议列表刷新失败。请重新打开工作台查看。') }
+    } catch (e) { setError(errorMessage(e)) }
+    finally { setBusy(''); setReview(null); page.current?.scrollTo({ top: 0 }) }
   }
-  async function test() {
-    setBusy('test'); setError(''); setTestResult(null)
-    try { const value = await mwApi('template.test', {}); setTestResult(value) }
-    catch (e) { setError(errorMessage(e)) } finally { setBusy('') }
-  }
-  async function reset() {
-    if (!window.confirm('恢复为默认会议纪要模板？')) return
-    setBusy('reset')
-    try { await mwApi('template.activate', { id: 'builtin' }); await refreshData?.(); notify?.('已恢复默认模板'); setTestResult(null) }
-    catch (e) { setError(errorMessage(e)) } finally { setBusy('') }
-  }
-  const active = templates.find(t => t.active) || templates.find(t => t.id === workspace.settings.templateId)
-  return D({ className: 'mw-panel mw-panel-pad' }, [
-    D({ key: 'h', className: 'mw-row mw-row-wrap' }, [
-      h('strong', { key: 't' }, '会议纪要 Word 模板'),
-      h(Badge, { key: 'b', tone: 'green' }, active ? `当前：${active.name}` : '未找到模板'),
-      h('span', { key: 'sp', className: 'mw-grow' }),
-      h('label', { key: 'u', className: 'mw-btn' }, [h(Icon, { key: 'i', name: 'upload', size: 13 }), '上传并更换模板', h('input', { type: 'file', accept: '.dotx,.docx', style: { display: 'none' }, onChange: e => { upload(e.target.files?.[0]); e.target.value = '' } })]),
-      h(Button, { key: 'test', onClick: test, busy: busy === 'test' }, '检查兼容性 / 示例测试'),
-      h(Button, { key: 'reset', onClick: reset, busy: busy === 'reset' }, '恢复默认模板'),
-    ]),
-    h(Notice, { key: 'n', style: { marginTop: 8 } }, '必须保留模板中的原有版式：Logo、页眉页脚、页面设置、字体字号、表格合并、边框、底色与签发信息布局。程序只按模板中的示例段落/行动事项样板行复制并填充，不使用 HTML、截图或重新排版。'),
-    error ? h(Notice, { key: 'error', tone: 'error', style: { marginTop: 8 } }, error) : null,
-    testResult ? h(Notice, { key: 'test', style: { marginTop: 8 } }, [
-      h('div', { key: 't' }, `模板测试通过：${(testResult.fields || []).length} 个模板字段全部存在，用示例数据生成 ${testResult.bytes} 字节 .docx。`),
-      h('div', { key: 'f', className: 'mw-xs mw-muted', style: { marginTop: 4 } }, `字段：${(testResult.fields || []).join('、')}`),
-    ]) : null,
-    h('div', { key: 'list', className: 'mw-panel mw-list', style: { marginTop: 10 } }, templates.map(t => D({ key: t.id, className: 'mw-list-row' }, [
-      D({ key: 'm', className: 'mw-list-main' }, [D({ key: 't', className: 'mw-list-title' }, `${t.name}${t.active ? ' · 当前使用' : ''}`), D({ key: 's', className: 'mw-list-sub' }, `${t.source === 'builtin' ? '内置默认模板' : `上传于 ${fmtDateTime(t.uploadedAt)} · ${(t.size / 1024).toFixed(1)} KB`}${t.fileName ? ' · ' + t.fileName : ''}`)]),
-      !t.active ? h(Button, { key: 'a', size: 'sm', onClick: () => activate(t), busy: busy === 'activate' }, '使用') : null,
-      t.source !== 'builtin' ? h(Button, { key: 'x', size: 'sm', tone: 'danger', onClick: () => remove(t), busy: busy === 'delete' }, '删除') : null,
-    ]))),
-    h('div', { key: 'h2', className: 'mw-xs mw-muted', style: { marginTop: 8, lineHeight: 1.7 } }, `上传模板时会检查 ${21} 个必需占位符（会议名称、决议概述、议题、决议内容、行动事项六列、发布信息等），并保存为一个新的模板版本。不兼容模板会被拒绝，不会静默生成缺字段文件。`),
-  ])
+  const openSettings = () => onGo('settings', { section: 'coremail' })
+  const connection = !coremail?.hasSecret ? '尚未配置连接' : coremail.lastTest?.ok ? '最近连接测试成功' :
+    coremail.lastTest?.at ? '最近连接测试失败' : '已保存凭据，尚未测试'
+  const action = (name, icon, onClick, primary = false) => h(Button, {
+    size: 'sm', disabled: !!busy, tone: primary ? 'primary' : '', onClick,
+  }, h(Icon, { name: icon }), name)
+  const readButton = h(Button, { tone: 'primary', busy: busy === 'read', disabled: !!busy || invalid,
+    onClick: () => read() }, !busy && h(Icon, { name: 'refresh' }),
+    isFile ? '重新解析' : preview ? '重新读取' : '读取日历')
+  return D({ className: 'mw-import' },
+    D({ className: 'mw-import-scroll mw-scroll', ref: page },
+      D({ className: 'mw-import-inner' },
+        D({ className: 'mw-page-head' },
+          D({ className: 'mw-grow' }, h('h1', { className: 'mw-page-title' }, '日历导入'),
+            P({ className: 'mw-page-sub' }, '先预览日程，确认后只导入勾选的会议。')),
+          h(Button, { size: 'sm', tone: 'ghost', disabled: !!busy, onClick: openSettings }, h(Icon, { name: 'settings' }), '连接设置')),
+        D({ className: 'mw-import-setup' },
+          D({ className: 'mw-row mw-row-wrap' },
+            D({ className: 'mw-import-switch', role: 'group', 'aria-label': '日历来源' },
+              ...[['coremail', 'Coremail', 'calendar'], ['ics-file', 'ICS 文件', 'upload']].map(([id, label, icon]) =>
+                Btn({ key: id, type: 'button', disabled: !!busy, 'aria-pressed': id === source,
+                  onClick: () => { if (id !== source) { reset(); setSource(id) } } }, h(Icon, { name: icon }), label))),
+            !isFile && Span({ className: 'mw-connection', title: coremail?.lastTest?.message },
+              h(Icon, { name: coremail?.lastTest?.ok ? 'check' : 'info' }), connection)),
+          D({ className: 'mw-import-range' },
+            D({ className: 'mw-import-dates' },
+              Inp({ type: 'date', className: 'mw-input', 'aria-label': '开始日期', disabled: !!busy, value: from, onChange: e => range(e.target.value, to) }),
+              Span({ className: 'mw-muted' }, '至'),
+              Inp({ type: 'date', className: 'mw-input', 'aria-label': '结束日期', disabled: !!busy, value: to, onChange: e => range(from, e.target.value) })),
+            D({ className: 'mw-row mw-gap4' }, ...[1, 7, 30].map(n =>
+              Btn({ key: n, type: 'button', disabled: !!busy, className: 'mw-btn mw-btn-sm mw-btn-ghost',
+                'aria-pressed': from === today && to === addDaysToDateString(today, n - 1),
+                onClick: () => range(today, addDaysToDateString(today, n - 1)) }, n === 1 ? '今天' : '未来 ' + n + ' 天'))),
+            !isFile && coremail?.hasSecret && readButton),
+          invalid && D({ role: 'alert', className: 'mw-range-error' }, !from || !to ? '请补全起止日期。' : '开始日期不能晚于结束日期。'),
+          !isFile && !coremail?.hasSecret && D({ className: 'mw-import-connect' },
+            Span({ className: 'mw-grow' }, '请先连接 Coremail 或 CalDAV 日历，也可直接使用 ICS 文件。'),
+            action('配置连接', 'settings', openSettings, true)),
+          isFile && D({ className: 'mw-import-file', 'data-drag': dragging, 'data-loaded': !!file,
+            onDragOver: e => { e.preventDefault(); if (!busy) setDragging(true) },
+            onDragLeave: e => { if (!e.currentTarget.contains(e.relatedTarget)) setDragging(false) },
+            onDrop: e => {
+              e.preventDefault(); setDragging(false)
+              if (busy) return
+              if (e.dataTransfer.files.length !== 1) { setError('请每次拖入一个 ICS 文件。'); return }
+              chooseFile(e.dataTransfer.files[0])
+            } },
+            Inp({ type: 'file', ref: fileInput, accept: '.ics,text/calendar', hidden: true,
+              onChange: e => { const input = e.target.files?.[0]; e.target.value = ''; chooseFile(input) } }),
+            D({ className: 'mw-import-filename' }, h(Icon, { name: 'calendar', size: file ? 17 : 26 }),
+              Span({ className: 'mw-ellipsis', title: file?.name }, file?.name || '拖入 .ics 文件，或选择本地文件')),
+            D({ className: 'mw-row mw-row-wrap' },
+              action(file ? '更换文件' : '选择文件', 'upload', () => fileInput.current.click(), !file),
+              action('粘贴文本', 'edit', () => setPasted(typeof file?.text === 'string' ? file.text : '')),
+              file && readButton))),
+        feedback && D({ className: 'mw-notice mw-row', role: 'status' }, h(Icon, { name: 'check' }),
+          Span({ className: 'mw-grow' }, feedback), h(IconButton, { icon: 'close', title: '关闭提示', onClick: () => setFeedback('') })),
+        error && D({ className: 'mw-notice error', role: 'alert' }, error),
+        busy === 'read' && D({ className: 'mw-import-empty', role: 'status' }, h(Spinner), '正在读取并核对日程…'),
+        !preview && !busy && !error && !isFile && coremail?.hasSecret &&
+          D({ className: 'mw-import-empty' }, h(Icon, { name: 'calendar', size: 28 }), '选择日期范围，点击「读取日历」预览日程。'),
+        preview && D({ className: 'mw-import-results' },
+          D({ className: 'mw-row mw-row-wrap' }, h('h2', null, '日程预览'),
+            Span({ className: 'mw-small mw-muted', role: 'status' },
+              (validation ? '原始事件 ' + validation.returned + ' 条 · 解析 ' + validation.parsed + ' 条 · ' : '') + '范围内 ' + items.length + ' 场')),
+          validation && !validation.ok && h(Notice, { tone: 'warn' }, validation.message),
+          items.length ? h(Fragment, null,
+            D({ className: 'mw-import-filters' },
+              D({ className: 'mw-row mw-row-wrap mw-gap4' }, ...[['all', '全部'], ...Object.entries(IMPORT_STATES).map(([k, v]) => [k, v[0]])].map(([key, label]) =>
+                Btn({ type: 'button', key, className: 'mw-btn mw-btn-sm mw-btn-ghost', 'aria-pressed': key === status,
+                  onClick: () => setStatus(key) }, label, ' ', key === 'all' ? matches.length : matches.filter(o => o.importStatus === key).length))),
+              D({ className: 'mw-import-search' }, h(Icon, { name: 'search' }),
+                Inp({ type: 'search', className: 'mw-input', 'aria-label': '搜索日程', placeholder: '搜索会议或地点', value: query, onChange: e => setQuery(e.target.value) }))),
+            ...[...days].map(([day, events]) => D({ key: day, className: 'mw-import-day' },
+              D({ className: 'mw-import-day-title' }, fmtDateCN(day, true), Span(null, events.length + ' 场')),
+              ...events.map(item => h(ImportRow, { key: occurrenceKey(item), item, checked: selected.has(occurrenceKey(item)),
+                disabled: !!busy, onCheck: value => check([item], value), onUpdate: () => setReview({ change: item }), onOpen: onOpenMeeting })))),
+            !visible.length && D({ className: 'mw-import-empty' }, '没有符合筛选条件的日程',
+              h(Button, { size: 'sm', onClick: () => { setQuery(''); setStatus('all') } }, '重置筛选'))) :
+            D({ className: 'mw-import-empty' }, '所选日期范围内没有日程，请调整日期后重新读取。')))),
+    preview && items.length > 0 && D({ className: 'mw-import-footer' },
+      D({ className: 'mw-import-inner mw-row mw-row-wrap' },
+        h(Button, { size: 'sm', disabled: !!busy || !available.length, onClick: () => check(available, true) }, '全选当前可导入'),
+        h(Button, { size: 'sm', tone: 'ghost', disabled: !!busy || !chosen.length, onClick: () => setSelected(new Set()) }, '清空选择'),
+        Span({ className: 'mw-grow' }),
+        Span({ className: 'mw-small mw-muted', role: 'status' }, '已选 ' + chosen.length + ' 场' + (hidden ? '，其中 ' + hidden + ' 场不在当前结果中' : '')),
+        h(Button, { tone: 'primary', disabled: !chosen.length || !!busy, onClick: () => setReview({}) }, '核对并导入', h(Icon, { name: 'chevronRight' })))),
+    pasted !== null && h(Modal, { title: '粘贴 ICS 文本', width: 560, onClose: () => setPasted(null),
+      footer: h(Button, { tone: 'primary', disabled: !pasted.trim(), onClick: () => {
+        chooseFile({ text: pasted, name: '粘贴的 ICS 文本' }); setPasted(null)
+      } }, invalid ? '使用文本' : '预览日程') },
+      TA({ autoFocus: true, className: 'mw-textarea mw-mono', rows: 10, 'aria-label': 'ICS 文本', placeholder: 'BEGIN:VCALENDAR',
+        value: pasted, onChange: e => setPasted(e.target.value) })),
+    review && h(Modal, { title: review.change ? '核对日历变更' : '确认导入 ' + chosen.length + ' 场会议', width: 540,
+      onClose: busy ? undefined : () => setReview(null),
+      footer: D({ className: 'mw-row' },
+        h(Button, { disabled: !!busy, onClick: () => setReview(null) }, '取消'),
+        h(Button, { tone: 'primary', busy: busy === 'commit', onClick: commit }, review.change ? '应用变更' : '确认导入')) },
+      validation && !validation.ok && h(Notice, { tone: 'warn' }, validation.message),
+      review.change ? D({ className: 'mw-import-review' },
+        h('strong', null, review.change.existingTitle || review.change.title),
+        h(CalendarChanges, { item: review.change }),
+        Span({ className: 'mw-small mw-muted' }, '仅更新未手动修改的字段，会议记录、纪要和个人跟进保持不变。')) :
+        chosen.map(o => D({ key: occurrenceKey(o), className: 'mw-import-review' },
+          h(ImportTitle, { item: o }),
+          Span({ className: 'mw-small mw-muted' }, [fmtDateCN(o.startDate, true), importTime(o)].filter(Boolean).join(' · '))))))
 }
 
-function DataSettings({ workspace, dataDir, loadWarnings, updateWorkspace, notify }) {
-  const [exportDir, setExportDir] = useState(workspace.settings.exportDir || '')
-  const [busy, setBusy] = useState(false)
-  async function choose() {
-    try { const picked = await runtimeCtx.uiWorkspace?.pickDirectory?.(); if (picked) setExportDir(picked) }
-    catch (e) { notify?.(errorMessage(e)) }
-  }
-  async function save() {
-    setBusy(true)
-    try { await updateWorkspace(ws => ({ ...ws, settings: { ...ws.settings, exportDir } })); notify?.('已保存默认导出文件夹。') }
-    catch (e) { notify?.(errorMessage(e)) } finally { setBusy(false) }
-  }
-  async function openData() {
-    try { await mwApi('data.openDir', {}); notify?.('已在系统文件管理器中显示数据目录。') }
-    catch (e) { notify?.(`打开数据目录失败：${errorMessage(e)}；目录路径为：${dataDir}`) }
-  }
-  return D({ className: 'mw-panel mw-panel-pad' }, [
-    D({ key: 'h', className: 'mw-row' }, [h('strong', { key: 't' }, '本地数据与导出文件夹'), h('span', { key: 'sp', className: 'mw-grow' }), h(Button, { key: 'open', onClick: openData }, [h(Icon, { key: 'i', name: 'folder', size: 13 }), '打开数据目录'])]),
-    D({ key: 'p', className: 'mw-xs mw-muted mw-mono', style: { marginTop: 6, wordBreak: 'break-all' } }, `数据目录：${dataDir}`),
-    D({ key: 'p2', className: 'mw-xs mw-muted', style: { marginTop: 6, lineHeight: 1.7 } }, '会议数据仅写入本机 DSH 数据目录：每场会议独立 JSON 文件，写入采用临时文件、fsync 和原子重命名，并保留 .bak。数据和日志分离；普通日志不会记录会议正文或邮箱凭据。Coremail 密码/令牌只保存在系统凭据存储中。'),
-    loadWarnings?.length ? h(Notice, { key: 'w', tone: 'warn', style: { marginTop: 8 } }, ['数据加载提示：', ...loadWarnings].join('\n')) : null,
-    D({ key: 'exp', className: 'mw-section' }, [
-      D({ key: 'h', className: 'mw-section-title' }, '默认 Word 导出文件夹'),
-      D({ key: 'row', className: 'mw-row' }, [h('input', { key: 'i', className: 'mw-input mw-grow', value: exportDir, onChange: e => setExportDir(e.target.value) }), h(Button, { key: 'c', onClick: choose }, '选择文件夹…'), h(Button, { key: 's', tone: 'primary', onClick: save, busy }, '保存导出文件夹')]),
-      h('div', { key: 'hint', className: 'mw-xs mw-muted', style: { marginTop: 5 } }, '每场会议导出前仍可修改文件名和保存文件夹。同名文件不会覆盖，会自动保存为带序号的副本。'),
-    ]),
-  ])
+
+/* ---- 70-settings-import.js ---- */
+const SETTINGS_SECTIONS = [
+  ['coremail', 'Coremail 连接', 'calendar', '连接'],
+  ['publication', '默认发布信息', 'followup', '发布'],
+  ['ai', 'AI 写作偏好', 'sparkles', 'AI 写作'],
+  ['template', 'Word 模板', 'copy', '模板'],
+  ['data', '数据与导出', 'folder', '数据'],
+]
+
+function SettingsGroup({ title, hint, action, children }) {
+  return h('section', { className: 'mw-pref-group' },
+    D({ className: 'mw-pref-line' },
+      D({ className: 'mw-grow' }, h('h3', null, title), hint && h('p', null, hint)), action),
+    children)
 }
 
-function SettingsView({ workspace, templates, models, coremail, defaults, dataDir, loadWarnings, updateWorkspace, refreshData, notify, initialSection }) {
-  const sections = ['coremail', 'publication', 'ai', 'template', 'data']
-  const sectionOrDefault = value => sections.includes(value) ? value : 'coremail'
-  const [section, setSection] = useState(() => sectionOrDefault(initialSection))
-  useEffect(() => { if (initialSection) setSection(sectionOrDefault(initialSection)) }, [initialSection])
-  return D({ className: 'mw-page mw-scroll' }, [
-    D({ key: 'head', className: 'mw-page-head' }, [D({ key: 'l' }, [h('h1', { key: 't', className: 'mw-page-title' }, '会议工作台设置'), h('p', { key: 's', className: 'mw-page-sub' }, '连接、发布默认值、AI 写作偏好与 Word 模板。修改默认值不会改动已经生成的会议纪要。')])]),
-    h(Tabs, { key: 'tabs', value: section, onChange: setSection, items: [
-      { id: 'coremail', label: 'Coremail 连接' },
-      { id: 'publication', label: '默认发布信息' }, { id: 'ai', label: 'AI 写作偏好' },
-      { id: 'template', label: 'Word 模板' }, { id: 'data', label: '数据与导出' },
-    ] }),
-    section === 'coremail' ? h(CoremailSettings, { key: 'c', coremail, onRefresh: refreshData, notify }) : null,
-    section === 'publication' ? h(PublicationSettings, { key: 'pub', workspace, updateWorkspace, notify }) : null,
-    section === 'ai' ? h(AiSettings, { key: 'ai', workspace, models, defaults, updateWorkspace, notify }) : null,
-    section === 'template' ? h(TemplateSettings, { key: 'tpl', workspace, templates, refreshData, notify }) : null,
-    section === 'data' ? h(DataSettings, { key: 'd', workspace, dataDir, loadWarnings, updateWorkspace, notify }) : null,
-  ])
+function SettingsView({ workspace, templates, models, coremail, defaults, dataDir, loadWarnings, updateWorkspace, refreshData, initialSection, leaveRef }) {
+  const [section, setSection] = useState(() => SETTINGS_SECTIONS.some(([id]) => id === initialSection) ? initialSection : 'coremail')
+  const [drafts, setDrafts] = useState({})
+  const [busy, setBusy] = useState('')
+  const [feedback, setFeedback] = useState(null)
+  const [confirm, setConfirm] = useState(null)
+  const [manual, setManual] = useState(coremail.provider === 'ics-url' && coremail.hasSecret)
+  const upload = useRef(null)
+  const scroll = useRef(null)
+  const settings = workspace.settings
+  const ai = settings.ai
+  const saved = {
+    coremail: {
+      provider: coremail.provider, serverUrl: coremail.serverUrl || '', calendarUrl: coremail.calendarUrl || '',
+      account: coremail.account || '', authType: coremail.authType, defaultRangeDays: String(coremail.defaultRangeDays || 30), secret: '',
+    },
+    publication: settings.defaultPublication,
+    ai: { ...ai, terminology: (ai.terminology || []).join('\n'), departmentNames: (ai.departmentNames || []).join('\n') },
+    data: { exportDir: settings.exportDir || '' },
+  }
+  const draft = drafts[section] || saved[section]
+  const dirty = !!drafts[section]
+  const pending = Object.keys(drafts).length > 0
+  useLayoutEffect(() => {
+    leaveRef.current = busy ? 'busy' : pending ? 'dirty' : ''
+    return () => { leaveRef.current = '' }
+  }, [busy, pending, leaveRef])
+  function edit(patch) {
+    setFeedback(null)
+    setDrafts(prev => {
+      const next = { ...prev }
+      const value = { ...(prev[section] || saved[section]), ...patch }
+      if (Object.keys(value).some(k => value[k] !== saved[section][k])) next[section] = value
+      else delete next[section]
+      return next
+    })
+  }
+  function discard() {
+    setDrafts(prev => { const next = { ...prev }; delete next[section]; return next })
+    setFeedback(null)
+  }
+  async function run(name, action) {
+    if (busy) return
+    setBusy(name); setFeedback(null)
+    try {
+      const message = await action()
+      if (message) setFeedback({ message })
+    } catch (e) { setFeedback({ error: true, message: errorMessage(e) }) }
+    finally { setBusy('') }
+  }
+  function ask(title, message, label, action, danger = false) {
+    setConfirm({ title, message, label, action, danger })
+  }
+  const button = (label, onClick, tone = '', op = '', disabled = false, icon) =>
+    h(Button, { onClick, tone, busy: !!op && busy === op, disabled: !!busy || disabled },
+      icon && h(Icon, { name: icon }), label)
+  const group = (title, hint, action, ...children) => h(SettingsGroup, { title, hint, action }, ...children)
+  const grid = (...children) => D({ className: 'mw-grid2' }, ...children)
+  const line = (...children) => D({ className: 'mw-pref-line' }, ...children)
+  const field = (key, label, placeholder = '', attrs = {}) =>
+    h(Field, { label }, h(attrs.rows ? 'textarea' : 'input', {
+      className: attrs.rows ? 'mw-textarea' : 'mw-input', 'aria-label': label, value: draft[key] ?? '', placeholder,
+      onChange: e => edit({ [key]: e.target.value }), ...attrs,
+    }))
+  const select = (key, label, options, change, disabled) =>
+    h(Field, { label }, h('select', { className: 'mw-select', value: draft[key], disabled, 'aria-label': label,
+      onChange: e => change ? change(e.target.value) : edit({ [key]: e.target.value }) },
+      options.map(([value, text]) => h('option', { key: value, value }, text))))
+  const cancel = () => dirty && button('撤销修改', discard, 'ghost')
+  const status = feedback && D({ role: feedback.error ? 'alert' : 'status', className: 'mw-pref-feedback' },
+    h(Icon, { name: feedback.error ? 'warning' : 'check' }), Span(null, feedback.message))
+  function saveDefaults() {
+    return run('save', async () => {
+      const lines = text => text.split('\n').map(x => x.trim()).filter(Boolean)
+      const patch = section === 'publication' ? { defaultPublication: draft } : section === 'data' ?
+        { exportDir: draft.exportDir.trim() } :
+        { ai: { ...draft, terminology: lines(draft.terminology), departmentNames: lines(draft.departmentNames) } }
+      await updateWorkspace(ws => ({ ...ws, settings: { ...ws.settings, ...patch } }))
+      discard()
+      return '已保存修改'
+    })
+  }
+  function connection() {
+    const last = coremail.lastTest
+    const configured = coremail.hasSecret
+    const caldav = draft.provider === 'caldav'
+    const token = manual && draft.authType === 'bearer'
+    const changed = ['account','provider','authType','serverUrl','calendarUrl'].some(k => draft[k] !== saved.coremail[k])
+    const needsSecret = !manual || !configured || changed
+    const switchMode = value => {
+      if (manual === value) return
+      const change = () => { discard(); setManual(value) }
+      if (dirty) ask('切换连接方式？', '当前未保存的连接信息会被清空。', '切换', change)
+      else change()
+    }
+    async function test() {
+      try {
+        const { test } = await mwApi('coremail.test')
+        return test.message
+      } finally { await refreshData() }
+    }
+    const disconnect = () => ask('断开 Coremail 连接？', '将删除已保存的密码或令牌，保留账号、服务地址和已导入的会议。', '断开连接',
+      () => run('disconnect', async () => {
+        await mwApi('coremail.save', { disconnect: true })
+        discard(); await refreshData()
+        return '已断开连接并清除凭据'
+      }), true)
+    function connect(verify) {
+      return run(!manual ? 'discover' : verify ? 'verify' : 'save', async () => {
+        const account = draft.account.trim()
+        if (!manual) {
+          await mwApi('coremail.discover', { account, secret: draft.secret })
+          discard(); await refreshData()
+          return '已验证并保存默认日历'
+        }
+        if (!draft.serverUrl.trim()) throw new Error('请填写服务地址。')
+        const days = Number(draft.defaultRangeDays)
+        if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error('查询范围应为 1 到 365 之间的整数。')
+        if (configured && changed && !draft.secret) throw new Error('连接信息已变更，请重新输入密码或令牌。')
+        await mwApi('coremail.save', { ...draft, account, calendarUrl: caldav ? draft.calendarUrl : '' })
+        discard()
+        if (verify) return test()
+        await refreshData()
+        return '配置已保存，尚未测试连接'
+      })
+    }
+    const canConnect = manual ? !!draft.serverUrl.trim() && (!needsSecret || !!draft.secret) : !!draft.account.trim() && !!draft.secret
+    const account = field('account', '邮箱账号', 'name@example.com', { autoComplete: 'username', type: manual ? 'text' : 'email' })
+    const secret = field('secret', token ? '授权令牌' : manual ? '密码或专用密码' : '客户端专用密码',
+      !needsSecret ? '已安全保存，留空保持不变' : token ? '输入 Bearer 令牌' : '输入邮箱客户端专用密码',
+      { type: 'password', autoComplete: 'off', onKeyDown: e => {
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing && canConnect && dirty) void connect(true)
+      } })
+    return h(React.Fragment, null,
+      configured && group(coremail.account || '已保存的连接',
+        [coremail.provider === 'ics-url' ? 'ICS 订阅' : 'CalDAV', coremail.serverUrl?.split('/')[2],
+          last?.at && '上次测试 ' + fmtDateTime(last.at)].filter(Boolean).join(' · '),
+        h(Badge, { tone: last?.ok ? 'green' : last ? 'red' : 'gray' }, last?.ok ? '测试通过' : last ? '测试失败' : '尚未测试'),
+        last && !last.ok && !feedback && h(Notice, { tone: 'error' }, last.message),
+        line(button('测试已保存连接', () => run('test', test), '', 'test', dirty, 'refresh'),
+          button('断开连接', disconnect, 'ghost', 'disconnect', dirty))),
+      group(configured ? '更改连接' : '连接日历', '连接后可在「日历导入」中预览并选择会议。',
+        D({ className: 'mw-import-switch' }, ...[false, true].map(value =>
+          Btn({ type: 'button', 'aria-pressed': manual === value, onClick: () => switchMode(value) }, value ? '手动配置' : '自动发现'))),
+        manual && grid(select('provider', '接入方式', [['caldav','CalDAV'],['ics-url','ICS 订阅（只读）']]),
+          select('authType', '授权方式', [['basic','Basic · 账号和密码'],['bearer','Bearer · 授权令牌']])),
+        manual && field('serverUrl', caldav ? '服务地址' : 'ICS 订阅地址', caldav ? 'https://mail.example.com/dav/' : 'https://example.com/calendar.ics'),
+        manual && caldav && field('calendarUrl', '日历集合地址（可选）', '与服务地址不同时填写，读取时优先使用'),
+        grid(account, secret),
+        manual && configured && changed && !draft.secret && h('p', null, '更改账号、地址或授权方式后，请重新输入密码或令牌。'),
+        manual && field('defaultRangeDays', '默认查询天数', '1 – 365', { type: 'number', min: 1, max: 365 }),
+        h('p', null, !manual ? '验证默认日历可读取后才会保存连接。' : '保存并测试会先写入配置，测试失败时仍保留新配置。',
+          '密码和令牌仅存入 DSH 凭据存储。'),
+        coremail.credentialWritable === false && needsSecret && h(Notice, { tone: 'warn' }, '当前环境无法写入凭据，仍可导入本地 ICS 文件。'),
+        line(cancel(), manual && button('保存配置', () => connect(false), '', 'save', !dirty || (configured && changed && !draft.secret)),
+          button(!manual ? '自动发现并连接' : '保存并测试', () => connect(true), 'primary', manual ? 'verify' : 'discover', !dirty || !canConnect))))
+  }
+  function publication() {
+    return h(React.Fragment, null,
+      group('收件范围', '仅用于新生成的纪要，单场会议可另行修改。', null,
+        grid(field('to', '主送', '与会人员'), field('cc', '抄送', '可留空'))),
+      group('发布与签发', null, null,
+        grid(field('department', '发布部门'), field('classification', '密级'),
+          field('recorder', '记录人', '可留空'), field('signer', '审核 / 签发人', '可留空'))))
+  }
+  function writing() {
+    const list = models?.models || []
+    const current = list.find(m => m.provider === draft.provider && m.model === draft.model)
+    const key = m => m.provider && m.model ? m.provider + '||' + m.model : ''
+    const efforts = current?.reasoningEfforts || []
+    const modelSelect = h(Field, { label: '纪要整理模型' },
+      h('select', { className: 'mw-select', value: key(draft), onChange: e => {
+        const m = list.find(item => key(item) === e.target.value)
+        edit({ provider: m?.provider || '', model: m?.model || '', reasoningEffort: m?.defaultReasoningEffort || '' })
+      } }, h('option', { value: '' }, '沿用 DSH 默认模型'),
+      !current && key(draft) && h('option', { value: key(draft) }, draft.model + '（当前设置）'),
+      list.map(m => h('option', { key: key(m), value: key(m) }, (m.providerName || m.provider) + ' / ' + (m.name || m.model)))))
+    const reset = () => ask('恢复默认提示词？', '这会替换当前编辑的提示词，保存修改后生效。', '恢复默认', () => edit({ prompt: defaults.aiPrompt }))
+    return h(React.Fragment, null,
+      group('模型', '仅使用 DSH 中已配置的模型。', null,
+        grid(modelSelect, select('reasoningEffort', '推理强度', [['','模型默认'],
+          ...Array.from(new Set([...efforts, draft.reasoningEffort].filter(Boolean)), e => [e,e])], null, !efforts.length && !draft.reasoningEffort)),
+        !!models?.failures?.length && h(Notice, { tone: 'warn' }, models.failures.map(f => (f.name || f.id) + ' · ' + f.message).join('\n'))),
+      group('写作规范', null, null,
+        field('style', '行文风格', '描述纪要的语气和行文要求', { rows: 3 }),
+        grid(field('terminology', '专业术语与产品名称', '每行一个，生成时保留原名', { rows: 3 }),
+          field('departmentNames', '部门名称', '每行一个，使用正式名称', { rows: 3 })),
+        Lbl({ className: 'mw-pref-line' }, Inp({ type: 'checkbox', checked: draft.useHistoricalStyle,
+          onChange: e => edit({ useHistoricalStyle: e.target.checked }) }), '授权使用历史纪要片段作为写作风格参考'),
+        draft.useHistoricalStyle && field('styleReference', '历史纪要片段', '仅参考格式与表达，不引入历史会议事实', { rows: 4 })),
+      h('details', { className: 'mw-pref-advanced' }, h('summary', null, '系统提示词'),
+        group('纪要整理规则', '输出格式和字段校验由工作台处理。',
+          button('恢复默认提示词', reset, '', '', !defaults?.aiPrompt || draft.prompt === defaults.aiPrompt),
+          h('textarea', { className: 'mw-textarea', 'aria-label': '系统提示词', rows: 12, value: draft.prompt, onChange: e => edit({ prompt: e.target.value }) }))))
+  }
+  function word() {
+    const active = templates.find(t => t.active)
+    function mutate(op, method, params, message) {
+      return run(op, async () => { await mwApi(method, params); await refreshData(); return message })
+    }
+    const activate = t => mutate('use-' + t.id, 'template.activate', { id: t.id }, '已切换至「' + t.name + '」')
+    const remove = t => ask('删除「' + t.name + '」？',
+      (t.active ? '将恢复内置默认模板。' : '') + '已导出的 Word 文件不受影响。',
+      '删除模板', () => mutate('delete-' + t.id, 'template.delete', { id: t.id }, '已删除模板'), true)
+    const test = () => run('test', async () => {
+      const result = await mwApi('template.test', { id: active.id })
+      return h('details', null, h('summary', null, '测试通过 · 已用示例数据生成 Word 文档，查看 ' + result.fields.length + ' 个字段'),
+        h('p', null, result.fields.join('、')))
+    })
+    function uploadFile(file) {
+      if (!file) return
+      run('upload', async () => {
+        const base64 = await readFileAsBase64(file)
+        await mwApi('template.upload', { name: file.name.replace(/\.[^.]+$/, ''), base64 })
+        await refreshData()
+        return '模板已通过字段检查并启用'
+      })
+    }
+    return h(React.Fragment, null,
+      group('当前模板', '导出时沿用模板的页面设置、页眉页脚和表格样式。', null,
+        D({ className: 'mw-pref-line mw-pref-surface' }, h(Icon, { name: 'copy', size: 18 }),
+          D({ className: 'mw-grow' }, h('strong', null, active?.name || '未找到模板'),
+            h('p', null, active?.source === 'builtin' ? '内置默认模板' : active?.fileName)),
+          button('测试兼容性', test, '', 'test', !active))),
+      group('模板库', '支持 .docx 和 .dotx，上传后检查必需字段，通过后自动启用。',
+        button('上传模板', () => upload.current.click(), 'primary', 'upload', false, 'upload'),
+        Inp({ type: 'file', hidden: true, ref: upload, accept: '.dotx,.docx', onChange: e => {
+          uploadFile(e.target.files?.[0]); e.target.value = ''
+        } }),
+        templates.map(t => D({ className: 'mw-pref-line mw-pref-template', key: t.id },
+          D({ className: 'mw-grow' }, h('strong', null, t.name),
+            h('p', null, t.source === 'builtin' ? '内置模板' : [fmtDateTime(t.uploadedAt), (t.size / 1024).toFixed(1) + ' KB', t.fileName].join(' · '))),
+          t.active ? h(Badge, { tone: 'green' }, '使用中') :
+            button(t.source === 'builtin' ? '恢复默认模板' : '使用', () => activate(t), '', 'use-' + t.id),
+          t.source !== 'builtin' && button('删除', () => remove(t), 'ghost', 'delete-' + t.id)))))
+  }
+  function storage() {
+    const choose = () => run('choose', async () => {
+      const picked = await runtimeCtx.uiWorkspace.pickDirectory()
+      if (picked) edit({ exportDir: picked })
+    })
+    const open = () => run('open', async () => { await mwApi('data.openDir', {}) })
+    return h(React.Fragment, null,
+      group('Word 导出', '每次导出前仍可修改位置。同名文件会自动添加序号。', null,
+        field('exportDir', '默认导出文件夹', '留空使用默认导出目录'),
+        runtimeCtx.uiWorkspace?.pickDirectory && line(button('选择文件夹', choose, '', 'choose', false, 'folder'))),
+      group('本地数据', '会议按文件保存在本机，并保留备份。普通日志不记录会议正文或邮箱凭据。', null,
+        D({ className: 'mw-pref-line mw-pref-surface' }, D({ className: 'mw-grow mw-mono' }, dataDir),
+          button('打开数据目录', open, '', 'open', false, 'folder')),
+        !!loadWarnings?.length && h(Notice, { tone: 'warn' }, loadWarnings.join('\n'))))
+  }
+  const render = { coremail: connection, publication, ai: writing, template: word, data: storage }
+  const showSave = section !== 'template' && section !== 'coremail'
+  return D({ className: 'mw-settings mw-scroll', ref: scroll },
+    D({ className: 'mw-pref-layout' },
+      h('nav', { className: 'mw-pref-nav', 'aria-label': '设置分组' },
+        h('h1', { className: 'mw-page-title' }, '设置'),
+        SETTINGS_SECTIONS.map(([id, label, icon, short]) =>
+          Btn({ type: 'button', key: id, disabled: !!busy, 'aria-label': label, 'aria-current': section === id ? 'page' : undefined,
+            onClick: e => {
+              if (section === id) return
+              setSection(id); setFeedback(null); scroll.current.scrollTop = 0
+              e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+            } }, h(Icon, { name: icon, size: 16 }), Span({ className: 'mw-pref-label' }, label), Span({ className: 'mw-pref-short' }, short),
+          drafts[id] && Span({ className: 'mw-pref-dot', title: '有未保存的修改', 'aria-label': '有未保存的修改' })))),
+      h('main', { className: 'mw-pref-body', key: section },
+        h('h2', null, SETTINGS_SECTIONS.find(([id]) => id === section)[1]),
+        h('fieldset', { disabled: !!busy }, render[section]()),
+        (showSave || status) && D({ className: 'mw-pref-footer mw-pref-line' },
+          D({ className: 'mw-grow' }, status || (dirty && Span({ className: 'mw-muted' }, '有未保存的修改'))),
+          showSave && cancel(), showSave && button('保存修改', saveDefaults, 'primary', 'save', !dirty)))),
+    confirm && h(Modal, { width: 420, title: confirm.title, onClose: () => setConfirm(null),
+      footer: line(button('取消', () => setConfirm(null)), button(confirm.label, () => {
+        setConfirm(null); confirm.action()
+      }, confirm.danger ? 'danger' : 'primary')) }, confirm.message))
 }
 
 
 /* ---- 75-meeting-detail.js ---- */
 function SaveIndicator({ state, lastSavedAt, error }) {
   const label = state === 'saving' ? '正在保存…' : state === 'error' ? '保存失败' : (lastSavedAt ? `已保存 ${fmtDateTime(lastSavedAt).slice(11)}` : '已保存')
-  return Span({ className: `mw-save-state ${state === 'error' ? 'error' : state === 'saving' ? 'saving' : ''}`, title: error || '' }, [
+  return Span({ role: 'status', className: `mw-save-state ${state === 'error' ? 'error' : state === 'saving' ? 'saving' : ''}`, title: error || '' }, [
     h('span', { key: 'd', className: 'mw-save-dot' }),
     label,
   ])
 }
 
-function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeeting, onOpenMeeting, onBack, onSaveNow, onFlush, saveState, lastSavedAt, saveError, onReloadActive, recovery, onRestoreRecovery, onDiscardRecovery, onApplySaved, notify, onGo, updateWorkspace }) {
+function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeeting, onOpenMeeting, fromCalendar, onBack, onSaveNow, onFlush, saveState, lastSavedAt, saveError, onReloadActive, recovery, onRestoreRecovery, onDiscardRecovery, onApplySaved, notify, onGo, updateWorkspace }) {
   const tabs = [
     { id: 'info', label: '会议信息' }, { id: 'record', label: '会议记录' },
     { id: 'actions', label: '行动事项', badge: meeting.actionItems.length },
@@ -2975,10 +3685,10 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
   function setStatus(value) {
     updateMeeting(m => ({ ...m, status: value, ...(value === 'archived' ? { archivedAt: m.archivedAt || nowIso(), archivedFrom: m.status === 'archived' ? m.archivedFrom : m.status } : {}) }))
   }
-  return D({ className: 'mw-root' }, [
+  return D({ className: 'mw-root mw-detail' }, [
     D({ key: 'head', className: 'mw-record-head' }, [
       D({ key: 'r1', className: 'mw-record-title-row' }, [
-        h(IconButton, { key: 'back', icon: 'back', title: '返回会议管理', onClick: onBack }),
+        h(IconButton, { key: 'back', icon: 'back', title: fromCalendar ? '返回会议日历' : '返回会议管理', onClick: onBack }),
         h('input', { key: 'title', className: 'mw-record-title', value: meeting.title || '', placeholder: '未命名会议', 'aria-label': '会议名称', onChange: e => setTitle(e.target.value) }),
         h('select', { key: 'status', className: 'mw-select', style: { width: 112, minHeight: 28 }, value: meeting.status, onChange: e => setStatus(e.target.value), title: '会议状态' }, STATUS_ORDER.map(s => h('option', { key: s, value: s }, STATUS_META[s].label))),
         h(SaveIndicator, { key: 'sv', state: saveState, lastSavedAt, error: saveError }),
@@ -3014,9 +3724,9 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
       tab === 'info' ? h('div', { key: 'info', className: 'mw-page mw-scroll' }, [
         h(MeetingInfoForm, { key: 'form', meeting, updateMeeting, workspace, updateWorkspace, summaries: meetings, notify }),
       ]) : null,
-      tab === 'actions' ? h('div', { key: 'actions', className: 'mw-page mw-scroll' }, [
-        D({ key: 'h', className: 'mw-page-head' }, [D({ key: 'l' }, [h('h1', { key: 't', className: 'mw-page-title' }, '行动事项'), h('p', { key: 's', className: 'mw-page-sub' }, '行动事项只用于正式会议纪要的行动事项表，随会议保存，没有进度、完成状态、督办或催办。')])]),
-        h(ActionItemsEditor, { key: 'ed', meeting, updateMeeting, workspace, onLocate: undefined, notify, onFlush }),
+      tab === 'actions' ? h('div', { key: 'actions', className: 'mw-page mw-scroll mw-actions-page' }, [
+        D({ key: 'h', className: 'mw-page-head' }, [D({ key: 'l' }, [h('h1', { key: 't', className: 'mw-page-title' }, '行动事项'), h('p', { key: 's', className: 'mw-page-sub' }, '按清单顺序写入正式纪要。个人待办请在「我的跟进」中管理。')])]),
+        h(ActionItemsEditor, { key: 'ed', standalone: true, meeting, updateMeeting, workspace, onLocate: undefined, notify, onFlush }),
       ]) : null,
       tab === 'followups' ? h('div', { key: 'followups', className: 'mw-page mw-scroll' }, [
         h(MeetingFollowUpsTab, { key: 'fl', meeting, workspace, updateMeeting, notify, onGoFollowups: () => onGo('followups') }),
@@ -3099,6 +3809,7 @@ function MeetingWorkbenchApp() {
   const [dataDir, setDataDir] = useState('')
   const [loadWarnings, setLoadWarnings] = useState([])
   const [today, setToday] = useState(localDateStr())
+  const [calendarDay, setCalendarDay] = useState(() => localDateStr())
   const [view, setView] = useState({ page: 'home' })
   const [active, setActive] = useState(null)
   const [meetingLoading, setMeetingLoading] = useState(false)
@@ -3110,6 +3821,11 @@ function MeetingWorkbenchApp() {
   const [createSeed, setCreateSeed] = useState(null)
 
   const viewRef = useRef(view)
+  const settingsLeave = useRef('')
+  function canLeaveSettings() {
+    if (settingsLeave.current === 'busy') { notify('请等待当前设置操作完成。'); return false }
+    return !settingsLeave.current || window.confirm('设置中有未保存的修改。放弃修改并离开？')
+  }
   const workspaceRef = useRef(workspace)
   const activeRef = useRef(active)
   const dirtyRef = useRef(false)
@@ -3123,7 +3839,7 @@ function MeetingWorkbenchApp() {
   const initializedViewRef = useRef(false)
   const followupPendingRef = useRef(new Map())
   const followupTimersRef = useRef(new Map())
-  const followupFlushRef = useRef(null)
+  const followupWrites = useRef(new Map())
   viewRef.current = view
   workspaceRef.current = workspace
   activeRef.current = active
@@ -3309,8 +4025,12 @@ function MeetingWorkbenchApp() {
     return res.workspace
   }, [])
 
+  function calendarOrigin() {
+    const current = viewRef.current
+    return current.page === 'calendar' || (current.page === 'meeting' && current.fromCalendar)
+  }
   async function openMeeting(id, tab, options = {}) {
-    if (followupPendingRef.current.size) {
+    if (followupPendingRef.current.size || followupWrites.current.size) {
       try { await flushFollowupEdits() } catch {return false}
     }
     if (viewRef.current.page === 'meeting' && activeRef.current?.id === id && !options.force) {
@@ -3337,7 +4057,7 @@ function MeetingWorkbenchApp() {
       saveBlockedRef.current = false
       setSaveState('saved'); setLastSavedAt(meeting.updatedAt)
       const defaultTab = tab || (meeting.minutes?.data ? 'minutes' : (meeting.record?.plainText ? 'record' : (meeting.status === 'recording' || meeting.status === 'to-organize' ? 'record' : 'info')))
-      setView({ page: 'meeting', id, tab: defaultTab })
+      setView({ page: 'meeting', id, tab: defaultTab, fromCalendar: calendarOrigin() })
       const local = readRecoveryDraft(id)
       if (local && local.meeting && recoveryComparable(local.meeting) !== recoveryComparable(meeting)) {
         setRecovery({ id, savedAt: local.savedAt, meeting: local.meeting })
@@ -3347,13 +4067,15 @@ function MeetingWorkbenchApp() {
     } catch (error) {
       setMeetingLoading(false)
       notify(`打开会议失败：${errorMessage(error)}`)
-      setView({ page: 'meetings' })
+      setView({ page: calendarOrigin() ? 'calendar' : 'meetings' })
       return false
     }
   }
 
   async function navigate(page, payload = {}) {
-    if (followupPendingRef.current.size) {
+    if (viewRef.current.page === 'settings' && page === 'settings' && !payload.section) return
+    if (page !== 'record-quick' && !canLeaveSettings()) return
+    if (followupPendingRef.current.size || followupWrites.current.size) {
       try {await flushFollowupEdits()} catch {return}
     }
     if (page === 'record-quick') {
@@ -3410,6 +4132,7 @@ function MeetingWorkbenchApp() {
   useEffect(() => { if (!loadingBoot && workspace) saveNavigation(view) }, [view, loadingBoot, workspace])
   useEffect(() => {
     const unload = event => {
+      if (settingsLeave.current) { event.preventDefault(); event.returnValue = '' }
       if (dirtyRef.current) {
         writeRecoveryDraft(activeRef.current)
         event.preventDefault(); event.returnValue = ''
@@ -3425,6 +4148,7 @@ function MeetingWorkbenchApp() {
 
   function handleNewMeeting(seed = {}) { setCreateSeed(seed) }
   async function createMeeting(fields, mode) {
+    if (!canLeaveSettings()) throw new Error('已取消新建会议。')
     await flushActive()
     const res = await mwApi('meeting.create', { meeting: fields })
     upsertSummary(res.summary)
@@ -3434,7 +4158,9 @@ function MeetingWorkbenchApp() {
     dirtyRef.current = false; saveBlockedRef.current = false
     setSaveState('saved'); setSaveError(''); setLastSavedAt(res.meeting.updatedAt)
     setRecovery(null); clearRecoveryDraft(res.meeting.id)
-    setView({ page: 'meeting', id: res.meeting.id, tab: mode === 'record' ? 'record' : 'info' })
+    const fromCalendar = calendarOrigin()
+    if (fromCalendar && res.meeting.date) setCalendarDay(res.meeting.date)
+    setView({ page: 'meeting', id: res.meeting.id, fromCalendar, tab: mode === 'record' ? 'record' : 'info' })
     setCreateSeed(null)
     notify?.(mode === 'record' ? '会议已创建，可以直接开始记录。' : '会议已创建，可以在“会议信息”中继续完善或直接进入会议记录。')
   }
@@ -3473,69 +4199,52 @@ function MeetingWorkbenchApp() {
   function patchFollowupOptimistic(id, meetingId, patch, immediate = false) {
     setFollowUps(prev => prev.map(f => f.id === id ? {
       ...f, ...patch,
-      ...('completed' in patch ? { completed: patch.completed === true, completedAt: patch.completed === true ? (f.completedAt || nowIso()) : null } : {}),
     } : f))
     const old = followupPendingRef.current.get(id) || {}
     followupPendingRef.current.set(id, { ...old, ...patch })
-    const send = async () => {
-      const payload = followupPendingRef.current.get(id)
-      followupPendingRef.current.delete(id)
-      if (!payload) return
-      try {
-        const res = await mwApi('followup.patch', { id, meetingId, patch: payload })
-        if (!followupPendingRef.current.has(id)) setFollowUps(prev => prev.map(f => f.id===id ? (res.followUps?.find(x=>x.id===id) || f) : f))
-      } catch (error) {
-        notify(`保存跟进事项失败：${errorMessage(error)}`, 'error')
-        try { await refreshDataStable() } catch {}
-      }
-    }
     clearTimeout(followupTimersRef.current.get(id))
-    if (immediate || 'completed' in patch || 'dshScheduleId' in patch) {
+    const send = () => {
       followupTimersRef.current.delete(id)
-      void send()
-    } else {
-      followupTimersRef.current.set(id, setTimeout(() => { followupTimersRef.current.delete(id); void send() }, 500))
+      void saveFollowup(id, meetingId).catch(() => {})
     }
+    if (immediate || 'completed' in patch) send()
+    else followupTimersRef.current.set(id, setTimeout(send, 500))
   }
-  const patchFollowupStable = useCallback((id, meetingId, patch, immediate = false) => patchFollowupOptimistic(id, meetingId, patch, immediate), [])
+  // Serialize edits to each item before opening its source meeting.
+  const saveFollowup = useCallback(async (id, meetingId) => {
+    const writes = followupWrites.current
+    const pending = followupPendingRef.current
+    while (writes.has(id)) await writes.get(id)
+    const patch = pending.get(id)
+    if (!patch) return
+    pending.delete(id)
+    const write = mwApi('followup.patch', { id, meetingId, patch }).then(res => {
+      if (res.meeting) upsertSummary(res.meeting)
+      const saved = res.followUp || res.followUps?.find(x => x.id === id)
+      if (saved) setFollowUps(prev => prev.map(f => f.id === id ? { ...saved, ...pending.get(id) } : f))
+    }).catch(error => {
+      pending.set(id, { ...patch, ...pending.get(id) })
+      notify('跟进事项尚未保存，修改后或离开页面时将重试。' + errorMessage(error), 'error')
+      throw error
+    }).finally(() => writes.delete(id))
+    writes.set(id, write)
+    await write
+  }, [notify])
+  const patchFollowupStable = useCallback((id, meetingId, patch, immediate = false) => patchFollowupOptimistic(id, meetingId, patch, immediate), [saveFollowup])
   const flushFollowupEdits = useCallback(async () => {
-    for (const [id, timer] of followupTimersRef.current) { clearTimeout(timer); followupTimersRef.current.delete(id) }
-    for (const [id, payload] of followupPendingRef.current) {
-      followupPendingRef.current.delete(id)
+    for (const timer of followupTimersRef.current.values()) clearTimeout(timer)
+    followupTimersRef.current.clear()
+    const ids = new Set([...followupPendingRef.current.keys(), ...followupWrites.current.keys()])
+    await Promise.all([...ids].map(id => {
       const found = followUps.find(f => f.id === id)
-      if (found) { try { await mwApi('followup.patch', { id, meetingId: found.meetingId, patch: payload }) } catch (err) {
-        followupPendingRef.current.set(id,{...payload,...followupPendingRef.current.get(id)})
-        notify('跟进事项尚未保存，请重试。','error')
-        throw err
-      } }
-    }
-  }, [followUps])
+      if (found) return saveFollowup(id, found.meetingId)
+    }))
+  }, [followUps, saveFollowup])
   useEffect(() => () => { for (const timer of followupTimersRef.current.values()) clearTimeout(timer) }, [])
 
   async function completeFollowupFromHome(f) {
     patchFollowupOptimistic(f.id, f.meetingId, { completed: true }, true)
   }
-  async function scheduleReminder(f) {
-    await flushFollowupEdits()
-    const res = await mwApi('followup.schedule', { id: f.id, meetingId: f.meetingId })
-    if (res.followUps) setFollowUps(res.followUps)
-    return res
-  }
-  async function createMeetingFromFollowup(f) {
-    await flushFollowupEdits()
-    const date = f.remindAt && /^\d{4}-\d{2}-\d{2}/.test(f.remindAt) ? f.remindAt.slice(0, 10) : localDateStr()
-    const res = await mwApi('meeting.create', { meeting: {
-      title: f.title || '会议草稿', date, startTime: '', endTime: '', theme: '',
-      remarks: `由个人跟进事项创建：${f.title || ''}`, status: 'upcoming',
-    } })
-    upsertSummary(res.summary)
-    if (res.followUps) setFollowUps(res.followUps)
-    activeRef.current = res.meeting; setActive(res.meeting)
-    dirtyRef.current = false; setSaveState('saved'); setSaveError(''); setLastSavedAt(res.meeting.updatedAt)
-    setView({ page: 'meeting', id: res.meeting.id, tab: 'info' })
-    notify('已从“会议安排”类跟进事项创建会议草稿，请在会议信息中补充日期、时间和参会人员。')
-  }
-
   function restoreRecovery() {
     if (!recovery?.meeting) return
     const current = activeRef.current
@@ -3547,6 +4256,7 @@ function MeetingWorkbenchApp() {
       restored.minutes.finalizedAt = null
       if (restored.status==='finalized') restored.status='draft'
     }
+    restored.followUps = (restored.followUps || []).map(f => simpleFollowUp(f, current.id))
     restored.id = current.id
     restored.revision = current.revision
     activeRef.current = restored
@@ -3580,7 +4290,7 @@ function MeetingWorkbenchApp() {
     ])
   }
 
-  const activePageNav = view.page === 'meeting' ? 'meetings' : view.page
+  const activePageNav = view.page === 'meeting' ? (view.fromCalendar ? 'calendar' : 'meetings') : view.page
   const navItems = [
     { id: 'home', label: '首页', page: 'home', icon: 'home' },
     { id: 'meetings', label: '会议管理', page: 'meetings', icon: 'list' },
@@ -3598,7 +4308,7 @@ function MeetingWorkbenchApp() {
     else content = h(MeetingDetail, {
       key: active.id, meeting: active, workspace, meetings, tab: view.tab || 'info',
       onSetTab: tab => setView(v => ({ ...v, tab })), updateMeeting: mutateActive, onOpenMeeting: openMeeting,
-      onBack: () => { void navigate('meetings') }, onSaveNow: () => { saveBlockedRef.current = false; void saveNow() }, onFlush: flushActive,
+      fromCalendar: view.fromCalendar, onBack: () => { void navigate(view.fromCalendar ? 'calendar' : 'meetings') }, onSaveNow: () => { saveBlockedRef.current = false; void saveNow() }, onFlush: flushActive,
       saveState, lastSavedAt, saveError, onReloadActive: reloadActiveFromServer,
       recovery, onRestoreRecovery: restoreRecovery, onDiscardRecovery: discardRecovery,
       onApplySaved: adoptServerMeeting, notify, onGo: (page, payload) => void navigate(page, payload),
@@ -3607,28 +4317,28 @@ function MeetingWorkbenchApp() {
   } else if (view.page === 'meetings') {
     content = h(MeetingsView, { key: 'meetings', meetings, onOpenMeeting: openMeeting, onDuplicate: duplicateMeeting, onDelete: deleteMeeting, onRestore: restoreMeeting, onArchive: toggleArchive, onNewMeeting: () => handleNewMeeting({}), onGo: (page, payload) => void navigate(page, payload), notify })
   } else if (view.page === 'calendar') {
-    content = h(CalendarView, { key: 'calendar', meetings, onOpenMeeting: openMeeting })
+    content = h(CalendarView, { key: 'calendar', meetings, selectedDay: calendarDay, onSelectDay: setCalendarDay, onOpenMeeting: openMeeting, onNewMeeting: date => handleNewMeeting({ initial: { date } }) })
   } else if (view.page === 'import') {
-    content = h(ImportView, { key: `import-${view.nonce || 0}`, workspace, coremail, meetings, notify, onRefresh: refreshDataStable, onRefreshSummaries: refreshDataStable, onOpenMeeting: openMeeting, onGo: (page, payload) => void navigate(page, payload), initialIcs: view.initialIcs })
+    content = h(ImportView, { key: `import-${view.nonce || 0}`, coremail, onRefreshSummaries: refreshDataStable, onOpenMeeting: openMeeting, onGo: (page, payload) => void navigate(page, payload), initialIcs: view.initialIcs })
   } else if (view.page === 'followups') {
-    content = h(FollowupsView, { key: 'followups', followUps, workspace, onOpenMeeting: openMeeting, onPatch: patchFollowupStable, onCreateMeetingFromFollowup: createMeetingFromFollowup, onScheduleReminder: scheduleReminder, updateWorkspace, notify })
+    content = h(FollowupsView, { key: 'followups', followUps, onOpenMeeting: openMeeting, onPatch: patchFollowupStable })
   } else if (view.page === 'settings') {
-    content = h(SettingsView, { key: `settings-${view.section || ''}`, workspace, templates, models, coremail, defaults, dataDir, loadWarnings, updateWorkspace, refreshData: refreshDataStable, notify, initialSection: view.section })
+    content = h(SettingsView, { key: `settings-${view.section || ''}`, workspace, templates, models, coremail, defaults, dataDir, loadWarnings, updateWorkspace, refreshData: refreshDataStable, leaveRef: settingsLeave, initialSection: view.section })
   } else {
-    content = h(HomeView, { key: 'home', meetings, followUps, onOpenMeeting: openMeeting, onGo: (page, payload) => void navigate(page, payload), onNewMeeting: () => handleNewMeeting({}), onCompleteFollowUp: completeFollowupFromHome, today })
+    content = h(HomeView, { key: 'home', meetings, followUps, onOpenMeeting: openMeeting, onGo: (page, payload) => void navigate(page, payload), onNewMeeting: date => handleNewMeeting({ initial: { date } }), onCompleteFollowUp: completeFollowupFromHome, today })
   }
 
   return D({ className: 'mw-root' }, [
     h('style', { key: 'style' }, MW_STYLE),
     D({ key: 'topbar', className: 'mw-topbar' }, [
-      D({ key: 'brand', className: 'mw-brand' }, [h('span', { key: 'm', className: 'mw-brand-mark' }, h(SidebarPanelIcon, { size: 18 })), h('span', { key: 't' }, '会议工作台'), h('small', { key: 's' }, '记录优先 · 本地保存')]),
-      D({ key: 'nav', className: 'mw-nav', role: 'navigation', 'aria-label': '会议工作台导航' }, navItems.map(item => Btn({ key: item.id, type: 'button', className: `mw-navbtn ${activePageNav === item.id ? 'mw-active' : ''}`, onClick: () => void navigate(item.page) }, [h('span', { key: 'i', style: { marginRight: 4, verticalAlign: 'middle' } }, h(Icon, { name: item.icon, size: 13 })), item.label]))),
+      D({ key: 'brand', className: 'mw-brand' }, [h('span', { key: 'm', className: 'mw-brand-mark' }, h(SidebarPanelIcon, { size: 18 })), h('span', { key: 't' }, '会议工作台')]),
+      D({ key: 'nav', className: 'mw-nav', role: 'navigation', 'aria-label': '会议工作台导航' }, navItems.map(item => Btn({ key: item.id, type: 'button', 'aria-current': activePageNav === item.id ? 'page' : undefined, className: `mw-navbtn ${activePageNav === item.id ? 'mw-active' : ''}`, onClick: () => void navigate(item.page) }, [h('span', { key: 'i', style: { marginRight: 4, verticalAlign: 'middle' } }, h(Icon, { name: item.icon, size: 16 })), item.label]))),
       h('span', { key: 'sp', className: 'mw-topspacer' }),
-      h(Button, { key: 'new', tone: 'primary', onClick: () => handleNewMeeting({}) }, [h(Icon, { key: 'i', name: 'plus', size: 13 }), '新建会议']),
+      h(Button, { key: 'new', tone: 'primary', onClick: () => handleNewMeeting(view.page === 'calendar' ? { initial: { date: calendarDay } } : {}) }, [h(Icon, { key: 'i', name: 'plus', size: 13 }), '新建会议']),
     ]),
     D({ key: 'content', style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, content),
     h(Toast, { key: 'toast', value: toast, onClose: clearToast }),
-    createSeed ? h(CreateMeetingModal, { key: 'create-modal', onClose: handleCreateSeedClose, onCreate: createMeeting, initial: createSeed.initial || {}, notify }) : null,
+    createSeed ? h(CreateMeetingModal, { key: 'create-modal', onClose: handleCreateSeedClose, onCreate: createMeeting, quick: createSeed.quick, initial: createSeed.initial || {}, notify }) : null,
   ])
 }
 

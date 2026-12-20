@@ -55,14 +55,33 @@ function applyAnnotationHighlights(editor, annotations) {
   }
 }
 
-function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate, notify }) {
+function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate, notify, tools, footer }) {
   const [findOpen, setFindOpen] = useState(false)
   const [findText, setFindText] = useState('')
   const [replaceText, setReplaceText] = useState('')
   const [selection, setSelection] = useState(null)
   const selectionRef = useRef(null)
   const annotationsRef = useRef(annotations)
-  const findState = useRef({ query: '', index: 0 })
+  const searchRef = useRef(null)
+  const matchRef = useRef(null)
+  const resumeAt = useRef(null)
+  const [matchLabel, setMatchLabel] = useState('')
+  const [format, setFormat] = useState({})
+  function closeSearch() {
+    setFindOpen(false)
+    editorRef.current?.focus()
+  }
+  function searchKeys(e) {
+    if (e.nativeEvent.isComposing) return
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+      e.preventDefault()
+      setFindOpen(true)
+      searchRef.current?.select()
+    } else if (findOpen && e.key === 'Escape') {
+      e.stopPropagation()
+      closeSearch()
+    }
+  }
   annotationsRef.current = annotations
   selectionRef.current = selection
 
@@ -76,12 +95,11 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
     updateMeeting(m => {
       const annotations = reanchorMarks(m.annotations,before,after)
       const links = new Map(annotations.filter(a=>!a.orphaned).map(a=>[a.id,a.quote]))
-      const followUps = m.followUps.map(f=>{
+      const beforeLinks = new Map(m.annotations.map(a => [a.id, a.quote]))
+      const followUps = m.followUps.map(f => {
         const quote = links.get(f.sourceAnnotationId)
-        if (!quote || quote === f.sourceQuote) return f
-        const title = text => text.replace(/\s+/g,' ').trim().slice(0,120)
-        return {...f,sourceQuote:quote,detail:f.detail===f.sourceQuote?quote:f.detail,
-          title:f.title===title(f.sourceQuote || '')?title(quote):f.title}
+        const old = beforeLinks.get(f.sourceAnnotationId)
+        return quote && old && quote !== old && f.title === old.trim() ? { ...f, title: quote.trim() } : f
       })
       let actionItems = m.actionItems
       for (const [i,a] of m.actionItems.entries()) {
@@ -120,6 +138,11 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
     if (!el) return
     const onSelection = () => {
       const sel = window.getSelection()
+      if (el.contains(sel?.anchorNode)) {
+        const next = { block: document.queryCommandValue('formatBlock').toLowerCase() }
+        for (const command of ['bold', 'insertOrderedList', 'insertUnorderedList']) next[command] = document.queryCommandState(command)
+        setFormat(prev => Object.keys(next).every(k => next[k] === prev[k]) ? prev : next)
+      }
       if (!sel || sel.rangeCount === 0 || sel.isCollapsed) { setSelection(null); return }
       const range = sel.getRangeAt(0)
       if (!el.contains(range.commonAncestorContainer)) { setSelection(null); return }
@@ -130,14 +153,20 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
       try { before.setEnd(range.startContainer, range.startOffset) } catch { setSelection(null); return }
       const start = before.toString().length
       const rect = range.getBoundingClientRect()
+      const bounds = el.getBoundingClientRect()
+      if (rect.bottom < bounds.top || rect.top > bounds.bottom) { setSelection(null); return }
       setSelection({
         quote, start, end: start + quote.length,
-        left: Math.max(8, Math.min((window.innerWidth || 1200) - 450, rect.left)),
-        top: Math.max(8, (rect.top || 0) - 46),
+        left: Math.max(bounds.left + 4, Math.min(bounds.right - 248, rect.left)),
+        top: Math.max(8, rect.top - 44),
       })
     }
     document.addEventListener('selectionchange', onSelection)
-    return () => document.removeEventListener('selectionchange', onSelection)
+    el.addEventListener('scroll', onSelection)
+    return () => {
+      document.removeEventListener('selectionchange', onSelection)
+      el.removeEventListener('scroll', onSelection)
+    }
   }, [meeting.id, editorRef])
 
   function chooseAnnotation(type) {
@@ -177,33 +206,50 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
     try { document.execCommand('insertText', false, text) } catch {}
     emit()
   }
-  function doFind() {
+  // Keep the match separate from the browser selection while typing a replacement.
+  useLayoutEffect(() => {
+    matchRef.current = null
+    setMatchLabel('')
+    if (findOpen && findText && resumeAt.current != null) doFind(1, resumeAt.current)
+    resumeAt.current = null
+    return () => globalThis.CSS?.highlights?.delete('mw-search')
+  }, [findOpen, findText, meeting.record.html])
+  function doFind(direction = 1, from = null) {
     const el = editorRef.current
-    const query = findText
-    if (!el || !query) return
-    const text = el.textContent || ''
-    const state = findState.current
-    let index = state.query === query ? state.index : 0
-    const from = index >= 0 ? text.indexOf(query, index) : -1
-    const at = from >= 0 ? from : text.indexOf(query)
-    if (at < 0) { notify?.('未找到匹配文字'); return }
-    const range = textOffsetRange(el, at, at + query.length)
-    if (!range) { notify?.('未找到匹配文字'); return }
-    const sel = window.getSelection()
-    sel.removeAllRanges()
-    sel.addRange(range)
-    findState.current = { query, index: at + query.length }
-    try { range.startContainer.parentElement?.scrollIntoView({ block: 'center' }) } catch {}
+    if (!el || !findText) return
+    const text = el.textContent
+    const offsets = []
+    for (let i = text.indexOf(findText); i >= 0; i = text.indexOf(findText, i + findText.length)) offsets.push(i)
+    if (!offsets.length) { setMatchLabel('无匹配'); return }
+    const previous = matchRef.current?.index ?? (direction === 1 ? -1 : 0)
+    const index = from == null ? (previous + direction + offsets.length) % offsets.length :
+      Math.max(0, offsets.findIndex(offset => offset >= from))
+    const start = offsets[index]
+    const range = textOffsetRange(el, start, start + findText.length)
+    if (!range) return
+    matchRef.current = { index, range, start }
+    setMatchLabel(`${index + 1} / ${offsets.length}`)
+    if (globalThis.CSS?.highlights) CSS.highlights.set('mw-search', new Highlight(range))
+    else { const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range) }
+    const rect = range.getBoundingClientRect()
+    el.scrollTop += rect.top - el.getBoundingClientRect().top - el.clientHeight / 2
   }
   function doReplace() {
     const el = editorRef.current
-    if (!el || !findText) return
+    const range = matchRef.current?.range
+    if (!range || !el.contains(range.commonAncestorContainer) || range.toString() !== findText) { doFind(); return }
+    el.focus()
     const sel = window.getSelection()
-    if (!sel || sel.rangeCount === 0 || sel.toString() !== findText) { doFind(); return }
-    try { document.execCommand('insertText', false, replaceText) } catch {}
+    sel.removeAllRanges()
+    sel.addRange(range)
+    if (replaceText === findText) { doFind(); return }
+    resumeAt.current = matchRef.current.start + replaceText.length
+    if (!document.execCommand('insertText', false, replaceText)) {
+      resumeAt.current = null
+      notify?.('替换失败，请重新选择文字。', 'error')
+      return
+    }
     emit()
-    findState.current = { query: findText, index: 0 }
-    doFind()
   }
   function clearFormat() {
     cmd('removeFormat')
@@ -221,77 +267,68 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
     emit()
   }
 
-  const q = selection ? selection.quote : ''
-  return D({ className: 'mw-editor-wrap' }, [
-    D({ key: 'toolbar', className: 'mw-toolbar', onMouseDown: e => { if (e.target.closest('button')) e.preventDefault() } }, [
-      h(Button, { key: 'undo', size: 'sm', tone: 'ghost', title: '撤销', onClick: () => cmd('undo') }, '↶'),
-      h(Button, { key: 'redo', size: 'sm', tone: 'ghost', title: '重做', onClick: () => cmd('redo') }, '↷'),
-      h('span', { key: 's1', className: 'mw-toolsep' }),
-      h(Button, { key: 'b', size: 'sm', tone: 'ghost', title: '加粗', onClick: () => cmd('bold'), style: { fontWeight: 700 } }, 'B'),
-      h(Button, { key: 'h1', size: 'sm', tone: 'ghost', title: '一级标题', onClick: () => block('h1') }, 'H1'),
-      h(Button, { key: 'h2', size: 'sm', tone: 'ghost', title: '二级标题', onClick: () => block('h2') }, 'H2'),
-      h(Button, { key: 'h3', size: 'sm', tone: 'ghost', title: '三级标题', onClick: () => block('h3') }, 'H3'),
-      h(Button, { key: 'p', size: 'sm', tone: 'ghost', title: '正文段落', onClick: () => block('p') }, '正文'),
-      h('span', { key: 's2', className: 'mw-toolsep' }),
-      h(Button, { key: 'ol', size: 'sm', tone: 'ghost', title: '有序列表', onClick: () => cmd('insertOrderedList') }, '1.'),
-      h(Button, { key: 'ul', size: 'sm', tone: 'ghost', title: '无序列表', onClick: () => cmd('insertUnorderedList') }, '•'),
-      h(Button, { key: 'ind', size: 'sm', tone: 'ghost', title: '增加缩进', onClick: () => cmd('indent') }, '→'),
-      h(Button, { key: 'out', size: 'sm', tone: 'ghost', title: '减少缩进', onClick: () => cmd('outdent') }, '←'),
-      h('span', { key: 's3', className: 'mw-toolsep' }),
-      h(Button, { key: 'hl', size: 'sm', tone: 'ghost', title: '高亮（使用文字标记）', onClick: highlightSelection }, '高亮'),
-      h(Button, { key: 'cf', size: 'sm', tone: 'ghost', title: '清除文字格式', onClick: clearFormat }, '清除格式'),
-      h('span', { key: 'sp', className: 'mw-grow' }),
-      h(Button, { key: 'find', size: 'sm', tone: 'ghost', onClick: () => setFindOpen(v => !v) }, '查找 / 替换'),
-    ]),
-    findOpen ? D({ key: 'find', className: 'mw-panel mw-panel-pad', style: { margin: '6px 10px 0', display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' } }, [
-      h('input', { key: 'q', className: 'mw-input', style: { width: 180 }, value: findText, placeholder: '查找内容', onChange: e => setFindText(e.target.value), onKeyDown: e => { if (e.key === 'Enter') { e.preventDefault(); doFind() } } }),
-      h('input', { key: 'r', className: 'mw-input', style: { width: 180 }, value: replaceText, placeholder: '替换为', onChange: e => setReplaceText(e.target.value), onKeyDown: e => { if (e.key === 'Enter') { e.preventDefault(); doReplace() } } }),
-      h(Button, { key: 'f', size: 'sm', onClick: doFind }, '查找下一个'),
-      h(Button, { key: 'rep', size: 'sm', onClick: doReplace }, '替换当前'),
-      h(Button, { key: 'x', size: 'sm', tone: 'ghost', onClick: () => setFindOpen(false) }, '收起'),
-    ]) : null,
+  function tool(icon, label, command, action) {
+    return Btn({ type: 'button', className: 'mw-toolbtn', title: label, 'aria-label': label,
+      'aria-pressed': format[command], onClick: action || (() => cmd(command)) },
+      icon === 'bold' ? h('b', null, 'B') : h(Icon, { name: icon, size: 16 }))
+  }
+  const divider = () => Span({ className: 'mw-toolsep' })
+  return D({ className: 'mw-editor-wrap', onKeyDown: searchKeys },
+    D({ className: 'mw-toolbar', role: 'group', 'aria-label': '记录工具',
+      onMouseDown: e => { if (e.target.closest('button')) e.preventDefault() } },
+      D({ className: 'mw-format-tools' },
+        tool('undo', '撤销', 'undo'), tool('redo', '重做', 'redo'), divider(),
+        ...['p', 'h1', 'h2', 'h3'].map((tag, i) => Btn({ type: 'button', key: tag, className: 'mw-toolbtn',
+          'aria-pressed': format.block === tag, onClick: () => block(tag), title: i ? i + ' 级标题' : '正文' }, i ? 'H' + i : '正文')),
+        divider(), tool('bold', '加粗', 'bold'), tool('marker', '高亮文字', null, highlightSelection),
+        tool('clear', '清除格式', null, clearFormat), divider(),
+        tool('ordered', '有序列表', 'insertOrderedList'), tool('list', '无序列表', 'insertUnorderedList'),
+        tool('outdent', '减少缩进', 'outdent'), tool('indent', '增加缩进', 'indent')),
+      D({ className: 'mw-record-tools' },
+        h(IconButton, { icon: 'search', title: '查找与替换', onClick: () => findOpen ? closeSearch() : setFindOpen(true) }), tools)),
+    findOpen && D({ className: 'mw-find' },
+      Inp({ ref: searchRef, type: 'search', autoFocus: true, className: 'mw-input', value: findText, placeholder: '查找', 'aria-label': '查找内容',
+        onChange: e => setFindText(e.target.value), onKeyDown: e => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); doFind(e.shiftKey ? -1 : 1) }
+        } }),
+      Span({ role: 'status', className: 'mw-small mw-muted' }, matchLabel),
+      h(IconButton, { icon: 'chevronUp', title: '上一个', disabled: !findText, onClick: () => doFind(-1) }),
+      h(IconButton, { icon: 'chevronDown', title: '下一个', disabled: !findText, onClick: () => doFind() }),
+      Inp({ className: 'mw-input', value: replaceText, placeholder: '替换为', 'aria-label': '替换为', onChange: e => setReplaceText(e.target.value),
+        onKeyDown: e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) doReplace() } }),
+      h(Button, { size: 'sm', disabled: !findText, onClick: doReplace }, '替换当前'),
+      h(IconButton, { icon: 'close', title: '关闭查找', onClick: closeSearch })),
     h('div', {
       key: 'editor', ref: editorRef, className: 'mw-editor', contentEditable: true, suppressContentEditableWarning: true,
       role: 'textbox', 'aria-multiline': 'true', 'aria-label': '原始会议记录',
-      'data-placeholder': '在这里开始记录会议内容…\n可以粘贴文本；选中文字后使用浮动条或 Alt/Option + 1–6 快速标注。',
+      'data-placeholder': '开始记录…选中文字可标记行动、跟进或重点。',
       onInput: emit, onPaste, onKeyDown,
-      onBlur: () => {},
     }),
-    selection ? D({ key: 'selbar', className: 'mw-selection-bar', style: { left: selection.left, top: selection.top }, role: 'toolbar', 'aria-label': '快速标注' }, [
-      h('span', { key: 'label', className: 'mw-xs mw-muted', style: { padding: '0 4px' } }, '标注选中文字：'),
+    footer,
+    selection && !findOpen ? D({ key: 'selbar', className: 'mw-selection-bar', style: { left: selection.left, top: selection.top }, role: 'toolbar', 'aria-label': '快速标注' }, [
       ...Object.entries(ANN_META).map(([type, meta]) => h('button', {
         key: type, type: 'button', className: 'mw-annbtn', title: `${meta.label}（Alt/Option+${meta.key}）`,
         onMouseDown: e => e.preventDefault(), onClick: () => chooseAnnotation(type),
       }, [h('span', { key: 'd', className: `mw-dot ${meta.tone}` }), meta.short])),
     ]) : null,
-  ])
-}
-
-function normalizeAnnCategory(text, categories) {
-  const name = /会议|安排|组织|邀请|专题讨论|协调时间/.test(text) ? '会议安排'
-    : /核实|确认|数据|销售额|药品.*名称|进度/.test(text) ? '信息核实'
-    : /资料|材料|进度表|汇报|索取/.test(text) ? '资料收集'
-    : /联系|沟通|协调/.test(text) ? '沟通协调'
-    : /纪要|表述|原意|决议/.test(text) ? '纪要确认' : '其他事项'
-  return categories.find(c => c.name === name)?.id || categories.find(c => c.name === '其他事项')?.id || categories[0]?.id || 'cat-other'
+  )
 }
 
 function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab, notify, onFlush }) {
   const editorRef = useRef(null)
-  const viewportWidth = useViewportWidth()
+  const shell = useRef(null)
+  const width = usePanelWidth(shell)
+  const narrow = width < 800
   const [sideTab, setSideTab] = useState('actions')
-  const [sideOpen, setSideOpen] = useState(() => window.innerWidth >= 1080)
+  const [sideChoice, setSideOpen] = useState(null)
+  const sideOpen = sideChoice ?? width >= 980
   const [rightWidth, setRightWidth] = useState(() => { try { return Number(localStorage.getItem('mw.rightWidth')) || 360 } catch { return 360 } })
   const [drag, setDrag] = useState(null)
   const [focusMode, setFocusMode] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [previewVersion, setPreviewVersion] = useState(null)
   useEffect(() => { try { localStorage.setItem('mw.rightWidth', String(rightWidth)) } catch {} }, [rightWidth])
-  useEffect(() => {
-    // Narrow windows collapse the side panel so the record editor keeps room.
-    // The user can still reopen it manually from the toolbar.
-    if (viewportWidth < 1080) setSideOpen(false)
-  }, [viewportWidth])
+  useEffect(() => { if (narrow) setSideOpen(null) }, [narrow])
   useEffect(() => {
     if (!drag) return
     const move = event => {
@@ -305,10 +342,10 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
   }, [drag])
   useEffect(() => {
     if (!focusMode) return
-    const onKey = e => { if (e.key === 'Escape') setFocusMode(false) }
+    const onKey = e => { if (e.key === 'Escape' && !e.isComposing && !historyOpen) setFocusMode(false) }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [focusMode])
+  }, [focusMode, historyOpen])
 
   function annotate(type, selection) {
     const quote = String(selection.quote || '')
@@ -322,9 +359,9 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
       let followUps = [...m.followUps]
       if (type === 'action') {
         actionItems.push({ id: uid('action'), desc: quote.replace(/\s+/g, ' ').trim(), plan: '', standard: '', deadline: '', owner: '', department: '', sourceAnnotationId: ann.id, sourceQuote: quote, order: actionItems.length, createdAt: now, updatedAt: now })
-        message = '已加入行动事项，请在右侧补充六个字段。'
+        message = '已加入行动事项，可在事项面板补充详情。'
       } else if (type === 'followup') {
-        followUps.push({ id: uid('followup'), title: quote.replace(/\s+/g, ' ').trim().slice(0, 120), detail: quote, categoryId: normalizeAnnCategory(quote, workspace.categories), meetingId: m.id, sourceAnnotationId: ann.id, sourceQuote: quote, remindAt: '', completed: false, createdAt: now, completedAt: null, result: '', dshScheduleId: null })
+        followUps.push({ id: uid('followup'), title: quote.trim(), meetingId: m.id, sourceAnnotationId: ann.id, completed: false })
         message = '已加入个人跟进事项，不会进入正式纪要或 Word。'
       } else message = `已标记为${ANN_META[type].label}。`
       return { ...m, annotations, actionItems, followUps }
@@ -332,7 +369,7 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
     if (type === 'action') setSideTab('actions')
     if (type === 'followup') setSideTab('followups')
     if (type === 'highlight') setSideTab('annotations')
-    setSideOpen(true)
+    if (!focusMode && !narrow) setSideOpen(true)
     notify?.(message)
   }
 
@@ -340,6 +377,8 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
     const el = editorRef.current
     const found = locateTextQuote(el, quote, hint || 0)
     if (!found) { notify?.('未在当前原文中定位到这段文字，可能已被修改或删除。关联事项仍然保留。'); return }
+    if (narrow) setSideOpen(false)
+    el.focus()
     const sel = window.getSelection()
     sel.removeAllRanges()
     sel.addRange(found.range)
@@ -373,63 +412,37 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
     notify?.('已恢复历史版本，当前记录也已保留为历史版本。')
   }
 
-  function addBlankFollowUp() {
-    const now = nowIso()
-    updateMeeting(m => ({ ...m, followUps: [...m.followUps, {
-      id: uid('followup'), title: '', detail: '', categoryId: 'cat-other', meetingId: m.id, sourceAnnotationId: null,
-      sourceQuote: '', remindAt: '', completed: false, createdAt: now, completedAt: null, result: '', dshScheduleId: null,
-    }] }))
-    setSideTab('followups'); setSideOpen(true)
-  }
-  function updateFollowUp(id, patch) { updateMeeting(m => ({ ...m, followUps: m.followUps.map(f => f.id === id ? { ...f, ...patch } : f) })) }
-  function deleteFollowUp(id) { if (!window.confirm('删除这条个人跟进事项？')) return; updateMeeting(m => ({ ...m, followUps: m.followUps.filter(f => f.id !== id) })) }
-
   const charCount = (meeting.record.plainText || '').length
   const saveMeta = saveState === 'saving' ? '正在保存…' : saveState === 'error' ? '保存失败，点击重试' : (lastSavedAt ? `已保存 ${fmtDateTime(lastSavedAt).slice(11)}` : '已保存')
 
-  const center = D({ key: 'center', className: 'mw-center' }, [
-    D({ key: 'bar', className: 'mw-row mw-row-wrap', style: { padding: '5px 10px', borderBottom: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-1)' } }, [
-      h(Button, { key: 'r', size: 'sm', tone: 'ghost', onClick: () => setSideOpen(v => !v), title: '显示/隐藏右侧事项面板' }, sideOpen ? '收起事项面板' : '事项面板'),
-      h('span', { key: 'sp', className: 'mw-grow' }),
-      h('span', { key: 'cc', className: 'mw-xs mw-muted' }, `${charCount} 字`),
-      h(Button, { key: 'hist', size: 'sm', tone: 'ghost', onClick: () => setHistoryOpen(true) }, [h(Icon, { key: 'i', name: 'clock', size: 13 }), '历史版本']),
-      h(Button, { key: 'min', size: 'sm', tone: 'ghost', onClick: () => onSwitchTab && onSwitchTab('minutes') }, [h(Icon, { key: 'i', name: 'sparkles', size: 13 }), '整理正式纪要']),
-      h(Button, { key: 'foc', size: 'sm', onClick: () => setFocusMode(true), title: '隐藏周边内容，只保留记录编辑区' }, [h(Icon, { key: 'i', name: 'eye', size: 13 }), '专注记录']),
-    ]),
-    h('div', { key: 'rh', className: 'mw-row mw-xs mw-muted', style: { padding: '4px 14px', borderBottom: '1px solid var(--dsw-alias-border-l1)' } }, [
-      h('span', { key: 'hint' }, '快捷键：Alt/Option + 1 行动 · 2 跟进 · 3 重点'),
-    ]),
-    h(RichEditor, { key: 'editor', meeting, updateMeeting, editorRef, annotations: meeting.annotations, onAnnotate: annotate, notify }),
-  ])
-
-  const side = sideOpen ? [
-    D({ key: 'resz', className: `mw-resizer ${drag?.side === 'right' ? 'mw-dragging' : ''}`, style: { width: 4 }, onPointerDown: e => { e.preventDefault(); setDrag({ side: 'right', startX: e.clientX, startWidth: rightWidth }) } }),
-    D({ key: 'side', className: 'mw-side', style: { width: rightWidth } }, [
+  const tools = h(Fragment, null,
+    h(IconButton, { icon: 'clock', title: '历史版本', onClick: () => setHistoryOpen(true) }),
+    !focusMode && h(IconButton, { icon: 'expand', title: '专注记录', onClick: () => setFocusMode(true) }),
+    !focusMode && Btn({ type: 'button', className: 'mw-toolbtn', 'aria-pressed': sideOpen,
+      onClick: () => setSideOpen(!sideOpen), title: '事项面板' }, h(Icon, { name: 'panel' }), '事项'))
+  const footer = D({ className: 'mw-editor-footer' },
+    Span(null, charCount + ' 字'), Span({ className: 'mw-shortcuts' }, 'Alt / ⌥ + 1 行动 · 2 跟进 · 3 重点'),
+    Span({ className: 'mw-grow' }),
+    h(Button, { size: 'sm', tone: 'ghost', onClick: () => onSwitchTab('minutes') }, '整理纪要', h(Icon, { name: 'chevronRight' })))
+  const center = D({ key: 'center', className: 'mw-center' },
+    h(RichEditor, { meeting, updateMeeting, editorRef, annotations: meeting.annotations, onAnnotate: annotate, notify, tools, footer }))
+  const panelWidth = narrow ? Math.min(width, 380) : Math.max(260, Math.min(rightWidth, width - 500))
+  const side = sideOpen && !focusMode ? [
+    narrow ? Btn({ key: 'mask', className: 'mw-drawer-mask', 'aria-label': '关闭事项面板', onClick: () => setSideOpen(false) }) :
+    D({ key: 'resz', className: `mw-resizer ${drag?.side === 'right' ? 'mw-dragging' : ''}`, style: { width: 4 }, onPointerDown: e => { e.preventDefault(); setDrag({ side: 'right', startX: e.clientX, startWidth: panelWidth }) } }),
+    D({ key: 'side', className: 'mw-side', style: { width: panelWidth } }, [
       D({ key: 'head', className: 'mw-side-head' }, [
         D({ key: 'tabs', className: 'mw-side-tabs' }, [
           ['actions', `行动事项 ${meeting.actionItems.length}`], ['followups', `需跟进 ${meeting.followUps.filter(f => !f.completed).length}`], ['annotations', `标注 ${meeting.annotations.length}`],
-        ].map(([id, label]) => h('button', { key: id, type: 'button', className: `mw-side-tab ${sideTab === id ? 'mw-on' : ''}`, onClick: () => setSideTab(id) }, label))),
+        ].map(([id, label]) => h('button', { key: id, type: 'button', 'aria-pressed': sideTab === id, className: `mw-side-tab ${sideTab === id ? 'mw-on' : ''}`, onClick: () => setSideTab(id) }, label))),
         h(IconButton, { key: 'x', icon: 'close', title: '收起事项面板', onClick: () => setSideOpen(false) }),
       ]),
       D({ key: 'scroll', className: 'mw-side-scroll' }, [
-        sideTab === 'actions' ? h(ActionItemsEditor, { meeting, updateMeeting, workspace, compact: true, onLocate: locateQuote, notify, onFlush }) : null,
-        sideTab === 'followups' ? D({ key: 'fl' }, [
-          (meeting.followUps || []).length ? meeting.followUps.map(f => D({ key: f.id, className: 'mw-item-card' }, [
-            D({ key: 'h', className: 'mw-row', style: { marginBottom: 5 } }, [
-              h('input', { key: 'c', type: 'checkbox', checked: f.completed, title: '标记完成', onChange: e => updateFollowUp(f.id, { completed: e.target.checked, completedAt: e.target.checked ? nowIso() : null }) }),
-              h('span', { key: 'l', className: 'mw-xs mw-muted' }, f.completed ? '已完成' : '待处理'),
-              h('span', { key: 'sp', className: 'mw-grow' }),
-              h(IconButton, { key: 'x', icon: 'trash', title: '删除跟进事项', onClick: () => deleteFollowUp(f.id) }),
-            ]),
-            h(FollowUpFields, { key: 'fields', follow: f, categories: workspace.categories, onChange: patch => updateFollowUp(f.id, patch), compact: true }),
-            f.sourceQuote ? h('div', { key: 'q', className: 'mw-quote' }, [f.sourceQuote, h('button', { key: 'l', type: 'button', className: 'mw-btn mw-btn-ghost mw-btn-sm', onClick: () => locateQuote(f.sourceQuote, 0) }, '定位原文')]) : null,
-            f.completed ? h('div', { key: 'done', className: 'mw-xs mw-muted', style: { marginTop: 4 } }, `已完成 ${fmtDateTime(f.completedAt)}`) : null,
-          ])) : h(EmptyState, { title: '尚无个人跟进事项' }, '选中记录中的一段话后点“需跟进事项”。它们独立管理，不会进入正式纪要。'),
-        ]) : null,
+        sideTab === 'actions' ? h(ActionItemsEditor, { meeting, updateMeeting, workspace, onLocate: locateQuote, notify, onFlush }) : null,
+        sideTab === 'followups' ? h(MeetingFollowUpsTab, { key: 'fl', meeting, updateMeeting, compact: true }) : null,
         sideTab === 'annotations' ? h(AnnotationsPanel, { meeting, updateMeeting, onLocate: locateQuote, notify }) : null,
       ]),
       D({ key: 'foot', className: 'mw-side-foot' }, [
-        sideTab === 'followups' ? h(Button, { key: 'add', size: 'sm', onClick: addBlankFollowUp }, '+ 手动新增跟进') : null,
         sideTab === 'actions' ? h('span', { key: 'h', className: 'mw-xs mw-muted' }, '行动事项只用于正式纪要，不设进度或完成状态。') : null,
         h('span', { key: 'sp', className: 'mw-grow' }),
         sideTab !== 'annotations' ? h(Button, { key: 'all', size: 'sm', tone: 'ghost', onClick: () => onSwitchTab && onSwitchTab(sideTab === 'followups' ? 'followups' : 'actions') }, '展开全部') : null,
@@ -437,7 +450,7 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
     ]),
   ] : []
 
-  const gridCols = sideOpen ? `minmax(0, 1fr) 4px ${rightWidth}px` : 'minmax(0, 1fr)'
+  const gridCols = sideOpen && !focusMode && !narrow ? `minmax(0, 1fr) 4px ${panelWidth}px` : 'minmax(0, 1fr)'
 
   const historyModal = historyOpen ? h(Modal, {
     title: '会议记录历史版本', width: 880, onClose: () => { setHistoryOpen(false); setPreviewVersion(null) },
@@ -456,27 +469,20 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
     ]),
   ]) : null
 
-  if (focusMode) {
-    return D({ className: 'mw-focus-root' }, [
-      D({ key: 'fh', className: 'mw-row', style: { padding: '8px 14px', borderBottom: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-1)' } }, [
+  return D({ ref: shell, className: focusMode ? 'mw-focus-root' : 'mw-record-shell' }, [
+      focusMode && D({ key: 'fh', className: 'mw-row mw-focus-head', style: { padding: '8px 14px', borderBottom: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-1)' } }, [
         h('strong', { key: 't' }, meeting.title || '会议记录'),
         h('span', { key: 's', className: 'mw-xs mw-muted' }, `${fmtDateCN(meeting.date, true)} · ${fmtTimeLabel(meeting)}`),
         h('span', { key: 'sp', className: 'mw-grow' }),
         h('span', { key: 'sv', className: `mw-save-state ${saveState === 'error' ? 'error' : saveState === 'saving' ? 'saving' : ''}` }, [h('span', { key: 'd', className: 'mw-save-dot' }), saveMeta]),
         h(Button, { key: 'exit', size: 'sm', onClick: () => setFocusMode(false), title: '退出专注记录模式（Esc）' }, '退出专注记录'),
       ]),
-      saveState === 'error' ? h(Notice, { key: 'ferr', tone: 'error', style: { margin: '8px 14px 0', flex: '0 0 auto' } }, [
+      focusMode && saveState === 'error' ? h(Notice, { key: 'ferr', tone: 'error', style: { margin: '8px 14px 0', flex: '0 0 auto' } }, [
         h('div', { key: 'm' }, saveError || '保存失败，内容仍在本机草稿中。'),
         D({ key: 'b', className: 'mw-row', style: { marginTop: 5 } }, [
           h(Button, { key: 'retry', size: 'sm', tone: 'primary', onClick: onSaveNow }, '重试保存'),
         ]),
       ]) : null,
-      h('div', { key: 'body', style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, center),
-      historyModal,
-    ])
-  }
-
-  return D({ className: 'mw-record-shell' }, [
     D({ key: 'body', className: 'mw-record-body', style: { gridTemplateColumns: gridCols } }, [center, ...side]),
     historyModal,
   ])

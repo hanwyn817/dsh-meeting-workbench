@@ -5,13 +5,12 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { containsPersonal } from './privacy.js'
 import { StoreError } from './store.js'
-import { AiError, listModels, prepareMeetingSource, generateMinutes, extractActionCandidates, suggestFollowUp, rewriteText } from './ai.js'
+import { AiError, listModels, prepareMeetingSource, generateMinutes, extractActionCandidates, rewriteText } from './ai.js'
 import {
   CalendarError, publicCoremailConfig, credentialStatus, readCoremailSecret, saveCoremailSecret,
   clearCoremailSecret, testCoremailConnection, fetchCoremailEvents,
 } from './calendar.js'
-import { parseIcs } from './ics.js'
-import { previewOccurrences, commitOccurrences } from './calendar.js'
+import { parseCheckedCalendar, previewOccurrences, commitOccurrences } from './calendar.js'
 import { dateInTimeZone, uniqueStrings } from './text.js'
 import { nowIso, DEFAULT_AI_PROMPT, DEFAULT_AI_STYLE } from './defaults.js'
 
@@ -65,14 +64,6 @@ function errorStatus(code) {
 
 function getService(ctx, name) {
   try { return ctx.get ? ctx.get(name) : ctx[name] } catch { return undefined }
-}
-
-function localDateTimeToDate(text) {
-  const value = asString(text).trim()
-  if (!value) return null
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return new Date(`${value}:00+08:00`)
-  const parsed = new Date(value)
-  return Number.isNaN(parsed.getTime()) ? null : parsed
 }
 
 async function openPath(ctx, filePath, reveal) {
@@ -181,35 +172,6 @@ export function createApiHandler(store, ctx) {
     await store.saveWorkspace({ settings })
   }
 
-  async function scheduleFollowUpReminder(params) {
-    const schedule = getService(ctx, 'schedule')
-    if (!schedule?.create) throw new ApiError('schedule_unavailable', 'DSH 定时提醒服务当前不可用。你仍可使用本待跟进的提醒时间在清单中查看到期事项。')
-    const found = store.allFollowUps().find(f => f.id === params.id)
-    if (!found) throw new ApiError('not_found', '跟进事项不存在')
-    if (found.completed) throw new ApiError('invalid', '已完成的跟进事项不能创建提醒。')
-    if (found.dshScheduleId) throw new ApiError('already_scheduled', '这条跟进事项已经创建过 DSH 定时提醒。')
-    const at = localDateTimeToDate(found.remindAt)
-    if (!at) throw new ApiError('remind_time_missing', '请先设置提醒时间，再同步到 DSH 定时提醒。')
-    if (at.getTime() <= Date.now()) throw new ApiError('remind_time_past', '提醒时间必须在未来，请先修改提醒时间。')
-    let entry
-    try {
-      entry = await schedule.create({
-        title: `跟进提醒：${String(found.title || '会议工作台事项').slice(0, 80)}`.slice(0, 120),
-        prompt: `这是会议工作台里的个人跟进提醒。请提醒我处理后查看「会议工作台 → 我的跟进」：${found.title}`,
-        timing: { kind: 'at', at: at.toISOString() },
-        target: { kind: 'new_once' },
-      })
-    } catch (error) {
-      throw new ApiError('schedule_failed', `创建 DSH 定时提醒失败：${error instanceof Error ? error.message : String(error)}`)
-    }
-    const scheduleId = entry?.id || entry?.record?.id || entry?.scheduleId
-    if (!scheduleId) throw new ApiError('schedule_failed', 'DSH 定时提醒服务未返回任务编号。')
-    const patched = await store.patchFollowUp({
-      id: found.id, meetingId: found.meetingId, patch: { dshScheduleId: String(scheduleId) },
-    })
-    return { ...patched, scheduleId: String(scheduleId) }
-  }
-
   async function dispatch(method, params) {
     switch (method) {
       case 'bootstrap':
@@ -279,9 +241,8 @@ export function createApiHandler(store, ctx) {
         if (!/BEGIN:VCALENDAR/i.test(text) || !/BEGIN:VEVENT/i.test(text)) throw new CalendarError('invalid_ics', '所选文件不是包含 VEVENT 的 ICS 日历。')
         const from = asString(params.from) || dateInTimeZone()
         const to = asString(params.to) || (() => { const d = new Date(`${from}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + 90); return d.toISOString().slice(0, 10) })()
-        let occurrences
-        try { occurrences = parseIcs(text, { from, to }) } catch (error) { throw new CalendarError('parse_failed', `ICS 文件无法解析：${error instanceof Error ? error.message : String(error)}`) }
-        return { occurrences: previewOccurrences(store, occurrences), range: { from, to }, fileName: asString(params.fileName) }
+        const { occurrences, validation } = parseCheckedCalendar(text, from, to, { file: true })
+        return { occurrences: previewOccurrences(store, occurrences), validation, range: { from, to }, fileName: asString(params.fileName) }
       }
       case 'import.commit': {
         if (!Array.isArray(params.occurrences)) throw new ApiError('invalid', '没有可导入的日历行程。')
@@ -291,20 +252,8 @@ export function createApiHandler(store, ctx) {
       }
       case 'followup.patch': {
         const result = await store.patchFollowUp(params)
-        if (params.patch?.completed === true && result.followUp.dshScheduleId) {
-          try {
-            const schedule = getService(ctx, 'schedule')
-            await schedule?.edit?.({ id: result.followUp.dshScheduleId, action: 'delete' })
-            if (schedule?.edit) {
-              const clean = await store.patchFollowUp({ id: result.followUp.id, meetingId: result.followUp.meetingId, patch: { dshScheduleId: null } })
-              return { ...clean, followUps: store.allFollowUps() }
-            }
-          } catch {}
-        }
         return { ...result, followUps: store.allFollowUps() }
       }
-      case 'followup.schedule':
-        return { ...(await scheduleFollowUpReminder(params)), followUps: store.allFollowUps() }
       case 'ai.minutes': {
         const meeting = store.getMeeting(params.id)
         if (params.expectedRevision !== undefined && meeting.revision !== Number(params.expectedRevision))
@@ -327,9 +276,6 @@ export function createApiHandler(store, ctx) {
       case 'ai.extract-actions': {
         const meeting = store.getMeeting(params.id)
         return extractActionCandidates(ctx, store.workspace, meeting)
-      }
-      case 'ai.suggest-followup': {
-        return suggestFollowUp(ctx, store.workspace, params)
       }
       case 'ai.rewrite': {
         const meeting = store.getMeeting(params.id)

@@ -65,6 +65,7 @@ function MeetingWorkbenchApp() {
   const [dataDir, setDataDir] = useState('')
   const [loadWarnings, setLoadWarnings] = useState([])
   const [today, setToday] = useState(localDateStr())
+  const [calendarDay, setCalendarDay] = useState(() => localDateStr())
   const [view, setView] = useState({ page: 'home' })
   const [active, setActive] = useState(null)
   const [meetingLoading, setMeetingLoading] = useState(false)
@@ -76,6 +77,11 @@ function MeetingWorkbenchApp() {
   const [createSeed, setCreateSeed] = useState(null)
 
   const viewRef = useRef(view)
+  const settingsLeave = useRef('')
+  function canLeaveSettings() {
+    if (settingsLeave.current === 'busy') { notify('请等待当前设置操作完成。'); return false }
+    return !settingsLeave.current || window.confirm('设置中有未保存的修改。放弃修改并离开？')
+  }
   const workspaceRef = useRef(workspace)
   const activeRef = useRef(active)
   const dirtyRef = useRef(false)
@@ -89,7 +95,7 @@ function MeetingWorkbenchApp() {
   const initializedViewRef = useRef(false)
   const followupPendingRef = useRef(new Map())
   const followupTimersRef = useRef(new Map())
-  const followupFlushRef = useRef(null)
+  const followupWrites = useRef(new Map())
   viewRef.current = view
   workspaceRef.current = workspace
   activeRef.current = active
@@ -275,8 +281,12 @@ function MeetingWorkbenchApp() {
     return res.workspace
   }, [])
 
+  function calendarOrigin() {
+    const current = viewRef.current
+    return current.page === 'calendar' || (current.page === 'meeting' && current.fromCalendar)
+  }
   async function openMeeting(id, tab, options = {}) {
-    if (followupPendingRef.current.size) {
+    if (followupPendingRef.current.size || followupWrites.current.size) {
       try { await flushFollowupEdits() } catch {return false}
     }
     if (viewRef.current.page === 'meeting' && activeRef.current?.id === id && !options.force) {
@@ -303,7 +313,7 @@ function MeetingWorkbenchApp() {
       saveBlockedRef.current = false
       setSaveState('saved'); setLastSavedAt(meeting.updatedAt)
       const defaultTab = tab || (meeting.minutes?.data ? 'minutes' : (meeting.record?.plainText ? 'record' : (meeting.status === 'recording' || meeting.status === 'to-organize' ? 'record' : 'info')))
-      setView({ page: 'meeting', id, tab: defaultTab })
+      setView({ page: 'meeting', id, tab: defaultTab, fromCalendar: calendarOrigin() })
       const local = readRecoveryDraft(id)
       if (local && local.meeting && recoveryComparable(local.meeting) !== recoveryComparable(meeting)) {
         setRecovery({ id, savedAt: local.savedAt, meeting: local.meeting })
@@ -313,13 +323,15 @@ function MeetingWorkbenchApp() {
     } catch (error) {
       setMeetingLoading(false)
       notify(`打开会议失败：${errorMessage(error)}`)
-      setView({ page: 'meetings' })
+      setView({ page: calendarOrigin() ? 'calendar' : 'meetings' })
       return false
     }
   }
 
   async function navigate(page, payload = {}) {
-    if (followupPendingRef.current.size) {
+    if (viewRef.current.page === 'settings' && page === 'settings' && !payload.section) return
+    if (page !== 'record-quick' && !canLeaveSettings()) return
+    if (followupPendingRef.current.size || followupWrites.current.size) {
       try {await flushFollowupEdits()} catch {return}
     }
     if (page === 'record-quick') {
@@ -376,6 +388,7 @@ function MeetingWorkbenchApp() {
   useEffect(() => { if (!loadingBoot && workspace) saveNavigation(view) }, [view, loadingBoot, workspace])
   useEffect(() => {
     const unload = event => {
+      if (settingsLeave.current) { event.preventDefault(); event.returnValue = '' }
       if (dirtyRef.current) {
         writeRecoveryDraft(activeRef.current)
         event.preventDefault(); event.returnValue = ''
@@ -391,6 +404,7 @@ function MeetingWorkbenchApp() {
 
   function handleNewMeeting(seed = {}) { setCreateSeed(seed) }
   async function createMeeting(fields, mode) {
+    if (!canLeaveSettings()) throw new Error('已取消新建会议。')
     await flushActive()
     const res = await mwApi('meeting.create', { meeting: fields })
     upsertSummary(res.summary)
@@ -400,7 +414,9 @@ function MeetingWorkbenchApp() {
     dirtyRef.current = false; saveBlockedRef.current = false
     setSaveState('saved'); setSaveError(''); setLastSavedAt(res.meeting.updatedAt)
     setRecovery(null); clearRecoveryDraft(res.meeting.id)
-    setView({ page: 'meeting', id: res.meeting.id, tab: mode === 'record' ? 'record' : 'info' })
+    const fromCalendar = calendarOrigin()
+    if (fromCalendar && res.meeting.date) setCalendarDay(res.meeting.date)
+    setView({ page: 'meeting', id: res.meeting.id, fromCalendar, tab: mode === 'record' ? 'record' : 'info' })
     setCreateSeed(null)
     notify?.(mode === 'record' ? '会议已创建，可以直接开始记录。' : '会议已创建，可以在“会议信息”中继续完善或直接进入会议记录。')
   }
@@ -439,69 +455,52 @@ function MeetingWorkbenchApp() {
   function patchFollowupOptimistic(id, meetingId, patch, immediate = false) {
     setFollowUps(prev => prev.map(f => f.id === id ? {
       ...f, ...patch,
-      ...('completed' in patch ? { completed: patch.completed === true, completedAt: patch.completed === true ? (f.completedAt || nowIso()) : null } : {}),
     } : f))
     const old = followupPendingRef.current.get(id) || {}
     followupPendingRef.current.set(id, { ...old, ...patch })
-    const send = async () => {
-      const payload = followupPendingRef.current.get(id)
-      followupPendingRef.current.delete(id)
-      if (!payload) return
-      try {
-        const res = await mwApi('followup.patch', { id, meetingId, patch: payload })
-        if (!followupPendingRef.current.has(id)) setFollowUps(prev => prev.map(f => f.id===id ? (res.followUps?.find(x=>x.id===id) || f) : f))
-      } catch (error) {
-        notify(`保存跟进事项失败：${errorMessage(error)}`, 'error')
-        try { await refreshDataStable() } catch {}
-      }
-    }
     clearTimeout(followupTimersRef.current.get(id))
-    if (immediate || 'completed' in patch || 'dshScheduleId' in patch) {
+    const send = () => {
       followupTimersRef.current.delete(id)
-      void send()
-    } else {
-      followupTimersRef.current.set(id, setTimeout(() => { followupTimersRef.current.delete(id); void send() }, 500))
+      void saveFollowup(id, meetingId).catch(() => {})
     }
+    if (immediate || 'completed' in patch) send()
+    else followupTimersRef.current.set(id, setTimeout(send, 500))
   }
-  const patchFollowupStable = useCallback((id, meetingId, patch, immediate = false) => patchFollowupOptimistic(id, meetingId, patch, immediate), [])
+  // Serialize edits to each item before opening its source meeting.
+  const saveFollowup = useCallback(async (id, meetingId) => {
+    const writes = followupWrites.current
+    const pending = followupPendingRef.current
+    while (writes.has(id)) await writes.get(id)
+    const patch = pending.get(id)
+    if (!patch) return
+    pending.delete(id)
+    const write = mwApi('followup.patch', { id, meetingId, patch }).then(res => {
+      if (res.meeting) upsertSummary(res.meeting)
+      const saved = res.followUp || res.followUps?.find(x => x.id === id)
+      if (saved) setFollowUps(prev => prev.map(f => f.id === id ? { ...saved, ...pending.get(id) } : f))
+    }).catch(error => {
+      pending.set(id, { ...patch, ...pending.get(id) })
+      notify('跟进事项尚未保存，修改后或离开页面时将重试。' + errorMessage(error), 'error')
+      throw error
+    }).finally(() => writes.delete(id))
+    writes.set(id, write)
+    await write
+  }, [notify])
+  const patchFollowupStable = useCallback((id, meetingId, patch, immediate = false) => patchFollowupOptimistic(id, meetingId, patch, immediate), [saveFollowup])
   const flushFollowupEdits = useCallback(async () => {
-    for (const [id, timer] of followupTimersRef.current) { clearTimeout(timer); followupTimersRef.current.delete(id) }
-    for (const [id, payload] of followupPendingRef.current) {
-      followupPendingRef.current.delete(id)
+    for (const timer of followupTimersRef.current.values()) clearTimeout(timer)
+    followupTimersRef.current.clear()
+    const ids = new Set([...followupPendingRef.current.keys(), ...followupWrites.current.keys()])
+    await Promise.all([...ids].map(id => {
       const found = followUps.find(f => f.id === id)
-      if (found) { try { await mwApi('followup.patch', { id, meetingId: found.meetingId, patch: payload }) } catch (err) {
-        followupPendingRef.current.set(id,{...payload,...followupPendingRef.current.get(id)})
-        notify('跟进事项尚未保存，请重试。','error')
-        throw err
-      } }
-    }
-  }, [followUps])
+      if (found) return saveFollowup(id, found.meetingId)
+    }))
+  }, [followUps, saveFollowup])
   useEffect(() => () => { for (const timer of followupTimersRef.current.values()) clearTimeout(timer) }, [])
 
   async function completeFollowupFromHome(f) {
     patchFollowupOptimistic(f.id, f.meetingId, { completed: true }, true)
   }
-  async function scheduleReminder(f) {
-    await flushFollowupEdits()
-    const res = await mwApi('followup.schedule', { id: f.id, meetingId: f.meetingId })
-    if (res.followUps) setFollowUps(res.followUps)
-    return res
-  }
-  async function createMeetingFromFollowup(f) {
-    await flushFollowupEdits()
-    const date = f.remindAt && /^\d{4}-\d{2}-\d{2}/.test(f.remindAt) ? f.remindAt.slice(0, 10) : localDateStr()
-    const res = await mwApi('meeting.create', { meeting: {
-      title: f.title || '会议草稿', date, startTime: '', endTime: '', theme: '',
-      remarks: `由个人跟进事项创建：${f.title || ''}`, status: 'upcoming',
-    } })
-    upsertSummary(res.summary)
-    if (res.followUps) setFollowUps(res.followUps)
-    activeRef.current = res.meeting; setActive(res.meeting)
-    dirtyRef.current = false; setSaveState('saved'); setSaveError(''); setLastSavedAt(res.meeting.updatedAt)
-    setView({ page: 'meeting', id: res.meeting.id, tab: 'info' })
-    notify('已从“会议安排”类跟进事项创建会议草稿，请在会议信息中补充日期、时间和参会人员。')
-  }
-
   function restoreRecovery() {
     if (!recovery?.meeting) return
     const current = activeRef.current
@@ -513,6 +512,7 @@ function MeetingWorkbenchApp() {
       restored.minutes.finalizedAt = null
       if (restored.status==='finalized') restored.status='draft'
     }
+    restored.followUps = (restored.followUps || []).map(f => simpleFollowUp(f, current.id))
     restored.id = current.id
     restored.revision = current.revision
     activeRef.current = restored
@@ -546,7 +546,7 @@ function MeetingWorkbenchApp() {
     ])
   }
 
-  const activePageNav = view.page === 'meeting' ? 'meetings' : view.page
+  const activePageNav = view.page === 'meeting' ? (view.fromCalendar ? 'calendar' : 'meetings') : view.page
   const navItems = [
     { id: 'home', label: '首页', page: 'home', icon: 'home' },
     { id: 'meetings', label: '会议管理', page: 'meetings', icon: 'list' },
@@ -564,7 +564,7 @@ function MeetingWorkbenchApp() {
     else content = h(MeetingDetail, {
       key: active.id, meeting: active, workspace, meetings, tab: view.tab || 'info',
       onSetTab: tab => setView(v => ({ ...v, tab })), updateMeeting: mutateActive, onOpenMeeting: openMeeting,
-      onBack: () => { void navigate('meetings') }, onSaveNow: () => { saveBlockedRef.current = false; void saveNow() }, onFlush: flushActive,
+      fromCalendar: view.fromCalendar, onBack: () => { void navigate(view.fromCalendar ? 'calendar' : 'meetings') }, onSaveNow: () => { saveBlockedRef.current = false; void saveNow() }, onFlush: flushActive,
       saveState, lastSavedAt, saveError, onReloadActive: reloadActiveFromServer,
       recovery, onRestoreRecovery: restoreRecovery, onDiscardRecovery: discardRecovery,
       onApplySaved: adoptServerMeeting, notify, onGo: (page, payload) => void navigate(page, payload),
@@ -573,28 +573,28 @@ function MeetingWorkbenchApp() {
   } else if (view.page === 'meetings') {
     content = h(MeetingsView, { key: 'meetings', meetings, onOpenMeeting: openMeeting, onDuplicate: duplicateMeeting, onDelete: deleteMeeting, onRestore: restoreMeeting, onArchive: toggleArchive, onNewMeeting: () => handleNewMeeting({}), onGo: (page, payload) => void navigate(page, payload), notify })
   } else if (view.page === 'calendar') {
-    content = h(CalendarView, { key: 'calendar', meetings, onOpenMeeting: openMeeting })
+    content = h(CalendarView, { key: 'calendar', meetings, selectedDay: calendarDay, onSelectDay: setCalendarDay, onOpenMeeting: openMeeting, onNewMeeting: date => handleNewMeeting({ initial: { date } }) })
   } else if (view.page === 'import') {
-    content = h(ImportView, { key: `import-${view.nonce || 0}`, workspace, coremail, meetings, notify, onRefresh: refreshDataStable, onRefreshSummaries: refreshDataStable, onOpenMeeting: openMeeting, onGo: (page, payload) => void navigate(page, payload), initialIcs: view.initialIcs })
+    content = h(ImportView, { key: `import-${view.nonce || 0}`, coremail, onRefreshSummaries: refreshDataStable, onOpenMeeting: openMeeting, onGo: (page, payload) => void navigate(page, payload), initialIcs: view.initialIcs })
   } else if (view.page === 'followups') {
-    content = h(FollowupsView, { key: 'followups', followUps, workspace, onOpenMeeting: openMeeting, onPatch: patchFollowupStable, onCreateMeetingFromFollowup: createMeetingFromFollowup, onScheduleReminder: scheduleReminder, updateWorkspace, notify })
+    content = h(FollowupsView, { key: 'followups', followUps, onOpenMeeting: openMeeting, onPatch: patchFollowupStable })
   } else if (view.page === 'settings') {
-    content = h(SettingsView, { key: `settings-${view.section || ''}`, workspace, templates, models, coremail, defaults, dataDir, loadWarnings, updateWorkspace, refreshData: refreshDataStable, notify, initialSection: view.section })
+    content = h(SettingsView, { key: `settings-${view.section || ''}`, workspace, templates, models, coremail, defaults, dataDir, loadWarnings, updateWorkspace, refreshData: refreshDataStable, leaveRef: settingsLeave, initialSection: view.section })
   } else {
-    content = h(HomeView, { key: 'home', meetings, followUps, onOpenMeeting: openMeeting, onGo: (page, payload) => void navigate(page, payload), onNewMeeting: () => handleNewMeeting({}), onCompleteFollowUp: completeFollowupFromHome, today })
+    content = h(HomeView, { key: 'home', meetings, followUps, onOpenMeeting: openMeeting, onGo: (page, payload) => void navigate(page, payload), onNewMeeting: date => handleNewMeeting({ initial: { date } }), onCompleteFollowUp: completeFollowupFromHome, today })
   }
 
   return D({ className: 'mw-root' }, [
     h('style', { key: 'style' }, MW_STYLE),
     D({ key: 'topbar', className: 'mw-topbar' }, [
-      D({ key: 'brand', className: 'mw-brand' }, [h('span', { key: 'm', className: 'mw-brand-mark' }, h(SidebarPanelIcon, { size: 18 })), h('span', { key: 't' }, '会议工作台'), h('small', { key: 's' }, '记录优先 · 本地保存')]),
-      D({ key: 'nav', className: 'mw-nav', role: 'navigation', 'aria-label': '会议工作台导航' }, navItems.map(item => Btn({ key: item.id, type: 'button', className: `mw-navbtn ${activePageNav === item.id ? 'mw-active' : ''}`, onClick: () => void navigate(item.page) }, [h('span', { key: 'i', style: { marginRight: 4, verticalAlign: 'middle' } }, h(Icon, { name: item.icon, size: 13 })), item.label]))),
+      D({ key: 'brand', className: 'mw-brand' }, [h('span', { key: 'm', className: 'mw-brand-mark' }, h(SidebarPanelIcon, { size: 18 })), h('span', { key: 't' }, '会议工作台')]),
+      D({ key: 'nav', className: 'mw-nav', role: 'navigation', 'aria-label': '会议工作台导航' }, navItems.map(item => Btn({ key: item.id, type: 'button', 'aria-current': activePageNav === item.id ? 'page' : undefined, className: `mw-navbtn ${activePageNav === item.id ? 'mw-active' : ''}`, onClick: () => void navigate(item.page) }, [h('span', { key: 'i', style: { marginRight: 4, verticalAlign: 'middle' } }, h(Icon, { name: item.icon, size: 16 })), item.label]))),
       h('span', { key: 'sp', className: 'mw-topspacer' }),
-      h(Button, { key: 'new', tone: 'primary', onClick: () => handleNewMeeting({}) }, [h(Icon, { key: 'i', name: 'plus', size: 13 }), '新建会议']),
+      h(Button, { key: 'new', tone: 'primary', onClick: () => handleNewMeeting(view.page === 'calendar' ? { initial: { date: calendarDay } } : {}) }, [h(Icon, { key: 'i', name: 'plus', size: 13 }), '新建会议']),
     ]),
     D({ key: 'content', style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, content),
     h(Toast, { key: 'toast', value: toast, onClose: clearToast }),
-    createSeed ? h(CreateMeetingModal, { key: 'create-modal', onClose: handleCreateSeedClose, onCreate: createMeeting, initial: createSeed.initial || {}, notify }) : null,
+    createSeed ? h(CreateMeetingModal, { key: 'create-modal', onClose: handleCreateSeedClose, onCreate: createMeeting, quick: createSeed.quick, initial: createSeed.initial || {}, notify }) : null,
   ])
 }
 

@@ -2,19 +2,47 @@ function actionMissing(a) {
   return ACTION_FIELD_KEYS.filter(k => !String(a[k] || '').trim()).map(k => ACTION_FIELD_LABELS[k])
 }
 
-function ActionItemsEditor({ meeting, updateMeeting, workspace, compact = false, onLocate, notify, onFlush, readOnly = false }) {
+function ActionItemsEditor({ meeting, updateMeeting, workspace, standalone = false, onLocate, notify, onFlush, readOnly = false }) {
   const [extract, setExtract] = useState({ loading: false, result: null, candidates: [], error: '' })
   const [dragId, setDragId] = useState(null)
   const [dragOverId, setDragOverId] = useState(null)
   const items = [...(meeting.actionItems || [])].sort((a, b) => (a.order || 0) - (b.order || 0))
   const missingCount = items.filter(a => actionMissing(a).length).length
 
+  const [expanded, setExpanded] = useState(() => new Set(items.slice(0, 1).map(a => a.id)))
+  const root = useRef(null)
+  const focusField = useRef(null)
+  useLayoutEffect(() => {
+    if (!focusField.current) return
+    const { id, field } = focusField.current
+    const row = [...root.current.querySelectorAll('[data-action]')].find(el => el.dataset.action === id)
+    const input = row?.querySelector('[data-field="' + field + '"]')
+    input?.focus({ preventScroll: true })
+    input?.scrollIntoView({ block: 'center' })
+    focusField.current = null
+  })
+  function reveal(id, field) {
+    focusField.current = { id, field }
+    setExpanded(prev => new Set([...prev, id]))
+  }
+  function toggle(id) {
+    setExpanded(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+  const allOpen = items.every(a => expanded.has(a.id))
+  const firstGap = items.find(a => actionMissing(a).length)
   function updateOne(id, patch) {
     updateMeeting(m => ({ ...m, actionItems: m.actionItems.map(a => a.id === id ? { ...a, ...patch, updatedAt: nowIso() } : a) }))
   }
   function addBlank() {
+    const id = uid('action')
+    reveal(id, 'desc')
     updateMeeting(m => ({ ...m, actionItems: [...m.actionItems, {
-      id: uid('action'), desc: '', plan: '', standard: '', deadline: '', owner: '', department: '',
+      id, desc: '', plan: '', standard: '', deadline: '', owner: '', department: '',
       sourceAnnotationId: null, sourceQuote: '', order: m.actionItems.length, createdAt: nowIso(), updatedAt: nowIso(),
     }] }))
   }
@@ -78,6 +106,7 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, compact = false,
       return notify?.('已采用建议，手动填写的字段已保留。')
     }
     let added = 0
+    let firstId
     updateMeeting(m => {
       const list = [...m.actionItems]
       const existing = new Set(list.map(a => String(a.desc || '').replace(/\s+/g, '').toLowerCase()).filter(Boolean))
@@ -86,8 +115,10 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, compact = false,
         const norm = String(c.desc || '').replace(/\s+/g, '').toLowerCase()
         if (existing.has(norm)) continue
         existing.add(norm)
+        const id = uid('action')
+        firstId ||= id
         list.push({
-          id: uid('action'), desc: c.desc || '', plan: c.plan || '', standard: c.standard || '',
+          id, desc: c.desc || '', plan: c.plan || '', standard: c.standard || '',
           deadline: c.deadline || '', owner: c.owner || '', department: c.department || '',
           sourceAnnotationId: null, sourceQuote: c.sourceQuote || '', order: order++, createdAt: nowIso(), updatedAt: nowIso(),
         })
@@ -96,6 +127,7 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, compact = false,
       return { ...m, actionItems: list }
     })
     setExtract({ loading: false, result: null, candidates: [], error: '' })
+    if (firstId) reveal(firstId, 'desc')
     notify?.(`已加入 ${added} 条 AI 提取的行动事项。所有字段仍可继续修改。`)
   }
   const ExtractingModal = extract.result ? h(Modal, {
@@ -128,12 +160,20 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, compact = false,
     ]))) : h('div', { key: 'empty', className: 'mw-empty-inline' }, '没有发现需要新增的、与现有事项不重复的行动事项。'),
   ]) : null
 
-  return D({ className: 'mw-action-editor' }, [
-    D({ key: 'top', className: 'mw-row mw-row-wrap', style: { marginBottom: 6 } }, [
-      h('span', { key: 'c', className: 'mw-xs mw-muted' }, `${items.length} 条行动事项${missingCount ? ` · ${missingCount} 条有缺失字段` : ''}`),
-      h('span', { key: 'g', className: 'mw-grow' }),
-      !readOnly ? h(Button, { key: 'extract', size: 'sm', onClick: runExtract, busy: extract.loading, title: 'AI 只从正式记录中提取候选，不直接写入，须由你确认' }, [h(Icon, { key: 'i', name: 'sparkles', size: 12 }), extract.loading ? '识别中…' : 'AI 提取']) : null,
-      !readOnly ? h(Button, { key: 'add', size: 'sm', onClick: addBlank }, '+ 手动新增') : null,
+  return D({ ref: root, className: 'mw-action-editor' }, [
+    D({ key: 'top', className: 'mw-row mw-row-wrap mw-action-tools' }, [
+      Span({ key: 'c', className: 'mw-small mw-muted', role: 'status' },
+        standalone ? `共 ${items.length} 条 · ${items.length - missingCount} 条信息完整` : `${items.length} 条行动事项`),
+      standalone && firstGap && h(Button, { key: 'gap', size: 'sm', tone: 'ghost',
+        onClick: () => reveal(firstGap.id, ACTION_FIELD_KEYS.find(k => !String(firstGap[k] || '').trim())) },
+        h(Icon, { name: 'warning' }), `${missingCount} 条待补充`, h(Icon, { name: 'chevronRight', size: 13 })),
+      Span({ key: 'g', className: 'mw-grow' }),
+      standalone && items.length > 0 && h(Button, { key: 'toggle', size: 'sm', tone: 'ghost',
+        onClick: () => setExpanded(new Set(allOpen ? [] : items.map(a => a.id))) }, allOpen ? '全部收起' : '全部展开'),
+      !readOnly && h(Button, { key: 'extract', size: 'sm', onClick: () => runExtract(), busy: extract.loading,
+        title: '从会议记录提取候选，确认后添加' }, h(Icon, { name: 'sparkles' }), extract.loading ? '识别中…' : 'AI 提取'),
+      !readOnly && h(Button, { key: 'add', size: 'sm', tone: standalone ? 'primary' : '', onClick: addBlank },
+        h(Icon, { name: 'plus' }), standalone ? '新增事项' : '手动新增'),
     ]),
     extract.error ? h(Notice, { key: 'err', tone: 'error', style: { marginBottom: 6 } }, [
       D({ key: 'm' }, `AI 提取失败：${extract.error}`),
@@ -141,84 +181,49 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, compact = false,
     ]) : null,
     items.length ? items.map((a, i) => {
       const missing = actionMissing(a)
+      const open = !standalone || expanded.has(a.id)
+      const summary = [a.owner, a.department, a.deadline].filter(Boolean).join(' · ')
       return D({
-        key: a.id, className: `mw-item-card ${dragOverId === a.id ? 'mw-drop-target' : ''}`,
-        onDragOver: !readOnly ? e => { e.preventDefault(); setDragOverId(a.id) } : undefined,
-        onDragLeave: !readOnly ? () => setDragOverId(prev => prev === a.id ? null : prev) : undefined,
-        onDrop: !readOnly ? e => { e.preventDefault(); reorderByDrag(dragId, a.id); setDragId(null); setDragOverId(null) } : undefined,
+        key: a.id, 'data-action': a.id, className: `mw-item-card mw-action-entry ${dragOverId === a.id ? 'mw-drop-target' : ''}`,
+        onDragOver: dragId ? e => { e.preventDefault(); setDragOverId(a.id) } : undefined,
+        onDragLeave: () => setDragOverId(prev => prev === a.id ? null : prev),
+        onDrop: dragId ? e => { e.preventDefault(); reorderByDrag(dragId, a.id); setDragId(null); setDragOverId(null) } : undefined,
       }, [
-        D({ key: 'h', className: 'mw-item-head' }, [
-          !readOnly ? h('span', { key: 'dh', className: 'mw-drag-handle', draggable: true, title: '拖动调整顺序', onDragStart: e => { setDragId(a.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', a.id) }, onDragEnd: () => { setDragId(null); setDragOverId(null) } }, '⠿') : null,
-          h('span', { key: 'i', className: 'mw-item-index' }, String(i + 1)),
-          missing.length ? h(Badge, { key: 'm', tone: 'yellow' }, `缺：${missing.join('、')}`) : h(Badge, { key: 'm', tone: 'green' }, '六字段完整'),
-          h('span', { key: 'sp', className: 'mw-grow' }),
-          !readOnly && a.sourceQuote ? h(Button,{key:'structure',size:'sm',disabled:extract.loading,onClick:()=>runExtract(a)},'AI 整理此项') : null,
-          !readOnly ? h(IconButton, { key: 'up', icon: 'chevronLeft', size: 12, title: '上移', disabled: i === 0, onClick: () => move(i, -1) }) : null,
-          !readOnly ? h(IconButton, { key: 'dn', icon: 'chevronRight', size: 12, title: '下移', disabled: i === items.length - 1, onClick: () => move(i, 1) }) : null,
-          !readOnly ? h(IconButton, { key: 'del', icon: 'trash', size: 13, title: '删除行动事项', onClick: () => { if (window.confirm('删除这条行动事项？原始会议记录不会被删除。')) remove(a.id) } }) : null,
-        ]),
-        D({ key: 'fields', className: 'mw-action-fields' }, [
-          D({ key: 'top', className: 'mw-action-top-grid', style: { gridTemplateColumns: compact ? 'minmax(0, 1fr)' : 'minmax(0, .8fr) minmax(0, 1.4fr)' } }, [
-            h('label', { key: 'desc', className: 'mw-field' }, [
-              h('span', { key: 'l', className: 'mw-compact-label' }, `事项描述${missing.includes(ACTION_FIELD_LABELS.desc) ? ' · 待补' : ''}`),
-              h('input', { key: 'i', className: 'mw-input', value: a.desc || '', readOnly, onChange: e => updateOne(a.id, { desc: e.target.value }) }),
-            ]),
-            h('label', { key: 'plan', className: 'mw-field' }, [
-              h('span', { key: 'l', className: 'mw-compact-label' }, `行动计划${missing.includes(ACTION_FIELD_LABELS.plan) ? ' · 待补' : ''}`),
-              h('textarea', {
-                key: 'i', className: 'mw-textarea mw-action-plan', value: a.plan || '', readOnly,
-                rows: Math.max(1, Math.min(4, Math.ceil((a.plan || '').length / (compact ? 26 : 65)))),
-                placeholder: '可填写几十个字的行动计划…', onChange: e => updateOne(a.id, { plan: e.target.value }),
-              }),
-            ]),
-          ]),
-          D({ key: 'short', className: 'mw-action-short-grid', style: { gridTemplateColumns: compact ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1.45fr) minmax(86px, .85fr) minmax(72px, .7fr) minmax(102px, 1fr)' } },
-            ['standard', 'deadline', 'owner', 'department'].map(key =>
-              h('label', { key, className: 'mw-field' }, [
-                h('span', { key: 'l', className: 'mw-compact-label' }, `${ACTION_FIELD_LABELS[key]}${missing.includes(ACTION_FIELD_LABELS[key]) ? ' · 待补' : ''}`),
-                h('input', { key: 'i', className: 'mw-input', value: a[key] || '', readOnly, onChange: e => updateOne(a.id, { [key]: e.target.value }) }),
-              ]))),
-        ]),
-        a.sourceQuote ? h('div', { key: 'q', className: 'mw-quote' }, [
-          `来源原文：${clipText(a.sourceQuote, compact ? 120 : 260)}`,
-          onLocate ? h('button', { key: 'l', type: 'button', className: 'mw-btn mw-btn-ghost mw-btn-sm', style: { marginLeft: 4 }, onClick: () => onLocate(a.sourceQuote, 0) }, '定位原文') : null,
-        ]) : null,
+        D({ key: 'h', className: 'mw-action-heading' },
+          !readOnly && Span({ className: 'mw-drag-handle', draggable: true, title: '拖动排序',
+            onDragStart: e => { setDragId(a.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', a.id) },
+            onDragEnd: () => { setDragId(null); setDragOverId(null) } }, '⠿'),
+          Span({ className: 'mw-action-number' }, i + 1),
+          standalone && Btn({ type: 'button', className: 'mw-action-toggle', 'aria-expanded': open, onClick: () => toggle(a.id) },
+            h(Icon, { name: open ? 'chevronDown' : 'chevronRight' }),
+            Span({ className: 'mw-list-main' }, Span({ className: 'mw-list-title' }, a.desc || '未命名行动事项'),
+              !open && summary && Span({ className: 'mw-list-sub' }, summary))),
+          Span({ className: 'mw-field-status', title: missing.join('、') },
+            h(Icon, { name: missing.length ? 'edit' : 'check', size: 13 }), missing.length ? `待补 ${missing.length} 项` : '信息完整'),
+          !standalone && Span({ className: 'mw-grow' }),
+          !readOnly && D({ className: 'mw-row mw-gap4' },
+            h(IconButton, { icon: 'chevronUp', title: '上移', disabled: i === 0, onClick: () => move(i, -1) }),
+            h(IconButton, { icon: 'chevronDown', title: '下移', disabled: i === items.length - 1, onClick: () => move(i, 1) }),
+            h(IconButton, { icon: 'trash', title: '删除行动事项', onClick: () => {
+              if (window.confirm('删除这条行动事项？原始会议记录不会被删除。')) remove(a.id)
+            } }))),
+        open && D({ key: 'fields', className: 'mw-action-fields' },
+          ...ACTION_FIELD_KEYS.map(key => {
+            const label = ACTION_FIELD_LABELS[key]
+            const props = { className: key === 'plan' ? 'mw-textarea' : 'mw-input', 'data-field': key, 'aria-label': label,
+              value: a[key] || '', readOnly, onChange: e => updateOne(a.id, { [key]: e.target.value }) }
+            return Lbl({ key, className: 'mw-field' },
+              Span({ className: 'mw-field-title' }, label, missing.includes(label) && Span({ className: 'mw-missing' }, '待补')),
+              key === 'plan' ? TA({ ...props, rows: 2, placeholder: '写明具体步骤和交付内容' }) : Inp(props))
+          })),
+        open && a.sourceQuote && D({ key: 'source', className: 'mw-action-source' },
+          h('details', { className: 'mw-grow' }, h('summary', null, '来源原文'), D({ className: 'mw-quote' }, a.sourceQuote)),
+          onLocate && h(Button, { size: 'sm', tone: 'ghost', onClick: () => onLocate(a.sourceQuote, 0) }, '定位原文'),
+          !readOnly && h(Button, { size: 'sm', tone: 'ghost', disabled: extract.loading, onClick: () => runExtract(a) },
+            h(Icon, { name: 'sparkles' }), 'AI 整理此项')),
       ])
-    }) : h(EmptyState, { title: '尚无行动事项' }, '可在会议记录中选中文字后点击「行动事项」，也可以手动新增，或让 AI 提取候选后再确认。'),
+    }) : h(EmptyState, { key: 'empty', title: '暂无行动事项' }, '选中会议记录中的文字并标记为「行动」，或手动新增。AI 提取的候选需确认后才会加入。'),
     ExtractingModal,
-  ])
-}
-
-function FollowUpFields({ follow, categories, onChange, showDetail = true, onGenerated, meeting, compact = false }) {
-  const cat = categories.find(c => c.id === follow.categoryId)
-  const isMeetingCategory = cat && cat.name === '会议安排'
-  return D({ className: compact ? '' : 'mw-item-card' }, [
-    D({ key: 't', className: 'mw-field' }, [
-      h('span', { key: 'l', className: 'mw-compact-label' }, '跟进事项标题'),
-      h('input', { key: 'i', className: 'mw-input', value: follow.title || '', placeholder: '例如：安排产品专题讨论会', onChange: e => onChange({ title: e.target.value }) }),
-    ]),
-    D({ key: 'meta', className: 'mw-grid2', style: { marginTop: 5 } }, [
-      h('label', { key: 'cat', className: 'mw-field' }, [
-        h('span', { key: 'l', className: 'mw-compact-label' }, '分类'),
-        h('select', { key: 's', className: 'mw-select', value: follow.categoryId || 'cat-other', onChange: e => onChange({ categoryId: e.target.value }) }, categories.map(c => h('option', { key: c.id, value: c.id }, c.name))),
-      ]),
-      h('label', { key: 'rem', className: 'mw-field' }, [
-        h('span', { key: 'l', className: 'mw-compact-label' }, '提醒时间'),
-        h('input', { key: 'i', className: 'mw-input', type: 'datetime-local', value: follow.remindAt || '', onChange: e => onChange({ remindAt: e.target.value }) }),
-      ]),
-    ]),
-    showDetail ? h('label', { key: 'd', className: 'mw-field', style: { marginTop: 5 } }, [
-      h('span', { key: 'l', className: 'mw-compact-label' }, '详细说明'),
-      h('textarea', { key: 'i', className: 'mw-textarea', rows: compact ? 2 : 3, value: follow.detail || '', onChange: e => onChange({ detail: e.target.value }) }),
-    ]) : null,
-    follow.completed ? h('label', { key: 'r', className: 'mw-field', style: { marginTop: 5 } }, [
-      h('span', { key: 'l', className: 'mw-compact-label' }, '处理结果 / 备注'),
-      h('textarea', { key: 'i', className: 'mw-textarea', rows: 2, value: follow.result || '', onChange: e => onChange({ result: e.target.value }) }),
-    ]) : null,
-    onGenerated ? h('div', { key: 'ai', className: 'mw-row', style: { marginTop: 5 } }, [
-      h(Button, { key: 'a', size: 'sm', onClick: onGenerated, busy: false }, [h(Icon, { key: 'i', name: 'sparkles', size: 12 }), 'AI 完善建议']),
-      isMeetingCategory ? h('span', { key: 'h', className: 'mw-xs mw-muted' }, '「会议安排」类事项可一键创建会议草稿') : null,
-    ]) : null,
   ])
 }
 
