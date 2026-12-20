@@ -1,3 +1,5 @@
+import { resolutionBlocks, resolutionBody } from '../resolutions.js'
+export { chineseNumber } from '../resolutions.js'
 import { inflateRawSync } from 'node:zlib'
 import { createHash } from 'node:crypto'
 import { REQUIRED_TEMPLATE_FIELDS, DEFAULT_SAMPLE_JSON } from './defaults.js'
@@ -188,11 +190,26 @@ function cloneAndFill(sampleXml, fields) {
   return out
 }
 
-export function chineseNumber(i) {
-  const digits = '零一二三四五六七八九'
-  if (i < 10) return digits[i]
-  if (i >= 100) return String(i)
-  return (i >= 20 ? digits[Math.floor(i / 10)] : '') + '十' + (i % 10 ? digits[i % 10] : '')
+function renderResolutions(data, styles, sample) {
+  const blocks = resolutionBlocks(resolutionBody(data)).filter(b => b.plain.trim())
+  if (!blocks.length) blocks.push(...resolutionBlocks('无'))
+  return blocks.map(({level, numbered, runs}, i) => {
+    const intro = i === 0 && blocks.slice(1).some(b => b.level || b.numbered)
+    const style = level ? 'MWH' + level : numbered ? 'MWNumber' : intro ? 'MWIntro' : 'MWBody'
+    // Older custom templates supply paragraph and run formatting directly.
+    const styled = styles.includes('w:styleId="' + style + '"')
+    const source = level && sample.topic ? sample.topic : sample.body
+    const paragraph = styled ? '<w:pPr><w:pStyle w:val="' + style + '"/></w:pPr>'
+      : source.match(/<w:pPr>.*?<\/w:pPr>/s)?.[0] || ''
+    const props = styled ? '' : source.match(/<w:r(?:\s[^>]*)?>\s*<w:rPr>(.*?)<\/w:rPr>/s)?.[1] || ''
+    const content = runs.map(({value,bold}) => {
+      let format = props
+      if (bold || (level && !styled)) format = styled && styles.includes('w:styleId="MWBold"')
+        ? '<w:rStyle w:val="MWBold"/>' : props.replace(/<w:b\b[^>]*\/>/g,'') + '<w:b/>'
+      return '<w:r><w:rPr>' + format + '</w:rPr><w:t xml:space="preserve">' + esc(value) + '</w:t></w:r>'
+    }).join('')
+    return '<w:p>' + paragraph + content + '</w:p>'
+  }).join('')
 }
 
 function normalizeArray(value) {
@@ -214,22 +231,11 @@ export function fillTemplate(templateBuffer, data) {
   if (!contentTypes) throw new Error('不是有效的 Word 模板：缺少 [Content_Types].xml')
   let docXml = docBytes.toString('utf8')
   const people = findElement(docXml, 'w:p', '参会人员')
-  const summary = findElement(docXml, 'w:p', '决议概述')
-  const topic = findElement(docXml, 'w:p', '议题')
-  const item = findElement(docXml, 'w:p', '决议内容')
+  const modern = elementText(docXml).includes('{{会议决议正文}}')
+  const body = findElement(docXml, 'w:p', modern ? '会议决议正文' : '决议概述')
+  const legacy = modern ? [] : ['议题','决议内容'].map(key => findElement(docXml, 'w:p', key))
   const row = findElement(docXml, 'w:tr', '事项')
-  const samples = {
-    people: people.xml,
-    summary: summary.xml,
-    topic: topic.xml,
-    item: item.xml,
-    row: row.xml,
-  }
-
-  const resolutions = normalizeArray(data['会议决议']).map(group => ({
-    议题: String(group?.议题 ?? ''),
-    条目: normalizeArray(group?.条目).map(x => String(x ?? '')).filter(x => x.trim()),
-  })).filter(group => group.议题.trim() || group.条目.length)
+  const samples = { people: people.xml, row: row.xml, body: body.xml, topic: legacy[0]?.xml }
   const peopleList = normalizeArray(data['参会人员']).map(x => String(x ?? '')).filter(x=>x.trim())
   const actions = normalizeArray(data['行动事项']).map(x => ({
     事项: String(x?.事项 ?? '—'),
@@ -239,16 +245,12 @@ export function fillTemplate(templateBuffer, data) {
     姓名: String(x?.姓名 ?? '—'),
     部门: String(x?.部门 ?? '—'),
   }))
-  const summaryText = String(data['决议概述'] ?? '')
-  if (!summaryText && resolutions.length === 0) data = { ...data, 决议概述: '无' }
-
   // Replace the sample nodes with inert comments. This keeps byte offsets from
   // drifting during scalar replacement and never lets user text be re-parsed.
   const markers = [
     [people, '<!--MW_PEOPLE-->'],
-    [summary, '<!--MW_SUMMARY-->'],
-    [topic, '<!--MW_TOPIC-->'],
-    [item, '<!--MW_ITEM-->'],
+    [body, '<!--MW_BODY-->'],
+    ...legacy.map(node => [node,'']),
     [row, '<!--MW_ACTION_ROW-->'],
   ].sort((a, b) => b[0].start - a[0].start)
   for (const [found, marker] of markers) {
@@ -260,18 +262,7 @@ export function fillTemplate(templateBuffer, data) {
   for (const person of (peopleList.length ? peopleList : ['—'])) {
     peopleXml += cloneAndFill(samples.people, { 参会人员: person })
   }
-  let summaryXml = ''
-  if (summaryText || resolutions.length === 0) {
-    summaryXml = cloneAndFill(samples.summary, { 决议概述: summaryText || '无' })
-  }
-  let resolutionsXml = ''
-  for (let i = 0; i < resolutions.length; i++) {
-    const group = resolutions[i]
-    resolutionsXml += cloneAndFill(samples.topic, { 议题: `${chineseNumber(i + 1)}、${group.议题}` })
-    for (let j = 0; j < group.条目.length; j++) {
-      resolutionsXml += cloneAndFill(samples.item, { 决议内容: `${j + 1}. ${group.条目[j]}` })
-    }
-  }
+  const resolutionsXml = renderResolutions(data, zip.entries.get('word/styles.xml')?.toString() || '', samples)
   let actionsXml = ''
   for (const action of (actions.length ? actions : [{ 事项: '—', 计划: '—', 标准: '—', 期限: '—', 姓名: '—', 部门: '—' }])) {
     // Keep ordinary rows together, but allow an exceptionally long plan to flow.
@@ -281,9 +272,7 @@ export function fillTemplate(templateBuffer, data) {
   }
   docXml = docXml
     .replace('<!--MW_PEOPLE-->', () => peopleXml)
-    .replace('<!--MW_SUMMARY-->', () => summaryXml)
-    .replace('<!--MW_TOPIC-->', () => resolutionsXml)
-    .replace('<!--MW_ITEM-->', () => '')
+    .replace('<!--MW_BODY-->', () => resolutionsXml)
     .replace('<!--MW_ACTION_ROW-->', () => actionsXml)
 
   if (/\{\{[^{}]+\}\}/.test(docXml)) {
@@ -307,9 +296,10 @@ export function inspectTemplate(templateBuffer) {
   if (!doc) throw new Error('Word 模板缺少 word/document.xml')
   const text = doc.toString('utf8')
   const placeholders = [...new Set([...text.matchAll(/\{\{([^{}]+)\}\}/g)].map(m => m[1].trim()))]
-  const missing = REQUIRED_TEMPLATE_FIELDS.filter(key => !placeholders.includes(key))
+  const legacy = !placeholders.includes('会议决议正文') && ['决议概述','议题','决议内容'].every(key => placeholders.includes(key))
+  const missing = REQUIRED_TEMPLATE_FIELDS.filter(key => !placeholders.includes(key) && !(legacy && key === '会议决议正文'))
   return {
-    valid: missing.length === 0,
+    legacy, valid: missing.length === 0,
     placeholders,
     missing,
     sha256: createHash('sha256').update(templateBuffer).digest('hex'),

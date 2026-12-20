@@ -44,6 +44,7 @@ const ANN_META = {
   action: { label: '行动事项', short: '行动', tone: 'blue', key: '1' },
   followup: { label: '需跟进事项', short: '跟进', tone: 'orange', key: '2' },
   highlight: { label: '重点内容', short: '重点', tone: 'yellow', key: '3' },
+  irrelevant: { label: '不相关', short: '不相关', tone: 'gray', key: '4' },
 }
 const ACTION_FIELD_LABELS = {
   desc: '事项描述', plan: '行动计划', standard: '检查标准', deadline: '计划时间', owner: '责任人', department: '责任部门',
@@ -95,13 +96,6 @@ function fmtDateTime(value) {
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return String(value).slice(0, 16).replace('T', ' ')
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
-
-function cnNum(i) {
-  const digits = '零一二三四五六七八九'
-  if (i < 10) return digits[i]
-  if (i >= 100) return String(i)
-  return (i >= 20 ? digits[Math.floor(i / 10)] : '') + '十' + (i % 10 ? digits[i % 10] : '')
 }
 
 function plainFromHtml(html) {

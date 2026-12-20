@@ -52,6 +52,23 @@ function Icon({ name, size = 15, style = undefined }) {
   }, paths.map((d, i) => h('path', { key: i, d })))
 }
 
+function RegenerateMinutesIcon() {
+  const gradientId = 'mw-regenerate-' + React.useId()
+  return h('svg', {
+    width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true,
+    style: { flex: '0 0 auto', display: 'block' },
+  },
+    h('defs', null, h('linearGradient', { id: gradientId, x2: '100%', y2: '100%' },
+      h('stop', { offset: '0%', stopColor: '#0088ce' }),
+      h('stop', { offset: '100%', stopColor: '#9462f5' }))),
+    h('path', {
+      d: 'M20 9a8 8 0 1 0 .2 5M20 4v5h-5',
+      stroke: 'url(#' + gradientId + ')', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+    }),
+    h('path', { d: 'M12 7.5l1.3 3.2 3.2 1.3-3.2 1.3-1.3 3.2-1.3-3.2L7.5 12l3.2-1.3Z',
+      fill: 'url(#' + gradientId + ')' }))
+}
+
 function Button({ children, onClick, tone = '', size = '', disabled = false, title, type = 'button', style, className, busy = false, form }) {
   return Btn({
     type, form, onClick, disabled: disabled || busy, title,

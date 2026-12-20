@@ -10,31 +10,56 @@ function recoveryComparable(m) {
   })
 }
 
-function draftStorageKey(id) { return `mw.draft.${id}` }
-
-function writeRecoveryDraft(meeting) {
-  if (!meeting || !meeting.id) return
-  try {
-    const copy = cloneMeetingForEdit(meeting)
-    if (copy.record) copy.record.versions = []
-    if (copy.minutes) copy.minutes.versions = []
-    copy.exports = []
-    localStorage.setItem(draftStorageKey(meeting.id), JSON.stringify({ savedAt: nowIso(), meeting: copy }))
-  } catch {}
-}
-
-function clearRecoveryDraft(id) {
-  try { localStorage.removeItem(draftStorageKey(id)) } catch {}
-}
-
-function readRecoveryDraft(id) {
-  try {
-    const raw = localStorage.getItem(draftStorageKey(id))
-    if (!raw) return null
-    const value = JSON.parse(raw)
-    if (!value || !value.meeting || typeof value.meeting !== 'object') return null
-    return value
-  } catch { return null }
+// Each open editor owns its key. A successful save must not erase another editor's draft.
+function recoverySession(saved) {
+  const key = `mw.draft.${saved.id}.${uid('editor')}`
+  let restored = null
+  function pending(section, meeting) {
+    const known = new Set(saved[section].versions.map(v => v.id))
+    return meeting[section].versions.filter(v => !known.has(v.id))
+  }
+  function write(meeting) {
+    try {
+      const copy = { ...meeting, exports: [] }
+      for (const section of ['record', 'minutes']) {
+        copy[section] = { ...meeting[section], versions: pending(section, meeting) }
+      }
+      localStorage.setItem(key, JSON.stringify({ savedAt: nowIso(), meeting: copy }))
+      return true
+    } catch { return false }
+  }
+  function find() {
+    const prefix = `mw.draft.${saved.id}`
+    let latest = null
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const name = localStorage.key(i)
+        if (name === key || (name !== prefix && !name?.startsWith(prefix + '.'))) continue
+        const raw = localStorage.getItem(name)
+        try {
+          const { meeting, savedAt } = JSON.parse(raw)
+          if (meeting?.id !== saved.id || !meeting.record || !meeting.minutes) continue
+          if (recoveryComparable(meeting) === recoveryComparable(saved) &&
+              !pending('record', meeting).length && !pending('minutes', meeting).length) continue
+          if (!latest || savedAt > latest.savedAt) latest = { name, raw, meeting, savedAt }
+        } catch {}
+      }
+    } catch {}
+    return latest
+  }
+  function discard(draft) {
+    try {
+      if (localStorage.getItem(draft.name) === draft.raw) localStorage.removeItem(draft.name)
+    } catch {}
+  }
+  function commit(meeting, clean) {
+    saved = meeting
+    if (!clean) return
+    try { localStorage.removeItem(key) } catch {}
+    if (restored) discard(restored)
+    restored = null
+  }
+  return { key, write, find, discard, commit, pending, restoring(draft) { restored = draft } }
 }
 
 function readSavedNavigation() {
@@ -90,7 +115,8 @@ function MeetingWorkbenchApp() {
   const saveInFlightRef = useRef(null)
   const saveNowRef = useRef(null)
   const saveBlockedRef = useRef(false)
-  const recoveryRef = useRef(null)
+  const drafts = useRef(null)
+  const openSeq = useRef(0)
   const toastIdRef = useRef(0)
   const initializedViewRef = useRef(false)
   const followupPendingRef = useRef(new Map())
@@ -98,8 +124,6 @@ function MeetingWorkbenchApp() {
   const followupWrites = useRef(new Map())
   viewRef.current = view
   workspaceRef.current = workspace
-  activeRef.current = active
-  recoveryRef.current = recovery
 
   const notify = useCallback((message, tone = 'info', duration = 4800) => {
     toastIdRef.current += 1
@@ -135,7 +159,7 @@ function MeetingWorkbenchApp() {
   const saveNow = useCallback(async function saveActiveNow() {
     clearTimeout(saveTimerRef.current)
     if (!activeRef.current) return { ok: true, revision: 0 }
-    if (saveInFlightRef.current) {
+    while (saveInFlightRef.current) {
       try { await saveInFlightRef.current } catch {}
     }
     if (!activeRef.current) return { ok: true, revision: 0 }
@@ -144,21 +168,30 @@ function MeetingWorkbenchApp() {
     const snapshot = activeRef.current
     const seq = editSeqRef.current
     setSaveState('saving'); setSaveError('')
-    writeRecoveryDraft(snapshot)
+    const session = drafts.current
+    session.write(snapshot)
     const promise = (async () => {
       try {
-        const res = await mwApi('meeting.save', { meeting: snapshot, expectedRevision: snapshot.revision })
+        const res = await mwApi('meeting.save', { meeting: snapshot, expectedRevision: snapshot.revision, editor: session.key })
         upsertSummary(res.summary)
         if (Array.isArray(res.followUps)) setFollowUps(res.followUps)
-        if (activeRef.current?.id === snapshot.id) {
+        if (drafts.current === session && activeRef.current?.id === snapshot.id) {
+          const savedIrrelevantIds = new Set(res.meeting.annotations.filter(a => a.type === 'irrelevant').map(a => a.id))
+          if (snapshot.annotations.some(a => a.type === 'irrelevant' && !savedIrrelevantIds.has(a.id))) {
+            // A running older host may save the record while dropping annotations it cannot read.
+            activeRef.current = { ...activeRef.current, revision: res.meeting.revision }
+            setActive(activeRef.current)
+            const error = new Error('后台未能保存「不相关」标注。请检查 DSH 版本。')
+            error.code = 'annotation_not_saved'
+            throw error
+          }
           if (editSeqRef.current === seq) {
             activeRef.current = res.meeting
             setActive(res.meeting)
             dirtyRef.current = false
             setSaveState('saved')
             setLastSavedAt(res.meeting.updatedAt)
-            setRecovery(null)
-            clearRecoveryDraft(snapshot.id)
+            session.commit(res.meeting, true)
           } else {
             // New typing happened while the request was in flight. Keep the new
             // content and only lift the server-assigned revision.
@@ -169,6 +202,8 @@ function MeetingWorkbenchApp() {
             }
             activeRef.current = current
             setActive(current)
+            session.commit(res.meeting, false)
+            session.write(current)
             dirtyRef.current = true
             setSaveState('saving')
             setTimeout(() => { void saveNowRef.current?.() }, 80)
@@ -176,14 +211,14 @@ function MeetingWorkbenchApp() {
         }
         return { ok: true, revision: activeRef.current?.revision ?? res.meeting.revision }
       } catch (error) {
-        if (activeRef.current?.id === snapshot.id) {
+        if (drafts.current === session && activeRef.current?.id === snapshot.id) {
           setSaveState('error')
           const message = error?.code === 'conflict'
-            ? '会议已在其他窗口更新，当前编辑没有覆盖较新内容。请“载入最新版本”后合并你的修改（本机草稿仍保留）。'
-            : `保存失败：${errorMessage(error)}。内容仍在页面和本机草稿中；请检查本地服务或 DSH 连接后重试。`
-          setSaveError(message)
-          writeRecoveryDraft(activeRef.current)
-          if (error?.code === 'conflict') saveBlockedRef.current = true
+            ? '会议已在其他窗口更新，当前编辑没有覆盖较新内容。请“载入最新版本”后合并你的修改。'
+            : error?.code === 'annotation_not_saved' ? error.message
+              : `保存失败：${errorMessage(error)}。请检查本地服务或 DSH 连接后重试。`
+          setSaveError(message + (session.write(activeRef.current) ? ' 已保留本机草稿。' : ' 本机草稿也写入失败，请勿关闭页面，请先复制内容。'))
+          if (['conflict', 'annotation_not_saved'].includes(error?.code)) saveBlockedRef.current = true
         }
         return { ok: false, revision: activeRef.current?.revision || 0, error }
       } finally {
@@ -198,7 +233,10 @@ function MeetingWorkbenchApp() {
 
   const scheduleAutoSave = useCallback(() => {
     clearTimeout(saveTimerRef.current)
-    writeRecoveryDraft(activeRef.current)
+    if (!drafts.current.write(activeRef.current)) {
+      setSaveState('error')
+      setSaveError('本机草稿写入失败，仍会尝试保存到 DSH。保存成功前请勿关闭页面。')
+    }
     saveTimerRef.current = setTimeout(() => { void saveNowRef.current?.() }, 850)
   }, [])
 
@@ -222,13 +260,13 @@ function MeetingWorkbenchApp() {
     if (options.save === false) return
     editSeqRef.current += 1
     dirtyRef.current = true
-    setSaveState('saving')
+    if (!saveBlockedRef.current) setSaveState('saving')
     scheduleAutoSave()
   }, [scheduleAutoSave])
 
   const flushActive = useCallback(async () => {
     clearTimeout(saveTimerRef.current)
-    if (saveInFlightRef.current) {
+    while (saveInFlightRef.current) {
       try { await saveInFlightRef.current } catch {}
     }
     if (!activeRef.current) return 0
@@ -241,8 +279,25 @@ function MeetingWorkbenchApp() {
     return activeRef.current?.revision || 0
   }, [saveError])
 
+  async function checkpoint(meeting, kind) {
+    const seq = editSeqRef.current
+    const session = drafts.current
+    try {
+      if (activeRef.current !== meeting) throw new Error('当前内容已更新，请核对后重试。')
+      const expectedRevision = await flushActive()
+      await mwApi('snapshot.create', { id:meeting.id, expectedRevision, kind })
+      if (drafts.current !== session || editSeqRef.current !== seq ||
+          activeRef.current?.revision !== expectedRevision || activeRef.current?.id !== meeting.id)
+        throw new Error('备份期间会议已变化，请核对后重试。')
+      return true
+    } catch (e) {
+      notify('未替换当前内容。' + errorMessage(e), 'error')
+      return false
+    }
+  }
+
   function adoptServerMeeting(meeting, summary) {
-    if (!meeting || activeRef.current?.id !== meeting.id) return
+    if (!meeting || activeRef.current?.id !== meeting.id || meeting.revision < activeRef.current.revision) return
     if (dirtyRef.current) {
       const current = activeRef.current
       if (meeting.revision === current.revision + 1) {
@@ -258,8 +313,7 @@ function MeetingWorkbenchApp() {
     editSeqRef.current += 1
     setSaveState('saved'); setSaveError('')
     setLastSavedAt(meeting.updatedAt)
-    setRecovery(null)
-    clearRecoveryDraft(meeting.id)
+    drafts.current.commit(meeting, true)
     if (summary) upsertSummary(summary)
   }
 
@@ -285,6 +339,11 @@ function MeetingWorkbenchApp() {
     const current = viewRef.current
     return current.page === 'calendar' || (current.page === 'meeting' && current.fromCalendar)
   }
+  function ensureDraft() {
+    if (!dirtyRef.current || drafts.current.write(activeRef.current)) return true
+    notify('本机草稿写入失败，已暂停离开。请先复制内容或重试保存。', 'error')
+    return false
+  }
   async function openMeeting(id, tab, options = {}) {
     if (followupPendingRef.current.size || followupWrites.current.size) {
       try { await flushFollowupEdits() } catch {return false}
@@ -296,6 +355,7 @@ function MeetingWorkbenchApp() {
     if (!options.skipFlush && viewRef.current.page === 'meeting' && activeRef.current) {
       try { await flushActive() }
       catch (error) {
+        if (!ensureDraft()) return false
         if (!window.confirm(`切换会议前保存失败：${errorMessage(error)}\n\n仍要切换吗？未保存内容已留在本机草稿，可在下次打开该会议时恢复。`)) return false
       }
     }
@@ -303,9 +363,11 @@ function MeetingWorkbenchApp() {
       activeRef.current = null; setActive(null); dirtyRef.current = false
       clearTimeout(saveTimerRef.current)
     }
+    const request = ++openSeq.current
     setMeetingLoading(true); setSaveError(''); setRecovery(null)
     try {
       const data = await mwApi('meeting.get', { id })
+      if (request !== openSeq.current) return false
       const meeting = data.meeting
       activeRef.current = meeting
       setActive(meeting)
@@ -314,13 +376,12 @@ function MeetingWorkbenchApp() {
       setSaveState('saved'); setLastSavedAt(meeting.updatedAt)
       const defaultTab = tab || (meeting.minutes?.data ? 'minutes' : (meeting.record?.plainText ? 'record' : (meeting.status === 'recording' || meeting.status === 'to-organize' ? 'record' : 'info')))
       setView({ page: 'meeting', id, tab: defaultTab, fromCalendar: calendarOrigin() })
-      const local = readRecoveryDraft(id)
-      if (local && local.meeting && recoveryComparable(local.meeting) !== recoveryComparable(meeting)) {
-        setRecovery({ id, savedAt: local.savedAt, meeting: local.meeting })
-      } else if (local) clearRecoveryDraft(id)
+      drafts.current = recoverySession(meeting)
+      setRecovery(drafts.current.find())
       setMeetingLoading(false)
       return true
     } catch (error) {
+      if (request !== openSeq.current) return false
       setMeetingLoading(false)
       notify(`打开会议失败：${errorMessage(error)}`)
       setView({ page: calendarOrigin() ? 'calendar' : 'meetings' })
@@ -342,12 +403,15 @@ function MeetingWorkbenchApp() {
     if (viewRef.current.page === 'meeting' && activeRef.current) {
       try { await flushActive() }
       catch (error) {
+        if (!ensureDraft()) return
         if (!window.confirm(`离开会议前保存失败：${errorMessage(error)}\n\n仍要离开吗？未保存内容已留在本机草稿。`)) return
       }
       activeRef.current = null; setActive(null); dirtyRef.current = false
       clearTimeout(saveTimerRef.current)
       setSaveState('saved'); setSaveError(''); setRecovery(null)
     }
+    openSeq.current++
+    setMeetingLoading(false)
     if (!MW_PAGE_IDS.includes(page)) { setView({ page: 'home' }); return }
     const next = { page }
     if (page === 'settings' && payload.section) next.section = payload.section
@@ -357,6 +421,7 @@ function MeetingWorkbenchApp() {
   async function reloadActiveFromServer() {
     const current = activeRef.current
     if (!current) return
+    if (!ensureDraft()) return
     if (!window.confirm('载入服务器上最新保存的版本？\n当前未保存的修改仍保留在本机草稿中；载入后可在提示条中选择恢复。')) return
     dirtyRef.current = false; saveBlockedRef.current = false
     setSaveError(''); setSaveState('saved')
@@ -390,11 +455,11 @@ function MeetingWorkbenchApp() {
     const unload = event => {
       if (settingsLeave.current) { event.preventDefault(); event.returnValue = '' }
       if (dirtyRef.current) {
-        writeRecoveryDraft(activeRef.current)
+        drafts.current.write(activeRef.current)
         event.preventDefault(); event.returnValue = ''
       }
     }
-    const pagehide = () => { if (dirtyRef.current) { writeRecoveryDraft(activeRef.current); void saveNowRef.current?.() } }
+    const pagehide = () => { if (dirtyRef.current) { drafts.current.write(activeRef.current); void saveNowRef.current?.() } }
     const visibility = () => { if (document.visibilityState === 'hidden' && dirtyRef.current) void saveNowRef.current?.() }
     window.addEventListener('beforeunload', unload)
     window.addEventListener('pagehide', pagehide)
@@ -409,11 +474,19 @@ function MeetingWorkbenchApp() {
     const res = await mwApi('meeting.create', { meeting: fields })
     upsertSummary(res.summary)
     if (res.followUps) setFollowUps(res.followUps)
+    if (dirtyRef.current) {
+      setCreateSeed(null)
+      notify('已创建会议。当前修改尚未保存，请稍后从会议管理打开新会议。')
+      return
+    }
+    openSeq.current++
+    setMeetingLoading(false)
+    drafts.current = recoverySession(res.meeting)
     activeRef.current = res.meeting
     setActive(res.meeting)
     dirtyRef.current = false; saveBlockedRef.current = false
     setSaveState('saved'); setSaveError(''); setLastSavedAt(res.meeting.updatedAt)
-    setRecovery(null); clearRecoveryDraft(res.meeting.id)
+    setRecovery(null)
     const fromCalendar = calendarOrigin()
     if (fromCalendar && res.meeting.date) setCalendarDay(res.meeting.date)
     setView({ page: 'meeting', id: res.meeting.id, fromCalendar, tab: mode === 'record' ? 'record' : 'info' })
@@ -427,7 +500,7 @@ function MeetingWorkbenchApp() {
       await flushActive()
       const res = await mwApi('meeting.duplicate', { id })
       upsertSummary(res.summary)
-      await openMeeting(res.meeting.id, 'info', { skipFlush: true })
+      await openMeeting(res.meeting.id, 'info')
       notify('已创建会议副本：只复用了基本信息、人员（实际参会已重置）和资料名称，未复制会议记录、正式纪要、行动事项或个人跟进。')
     } catch (error) { notify(`复制会议失败：${errorMessage(error)}`, 'error') }
   }
@@ -501,12 +574,28 @@ function MeetingWorkbenchApp() {
   async function completeFollowupFromHome(f) {
     patchFollowupOptimistic(f.id, f.meetingId, { completed: true }, true)
   }
-  function restoreRecovery() {
+  async function restoreRecovery() {
     if (!recovery?.meeting) return
     const current = activeRef.current
+    if (!current || current.id !== recovery.meeting.id) return
+    if (drafts.current.find()?.raw !== recovery.raw) {
+      setRecovery(drafts.current.find())
+      return notify('其他窗口已更新草稿，请重新核对。')
+    }
+    if (dirtyRef.current) return notify('请先保存当前修改，再恢复草稿。', 'error')
+    if (!window.confirm('恢复将用本机草稿替换整场会议，包括会议信息、标注和跟进事项。当前原始记录和已有纪要会保留为历史版本。继续吗？')) return
+    if (!await checkpoint(current, 'recovery')) return
     const restored = cloneMeetingForEdit(recovery.meeting)
-    restored.record.versions = current.record.versions
-    restored.minutes.versions = current.minutes.versions
+    const at = nowIso()
+    const snapshot = { at, kind: 'restore', label: '恢复本机草稿前' }
+    const { html, plainText } = current.record
+    restored.record.versions = [...current.record.versions, ...drafts.current.pending('record', restored)]
+    restored.minutes.versions = [...current.minutes.versions, ...drafts.current.pending('minutes', restored)]
+    if ((html || plainText) && (html !== restored.record.html || plainText !== restored.record.plainText))
+      restored.record.versions.push({ ...snapshot, id: uid('record-version'), html, plainText, chars: plainText.length })
+    if (current.minutes.data && JSON.stringify([current.minutes.data,current.actionItems]) !== JSON.stringify([restored.minutes.data,restored.actionItems]))
+      restored.minutes.versions.push({ ...snapshot, id: uid('minutes-version'), ...archiveFields(current, workspace) })
+    drafts.current.restoring(recovery)
     restored.exports = current.exports
     if (restored.minutes.finalizedAt !== current.minutes.finalizedAt) {
       restored.minutes.finalizedAt = null
@@ -525,8 +614,9 @@ function MeetingWorkbenchApp() {
     notify('已恢复本机未同步草稿，将重新保存。')
   }
   function discardRecovery() {
-    if (activeRef.current) clearRecoveryDraft(activeRef.current.id)
-    setRecovery(null)
+    if (!recovery || !window.confirm('确定丢弃这份未同步的本机草稿？')) return
+    drafts.current.discard(recovery)
+    setRecovery(drafts.current.find())
   }
 
   if (loadingBoot) {
@@ -564,7 +654,7 @@ function MeetingWorkbenchApp() {
     else content = h(MeetingDetail, {
       key: active.id, meeting: active, workspace, meetings, tab: view.tab || 'info',
       onSetTab: tab => setView(v => ({ ...v, tab })), updateMeeting: mutateActive, onOpenMeeting: openMeeting,
-      fromCalendar: view.fromCalendar, onBack: () => { void navigate(view.fromCalendar ? 'calendar' : 'meetings') }, onSaveNow: () => { saveBlockedRef.current = false; void saveNow() }, onFlush: flushActive,
+      fromCalendar: view.fromCalendar, onBack: () => { void navigate(view.fromCalendar ? 'calendar' : 'meetings') }, onSaveNow: () => { saveBlockedRef.current = false; void saveNow() }, onFlush: flushActive, onCheckpoint: checkpoint,
       saveState, lastSavedAt, saveError, onReloadActive: reloadActiveFromServer,
       recovery, onRestoreRecovery: restoreRecovery, onDiscardRecovery: discardRecovery,
       onApplySaved: adoptServerMeeting, notify, onGo: (page, payload) => void navigate(page, payload),
@@ -607,7 +697,7 @@ class MeetingWorkbenchErrorBoundary extends React.Component {
         h('style', { key: 'style' }, MW_STYLE),
         D({ key: 'e', style: { margin: 'auto', padding: 24, maxWidth: 560, textAlign: 'center' } }, [
           h('h2', { key: 't' }, '会议工作台界面遇到错误'),
-          h('p', { key: 'm', className: 'mw-muted' }, '你的数据仍然安全地保存在 DSH 本地目录和自动保存中。请重新加载界面；若问题持续，查看 DSH 日志。'),
+          h('p', { key: 'm', className: 'mw-muted' }, '请重新加载界面并核对最近的修改和本机草稿。若问题持续，请查看 DSH 日志。'),
           h('pre', { key: 'p', className: 'mw-pre', style: { marginTop: 10, textAlign: 'left' } }, String(this.state.error?.message || this.state.error)),
           h('button', { key: 'r', type: 'button', className: 'mw-btn mw-btn-primary', style: { marginTop: 12 }, onClick: () => window.location.reload() }, '重新加载界面'),
         ]),

@@ -7,6 +7,7 @@ import { fillTemplate, inspectTemplate, readZip, sampleFillData } from '../src/h
 import { parseIcs } from '../src/host/ics.js'
 import { prepareMeetingSource } from '../src/host/ai.js'
 import { commitOccurrences, previewOccurrences } from '../src/host/calendar.js'
+import { expiredSnapshots } from '../src/host/snapshots.js'
 import { MeetingStore, normalizeMeeting } from '../src/host/store.js'
 import { DEFAULT_SAMPLE_JSON, DEFAULT_AI_PROMPT } from '../src/host/defaults.js'
 
@@ -41,7 +42,7 @@ await check('template compatibility', () => {
   const report = inspectTemplate(template)
   assert.equal(report.valid, true)
   assert.equal(report.missing.length, 0)
-  assert.equal(report.placeholders.length, 21)
+  assert.equal(report.placeholders.length, 19)
 })
 
 await check('sample fill matches expected content and retains template parts', () => {
@@ -53,7 +54,7 @@ await check('sample fill matches expected content and retains template parts', (
   assert.ok(!xml.includes('{{'))
   assert.ok(xml.includes('项目进度协调会会议纪要'))
   assert.ok(xml.includes('一、试运行安排'))
-  assert.ok(xml.includes('1. 试运行结束后'))
+  assert.ok(xml.includes('试运行结束后'))
   assert.ok(zip.entries.get('[Content_Types].xml').toString('utf8').includes('wordprocessingml.document.main+xml'))
 })
 
@@ -205,11 +206,11 @@ import { createApiHandler } from '../src/host/api.js'
 import { Readable } from 'node:stream'
 import vm from 'node:vm'
 
-await check('same-range highlight never reintroduces personal text; obsolete and ambiguous quotes fail closed', () => {
+await check('single-action source still blocks obsolete and ambiguous personal quotes', () => {
   const quote='下周安排专题会'
   const annotations=['followup','highlight'].map(type=>({type,quote,start:0}))
   const source=plainText=>prepareMeetingSource({record:{plainText},annotations})
-  assert.deepEqual(source(quote+'。').formalAnnotations,[])
+  assert.equal(source(quote+'。').text, '。')
   assert.throws(()=>source('下周一安排专题会'),{code:'private_anchor'})
   assert.throws(()=>source(quote+quote),{code:'private_anchor'})
   assert.equal(source('正式材料。下周安排\n专题会').text,'正式材料。')
@@ -223,26 +224,204 @@ await check('browser offset maintenance across insertions, internal changes and 
   assert.equal(reanchor(a,'会后下周安排','会后')[0].orphaned,true)
 })
 
-await check('model input excludes personal notes and legacy private spans', async()=>{
-  const meeting=normalizeMeeting({title:'例会',remarks:'内部专用',record:{plainText:'确认试用。联系财务核实。'},
-    annotations:[{type:'private',quote:'联系财务核实。'},{type:'highlight',quote:'联系财务核实。'}],
-    followUps:[{title:'联系财务核实。'}]})
+await check('bulk extraction is unavailable and single-action review protects personal notes', async () => {
+  const source = await fs.readFile(path.join(root, 'src/client/35-items.js'), 'utf8')
+  const { missingPersonalMarks, unlinkMissingMarks } = vm.runInNewContext(source + '\n;({ missingPersonalMarks, unlinkMissingMarks })')
+  const meeting = normalizeMeeting({
+    record: { plainText: '提交报告。个人\n备忘。其他议题。' },
+    actionItems: [{ id: 'item', desc: '提交报告。', sourceQuote: '提交报告。' }],
+    annotations: [
+      { id: 'old', type: 'followup', quote: '另行核对预算', orphaned: true },
+      { id: 'keep', type: 'followup', quote: '个人备忘。' },
+      { id: 'formal', type: 'highlight', quote: '提交报告。' },
+    ],
+    followUps: [{ id: 'task', title: '已改过的跟进标题', completed: true, sourceAnnotationId: 'old' }],
+  })
+  const workspace = defaultWorkspace(os.tmpdir())
+  Object.assign(workspace.settings.ai, { provider: 'local', model: 'test' })
+  let sent = ''
+  const ctx = { llm: { async *stream(req) {
+    sent = JSON.stringify(req.messages)
+    yield { type: 'text-delta', text: '{"items":[{"事项描述":"提交报告","责任人":"张三"}]}' }
+  } } }
+  async function run(record, method = 'ai.structure-action') {
+    const handler = createApiHandler({ workspace, getMeeting: () => record }, ctx)
+    const req = Readable.from([Buffer.from(JSON.stringify({ method, params: { id: record.id, actionId: 'item' } }))])
+    req.method = 'POST'
+    let result
+    await handler(req, { writeHead() {}, end(b) { result = JSON.parse(b) } })
+    return result
+  }
+  assert.doesNotMatch(source, /ai\.extract-actions|AI 提取/)
+  assert.equal((await run(meeting, 'ai.extract-actions')).error.code, 'unknown_method')
+  assert.equal((await run(meeting)).error.code, 'private_anchor')
+  assert.equal(sent, '')
+  const marks = missingPersonalMarks(meeting)
+  assert.deepEqual(marks.map(a => a.id), ['old'])
+  const restored = { ...meeting, record: { plainText: '另行核对预算。另行核对预算。个人备忘。' } }
+  assert.equal(unlinkMissingMarks(restored, marks), restored)
+  assert.equal(missingPersonalMarks({ ...meeting, actionItems: [{ plan: '另行核对预算' }] }).length, 0)
+  const next = unlinkMissingMarks(meeting, marks)
+  assert.equal(next.record, meeting.record)
+  assert.equal(meeting.annotations.length, 3)
+  assert.deepEqual(next.annotations.map(a => a.id), ['keep', 'formal'])
+  assert.deepEqual({ ...next.followUps[0], sourceAnnotationId: 'old' }, meeting.followUps[0])
+  assert.equal(next.followUps[0].sourceAnnotationId, undefined)
+  const result = await run(next)
+  assert.equal(result.data.items[0].owner, '张三')
+  assert.equal(next.actionItems.length, 1)
+  assert.equal(next.actionItems[0].owner, '')
+  assert.match(sent, /提交报告/)
+  assert.doesNotMatch(sent, /另行核对预算|个人备忘|已改过的跟进标题|其他议题/)
+})
+
+await check('minutes rewrites use the complete draft or selection regardless of annotations', async () => {
+  const workspace = defaultWorkspace(os.tmpdir())
+  Object.assign(workspace.settings.ai, { provider:'local', model:'test' })
+  const meeting = normalizeMeeting({
+    record:{plainText:'确认试用。另行核对预算。无关话题。'},
+    annotations:[{type:'followup',quote:'另行核对预算。'}, {type:'irrelevant',quote:'无关话题。'}],
+    followUps:[{title:'另行确认时间'}, {title:'未选中的内部备注'}],
+  })
+  const sent = []
+  const handler = createApiHandler({workspace, getMeeting:()=>meeting}, {llm:{async *stream(req) {
+    sent.push(JSON.stringify(req.messages))
+    yield {type:'text-delta', text:JSON.stringify({text:'已润色。'})}
+  }}})
+  async function rewrite(text, instruction='') {
+    const params = {id:meeting.id, text, instruction, mode:instruction ? 'custom' : 'polish'}
+    const req = Readable.from([Buffer.from(JSON.stringify({method:'ai.rewrite', params}))])
+    req.method = 'POST'
+    let result
+    await handler(req,{writeHead(){},end(data){result=JSON.parse(data)}})
+    return result
+  }
+  assert.equal((await rewrite('# 一、安排\n确认试用。另行核对预算。')).data.text,'已润色。')
+  assert.equal((await rewrite('另行核对预算。')).ok,true)
+  assert.equal((await rewrite('另行确认时间')).ok,true)
+  meeting.annotations.push({type:'followup',quote:'已删除的标注',orphaned:true})
+  assert.equal((await rewrite('确认试用。','保留另行确认时间')).ok,true)
+  meeting.annotations.push({type:'irrelevant',quote:'旧标注',orphaned:true})
+  assert.equal((await rewrite('无关话题。')).ok,true)
+  assert.equal((await rewrite('确认试用。','加入无关话题。')).ok,true)
+  assert.equal(sent.length,6)
+  assert.doesNotMatch(sent.join(''), /未选中的内部备注|已删除的标注/)
+  assert.doesNotMatch(sent[1], /确认试用/)
+  assert.match(sent[4], /无关话题。/)
+  assert.doesNotMatch(sent[4], /确认试用|另行核对预算/)
+})
+
+await check('full rewrite forwards every draft paragraph and custom instruction without reading the record', async()=>{
   const workspace=defaultWorkspace(os.tmpdir())
   Object.assign(workspace.settings.ai,{provider:'local',model:'test'})
-  let sent=''
-  const ctx={llm:{async *stream(req){sent=JSON.stringify(req.messages);yield {type:'text-delta',text:JSON.stringify(sampleFillData())}}}}
-  const result=await generateMinutes(ctx,workspace,meeting)
-  assert.ok(result.data.会议决议.length && sent.includes('确认试用'))
-  assert.doesNotMatch(sent,/联系财务核实|内部专用/)
+  const text='# 一、安排\n确认试用。\n原段包含无关话题。\n核实安排。'
+  const instruction='润色无关话题。'
+  const sent=[]
+  const handler=createApiHandler({workspace,getMeeting(){throw Error('rewrite must not load source')}},{llm:{async *stream(req){
+    sent.push(req)
+    yield {type:'text-delta',text:JSON.stringify({text:'全文润色完成。'})}
+  }}})
+  const req=Readable.from([Buffer.from(JSON.stringify({method:'ai.rewrite',params:{text,mode:'custom',instruction}}))])
+  req.method='POST'
+  let result
+  await handler(req,{writeHead(){},end(data){result=JSON.parse(data)}})
+  assert.equal(result.data.text,'全文润色完成。')
+  assert(!('skipped' in result.data))
+  assert(sent[0].messages[0].content[0].text.includes(text))
+  assert(sent[0].system.includes(instruction))
+})
+
+await check('rewrite rules persist independently, including upgrades and custom instructions', async()=>{
+  const {rewriteText}=await import('../src/host/ai.js')
+  const {DEFAULT_REWRITE_PROMPTS}=await import('../src/host/defaults.js')
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'mw-rewrite-'))
+  try {
+    const legacy=defaultWorkspace(dir)
+    delete legacy.settings.ai.rewritePrompts
+    Object.assign(legacy.settings.ai,{provider:'local',model:'test',prompt:'生成专用规则'})
+    await fs.writeFile(path.join(dir,'workspace.json'),JSON.stringify(legacy))
+    const store=new MeetingStore(null,{dataDir:dir})
+    await store.init()
+    assert.deepEqual(store.workspace.settings.ai.rewritePrompts,DEFAULT_REWRITE_PROMPTS)
+    const saved=structuredClone(store.workspace)
+    const rules=saved.settings.ai.rewritePrompts
+    for (const key of Object.keys(rules)) rules[key]='自定义规则-'+key
+    await store.saveWorkspace(saved)
+    const reopened=new MeetingStore(null,{dataDir:dir})
+    await reopened.init()
+    const workspace=reopened.workspace
+    assert.deepEqual(workspace.settings.ai.rewritePrompts,rules)
+    assert.equal(workspace.settings.ai.prompt,'生成专用规则')
+    let system
+    const ctx={llm:{async *stream(req){
+      system=req.system
+      yield {type:'text-delta',text:JSON.stringify({text:'已修改。'})}
+    }}}
+    const modes=['polish','concise','formal','custom']
+    for (const mode of modes) {
+      await rewriteText(ctx,workspace,{mode,text:'原文',instruction:'本次要求'})
+      assert(system.includes(rules.common))
+      for (const key of modes) assert.equal(system.includes(rules[key]),key===mode)
+      assert.equal(system.includes('本次要求'),mode==='custom')
+      assert(!system.includes('生成专用规则'))
+      assert(system.includes('{"text":'))
+    }
+    workspace.settings.ai.rewritePrompts.polish=' '
+    await rewriteText(ctx,workspace,{text:'原文'})
+    assert(system.includes(DEFAULT_REWRITE_PROMPTS.polish))
+    assert(system.includes(rules.common))
+  } finally {await fs.rm(dir,{recursive:true,force:true})}
+})
+
+await check('minutes send the record with only irrelevant spans excluded', async()=>{
+  const meeting = normalizeMeeting({
+    title: '例会',
+    remarks: '内部专用',
+    record: { plainText: '确认试用。\n联系财务核实。\n稍后交报告。\n临时闪念：更换桌面壁纸。' },
+    annotations: [
+      { type: 'private', quote: '联系财务核实。' },
+      { type: 'followup', quote: '之前的个人原文', orphaned: true },
+      { type: 'highlight', quote: '确认试用。' },
+      { type: 'action', quote: '稍后交报告。' },
+      { type: 'highlight', quote: '临时闪念：更换桌面壁纸。' },
+      { type: 'irrelevant', quote: '临时闪念：更换桌面壁纸。' },
+    ],
+    followUps: [{ title: '联系财务核实。' }, { title: '单独记下的跟进事项' }],
+  })
+  const workspace = defaultWorkspace(os.tmpdir())
+  Object.assign(workspace.settings.ai, { provider: 'local', model: 'test' })
+  let sent = ''
+  const ctx = { llm: { async *stream(req) {
+    sent = JSON.stringify(req.messages)
+    yield { type: 'text-delta', text: JSON.stringify(sampleFillData()) }
+  } } }
+  const result = await generateMinutes(ctx, workspace, meeting)
+  assert.equal(result.excludedIrrelevantCount, 1)
+  assert.equal(meeting.annotations[0].type, 'followup')
+  assert.equal(meeting.annotations[1].type, 'followup')
+  for (const quote of ['确认试用', '联系财务核实', '稍后交报告']) {
+    assert.equal(sent.split(quote).length - 1, 1)
+  }
+  assert.doesNotMatch(sent, /人工标注|更换桌面壁纸|之前的个人原文|单独记下的跟进事项|内部专用/)
+  sent = ''
+  await assert.rejects(generateMinutes(ctx, workspace, {
+    ...meeting, actionItems: [{ desc: '临时闪念：更换桌面壁纸。' }],
+  }), { code: 'irrelevant_overlap' })
+  for (const plainText of ['确认试用。', meeting.record.plainText.repeat(2)]) {
+    await assert.rejects(generateMinutes(ctx, workspace, {
+      ...meeting, record: { plainText },
+    }), { code: 'irrelevant_anchor', message: /更换桌面壁纸/ })
+  }
+  assert.equal(sent, '')
 })
 
 await check('draft blank lines survive normalization and disappear in Word',()=>{
   const data=sampleFillData()
-  data.会议决议=[{议题:'试用',条目:['','确认试用。','']}]
+  data.会议决议正文='# 一、试用\n\n1. 确认试用。\n'
   data.参会人员=['项目组','']
   const m=normalizeMeeting({participantText:'项目组\n',minutes:{data}})
   assert.equal(m.participantText,'项目组\n')
-  assert.equal(m.minutes.data.会议决议[0].条目.length,3)
+  assert.equal(m.minutes.data.会议决议正文,data.会议决议正文)
   assert.equal(m.minutes.data.参会人员.length,2)
   const file=fillTemplate(template,{...m.minutes.data,行动事项:[]})
   const xml=readZip(file.buffer).entries.get('word/document.xml').toString()
@@ -250,7 +429,7 @@ await check('draft blank lines survive normalization and disappear in Word',()=>
   assert.equal(file.bytes,file.buffer.length)
 })
 
-await check('final action snapshot, revision, privacy checks, durable reload and stale export refusal',async()=>{
+await check('final snapshots, durable annotations, stale export refusal and export of reviewed content',async()=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'mw-snapshot-'))
   try {
     let store=new MeetingStore(null,{dataDir:dir}); await store.init()
@@ -271,9 +450,25 @@ await check('final action snapshot, revision, privacy checks, durable reload and
     assert.equal(m.minutes.versions[0].actions[0].owner,'小林')
     assert.equal(store.buildExportData(m).行动事项[0].姓名,'小安')
     m=await store.saveMeeting({...m,followUps:[{title:'联系财务核实'}],
-      minutes:{...m.minutes,data:{...data,决议概述:'联系财务核实。'}}},m.revision)
-    assert.equal(store.precheck(m).followUpLeakage,true)
-    await assert.rejects(store.exportWord(m.id),{code:'precheck_failed'})
+      minutes:{...m.minutes,data:{...data,会议决议正文:'联系财务核实。'}}},m.revision)
+    m = await store.saveMeeting({
+      ...m, annotations: [{ id: 'irrelevant-mark', type: 'irrelevant', quote: '联系财务核实' }],
+    }, m.revision)
+    assert.equal(m.annotations[0].type, 'irrelevant')
+    const reopened = new MeetingStore(null, { dataDir: dir })
+    await reopened.init()
+    assert.deepEqual(reopened.getMeeting(m.id).annotations, m.annotations)
+    assert.equal(reopened.precheck(m).ok, true)
+    const finalizedAt = new Date(Date.parse(at) + 1000).toISOString()
+    m = await reopened.saveMeeting({
+      ...m, status: 'finalized', minutes: {
+        ...m.minutes, finalizedAt,
+        versions: [...m.minutes.versions, { kind: 'final', at: finalizedAt, data: m.minutes.data }],
+      },
+    }, m.revision)
+    const result = await reopened.exportWord(m.id, { expectedRevision: m.revision })
+    const doc = readZip(await fs.readFile(result.path)).entries.get('word/document.xml').toString()
+    assert.match(doc, /联系财务核实/)
   } finally {await fs.rm(dir,{recursive:true,force:true})}
 })
 
@@ -497,4 +692,218 @@ await check('ICS preview counts cancellations and stale updates cannot recreate 
     assert.equal(store.getMeeting(replacement.created[0].id).title, '例会')
   } finally { await fs.rm(dir, { recursive: true, force: true }) }
 })
+import { resolutionBody, resolutionWarnings } from '../src/resolutions.js'
+
+await check('free-form AI body accepts plain prose and mixed headings, rejects invalid drafts', async () => {
+  const meeting = normalizeMeeting({title:'试运行', record:{plainText:'确认试用。'}})
+  const workspace = defaultWorkspace(os.tmpdir())
+  Object.assign(workspace.settings.ai, {provider:'local', model:'test'})
+  let body
+  const ctx = {llm:{async *stream(req) {
+    assert.match(req.system, /会议决议正文/)
+    assert.doesNotMatch(req.system, /编号由程序统一生成/)
+    yield {type:'text-delta',text:JSON.stringify({会议决议正文:body})}
+  }}}
+  for (body of ['确认试用。\n另行核验。', '# 一、试用\n先行试点。\n## （一）小组\n### 工作安排\n1. **测试** A & B < 5']) {
+    const {data} = await generateMinutes(ctx,workspace,meeting)
+    assert.equal(data.会议决议正文,body)
+    assert(!('会议决议' in data))
+    const xml = readZip(fillTemplate(template,data).buffer).entries.get('word/document.xml').toString()
+    assert(!xml.includes('**') && !xml.includes('###'))
+    if (body.startsWith('#')) {
+      for (const style of ['MWH1','MWH2','MWH3','MWBody','MWNumber','MWBold'])
+        assert(xml.includes('w:val="'+style+'"'))
+      assert(xml.includes('A &amp; B &lt; 5'))
+    } else {
+      assert(!xml.includes('一、') && !xml.includes('MWH1'))
+      assert(xml.includes('确认试用。') && xml.includes('另行核验。'))
+    }
+  }
+  for (body of ['', null, ['不合法'], '# 只有标题'])
+    await assert.rejects(generateMinutes(ctx,workspace,meeting), {code:'ai_invalid'})
+  assert.equal(resolutionWarnings('1. 首项\n1. 重复\n3. 跳号').length,2)
+  assert.deepEqual(resolutionWarnings('# 一、试用\n1. 项目\n（1）甲\n（2）乙\n2. 结果\n# 二、验收\n1. 目标\n2.5%'),[])
+})
+
+await check('legacy draft and frozen versions migrate on disk once without losing text or timestamps',async()=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'mw-body-'))
+  try {
+    const store=new MeetingStore(null,{dataDir:dir})
+    await store.init()
+    const m=await store.createMeeting({title:'例会'})
+    const data={决议概述:'导语',会议决议:[{议题:'安排',条目:['','试用。']},{议题:'',条目:['补充说明。']}]}
+    const body=resolutionBody(data)
+    assert.equal(body,'导语\n# 一、安排\n1. 试用。\n1. 补充说明。')
+    const file=path.join(dir,'meetings',m.id+'.json')
+    const at='2026-01-02T00:00:00.000Z'
+    m.minutes={data,versions:[{at,kind:'final',data,templateHash:'unchanged'}]}
+    await fs.writeFile(file,JSON.stringify(m))
+    for (let i=0;i<2;i++) {
+      const next=new MeetingStore(null,{dataDir:dir})
+      await next.init()
+      assert.equal(next.getMeeting(m.id).minutes.data.会议决议正文,body)
+      const saved=JSON.parse(await fs.readFile(file,'utf8'))
+      assert.deepEqual(saved.minutes,{data:{会议决议正文:body},versions:[{at,kind:'final',data:{会议决议正文:body},templateHash:'unchanged'}]})
+    }
+  } finally {await fs.rm(dir,{recursive:true,force:true})}
+})
+
+await check('record cleanup preserves text resembling attributes across repeated saves', () => {
+  const text = '讨论 online=1 与 JavaScript: 相关的配置'
+  const html = `<p title="a > b" onclick="run()">${text}</p>`
+  const m = normalizeMeeting({record:{html}})
+  assert.equal(m.record.html, `<p title="a > b">${text}</p>`)
+  assert.equal(normalizeMeeting(m).record.plainText, text)
+})
+
+await check('independent editor drafts retain pending history and survive quota errors and unrelated saves', async () => {
+  const source = await fs.readFile(path.join(root, 'src/client/80-app.js'), 'utf8')
+  const entries = new Map()
+  const localStorage = {
+    get length() { return entries.size },
+    key: i => [...entries.keys()][i], getItem: key => entries.get(key),
+    setItem: (key, value) => entries.set(key, value), removeItem: key => entries.delete(key),
+  }
+  let n = 0
+  const session = vm.runInNewContext(source.slice(0, source.indexOf('function readSavedNavigation')) +
+    '\nrecoverySession', {localStorage, uid: () => ++n, nowIso: () => String(++n)})
+  const m = normalizeMeeting({record:{plainText:'原文'},minutes:{versions:[{id:'saved'}]}})
+  const a = session(m), b = session(m)
+  const draft = structuredClone(m)
+  draft.minutes.versions.push({id:'pending',data:{会议决议正文:'采用 AI 前的手稿'}})
+  assert.ok(a.write(draft))
+  assert.equal(b.find().meeting.minutes.versions.length, 1)
+  assert.equal(b.find().meeting.minutes.versions[0].data.会议决议正文, '采用 AI 前的手稿')
+  assert.ok(b.write({...m,title:'窗口 B'}))
+  assert.equal(entries.size, 2)
+  b.commit(m, true)
+  assert.equal(entries.size, 1)
+  const old = b.find()
+  b.restoring(old)
+  draft.record.plainText = '窗口 A 新输入'
+  a.write(draft)
+  b.commit(old.meeting, true)
+  assert.equal(b.find().meeting.record.plainText, '窗口 A 新输入')
+  localStorage.setItem = () => { throw new Error('quota') }
+  assert.equal(b.write(m), false)
+  assert.equal(entries.size, 1)
+  a.commit(draft, true)
+  entries.set('mw.draft.' + m.id, JSON.stringify({savedAt:'1',meeting:{...m,title:'旧草稿'}}))
+  assert.equal(b.find().meeting.title, '旧草稿')
+})
+
+await check('failed backup rotation leaves the meeting intact and recovery preserves the good backup', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mw-backup-'))
+  try {
+    const store = new MeetingStore(null, {dataDir:dir})
+    await store.init()
+    const m = await store.createMeeting({title:'原始内容'})
+    const file = path.join(dir, 'meetings', m.id + '.json')
+    const raw = await fs.readFile(file, 'utf8')
+    await fs.mkdir(file + '.bak')
+    await assert.rejects(store.saveMeeting({...m,title:'无法写入'}, m.revision))
+    assert.equal(await fs.readFile(file, 'utf8'), raw)
+    assert.equal(store.getMeeting(m.id).revision, m.revision)
+    await fs.rmdir(file + '.bak')
+    await fs.writeFile(file + '.bak', raw)
+    await fs.writeFile(file, '{')
+    const reopened = new MeetingStore(null, {dataDir:dir})
+    await reopened.init()
+    await reopened.saveMeeting({...reopened.getMeeting(m.id),title:'恢复后'}, m.revision)
+    assert.equal(await fs.readFile(file + '.bak', 'utf8'), raw)
+    assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).title, '恢复后')
+  } finally { await fs.rm(dir, {recursive:true,force:true}) }
+})
+
+await check('snapshot retention is bounded by age and keeps the newest 30 operation backups', () => {
+  const now = Date.UTC(2026,11,21)
+  const rows = Array.from({length:31*24*12}, (_,i) => ({time:now-i*300000,kind:'auto'}))
+  const keys = Array.from({length:40}, (_,i) => ({time:now-(40+i)*86400000,kind:'restore'}))
+  const removed = new Set(expiredSnapshots([...rows,...keys], now))
+  const kept = rows.filter(row=>!removed.has(row))
+  assert.equal(kept.length, 12+23+29)
+  assert.ok(kept.every(row => now-row.time < 30*86400000))
+  assert.deepEqual(keys.filter(row=>!removed.has(row)), keys.slice(0,30))
+  assert.deepEqual(expiredSnapshots([rows[0],{time:now,kind:'auto'}], now),[rows[0]])
+})
+
+await check('snapshots are independent, revision checked, deduplicated and safe on disk failure', async () => {
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'mw-snapshot-'))
+  try {
+    const store=new MeetingStore(null,{dataDir:dir})
+    await store.init()
+    const {snapshots}=store
+    let m=await store.createMeeting({record:{plainText:'编辑前'}})
+    const {id}=m
+    const handler=createApiHandler(store,{})
+    async function call(method,params={}) {
+      const req=Readable.from([Buffer.from(JSON.stringify({method,params:{id,...params}}))])
+      req.method='POST'
+      let result
+      await handler(req,{writeHead(){},end(b){result=JSON.parse(b)}})
+      return result
+    }
+    m=await store.saveMeeting({...m,record:{...m.record,plainText:'编辑后',versions:[{id:'manual',plainText:'手动'}]},
+      minutes:{...m.minutes,data:{会议决议正文:'当前纪要'}},followUps:[{title:'不复制'}]},m.revision,'a')
+    assert.equal((await snapshots.entries(id)).length,1)
+    await snapshots.tick()
+    await snapshots.tick()
+    const rows=(await call('snapshot.list')).data
+    assert.deepEqual(rows.map(x=>x.kind),['auto','edit'])
+    assert.equal((await snapshots.read(id,rows[1].name)).record.plainText,'编辑前')
+    const saved=(await call('snapshot.get',{name:rows[0].name})).data
+    assert.equal(saved.record.plainText,'编辑后')
+    assert.equal(saved.minutes.data.会议决议正文,'当前纪要')
+    assert.ok(!saved.record.versions && !saved.minutes.versions && !saved.followUps && !saved.exports)
+    assert.equal((await call('snapshot.get',{name:'../workspace.json'})).ok,false)
+    const file=path.join(dir,'meetings',id+'.json')
+    const original=await fs.readFile(file,'utf8')
+    assert.equal((await call('snapshot.create',{kind:'restore',expectedRevision:m.revision-1})).error.code,'conflict')
+    const params={kind:'restore',expectedRevision:m.revision}
+    assert.ok((await call('snapshot.create',params)).ok)
+    assert.ok((await call('snapshot.create',params)).ok)
+    assert.equal((await snapshots.entries(id)).length,3)
+    assert.equal(await fs.readFile(file,'utf8'),original)
+    const bad=(await snapshots.entries(id))[0].name
+    await fs.writeFile(path.join(snapshots.dir(id),bad),'{}')
+    assert.equal((await call('snapshot.get',{name:bad})).ok,false)
+    const write=store.atomicWrite.bind(store)
+    store.atomicWrite=(file,...args)=>{
+      if(file.startsWith(snapshots.root)) throw new Error('模拟快照写入失败')
+      return write(file,...args)
+    }
+    assert.equal((await call('snapshot.create',params)).ok,false)
+    m=await store.saveMeeting({...m,record:{...m.record,plainText:'仍能保存'}},m.revision,'b')
+    await snapshots.tick()
+    assert.equal(JSON.parse(await fs.readFile(file,'utf8')).record.plainText,'仍能保存')
+    assert.equal(m.record.versions[0].plainText,'手动')
+    store.atomicWrite=write
+    await snapshots.tick()
+    const latest=(await snapshots.entries(id))[0]
+    assert.equal((await snapshots.read(id,latest.name)).record.plainText,'仍能保存')
+    await store.deleteMeeting(id)
+    assert.ok((await snapshots.entries(id)).length)
+    await store.purgeMeeting(id)
+    assert.equal((await snapshots.entries(id)).length,0)
+  } finally {await fs.rm(dir,{recursive:true,force:true})}
+})
+
+await check('snapshot restoration isolates sections and keeps newer exclusion marks for review', async () => {
+  const source=await fs.readFile(path.join(root,'src/client/49-snapshots.js'),'utf8')
+  const restore=vm.runInNewContext(source+'\nrestoreSnapshotSection',{nowIso:()=> 'now'})
+  const current=normalizeMeeting({record:{plainText:'新记录'},minutes:{data:{会议决议正文:'新纪要'},finalizedAt:'t'},
+    actionItems:[{desc:'保留'}],annotations:[{type:'irrelevant',quote:'新记录'}]})
+  const saved={record:{plainText:'旧记录',html:''},minutes:{data:{会议决议正文:'旧纪要'}},annotations:[]}
+  const record=restore(current,saved,'record')
+  assert.equal(record.record.plainText,'旧记录')
+  assert.equal(record.annotations[0].orphaned,true)
+  assert.equal(record.minutes,current.minutes)
+  const minutes=restore(current,saved,'minutes')
+  assert.equal(minutes.minutes.data.会议决议正文,'旧纪要')
+  assert.equal(minutes.minutes.finalizedAt,null)
+  assert.equal(minutes.record,current.record)
+  assert.equal(minutes.actionItems,current.actionItems)
+  assert.equal(minutes.followUps,current.followUps)
+})
+
 console.log('Passed test groups:',passed)

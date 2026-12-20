@@ -3,6 +3,64 @@ window.__ModuleLoader__.load({
   factory(require) {
     var module = { exports: {} };
     var exports = module.exports;
+// Shared by the host and the generated browser bundle. No HTML in the data model.
+function chineseNumber(i) {
+  const digits = '零一二三四五六七八九'
+  if (i < 10) return digits[i]
+  if (i >= 100) return String(i)
+  return (i >= 20 ? digits[Math.floor(i / 10)] : '') + '十' + (i % 10 ? digits[i % 10] : '')
+}
+
+function resolutionBody(data) {
+  if (typeof data?.会议决议正文 === 'string') return data.会议决议正文
+  const lines = [data?.决议概述 || '']
+  let n = 0
+  for (const group of Array.isArray(data?.会议决议) ? data.会议决议 : []) {
+    if (String(group?.议题 ?? '').trim()) lines.push('# ' + chineseNumber(++n) + '、' + group.议题)
+    let j = 0
+    for (const item of Array.isArray(group?.条目) ? group.条目 : []) {
+      if (String(item ?? '').trim()) lines.push(++j + '. ' + item)
+    }
+  }
+  return lines.filter(Boolean).join('\n')
+}
+
+function resolutionBlocks(body) {
+  return body.split(/\r\n?|\n/).map(line => {
+    const heading = line.match(/^(#{1,3})[ \t]+/)
+    const level = heading?.[1].length || 0
+    const text = line.slice(heading?.[0].length || 0)
+    const runs = text.split(/\*\*([^*]+)\*\*/g).map((value, i) => ({ value, bold: i % 2 === 1 })).filter(r => r.value)
+    const plain = runs.map(r => r.value).join('')
+    const numbered = /^(?:\d+[、．]|\d+\.(?!\d)|[（(]\d+[）)])/.test(plain)
+    return { level, runs, plain, numbered }
+  })
+}
+
+const chineseIndices = new Map(Array.from({length: 99}, (_, i) => [chineseNumber(i + 1), i + 1]))
+
+function resolutionWarnings(body) {
+  const warnings = []
+  const blocks = resolutionBlocks(body)
+  if (!blocks.some(b => !b.level && b.plain.trim())) warnings.push({code:'resolutions_missing', message:'会议决议缺少正文。'})
+  const sequence = new Map()
+  for (const {plain,level} of blocks) {
+    const match = plain.match(/^([（(]?)([一二三四五六七八九十]+|\d+)([）)、．]|\.(?!\d))/)
+    if (!match && !level) continue
+    const [,open,number] = match || []
+    const cn = chineseIndices.has(number)
+    const depth = level || (cn ? (open ? 2 : 1) : (open ? 4 : 3))
+    for (const key of sequence.keys()) if (key > depth) sequence.delete(key)
+    if (!match) { sequence.delete(depth); continue }
+    const current = cn ? chineseIndices.get(number) : Number(number)
+    const previous = sequence.get(depth)
+    if (previous && previous.cn === cn && previous.open === open && current !== previous.current + 1)
+      warnings.push({code:'resolution_number', message:'请核对重复或跳号的段落编号「' + match[0] + '」'})
+    sequence.set(depth, {current, cn, open})
+  }
+  return warnings
+}
+
 
 /* ---- 00-base.js ---- */
 /* 会议工作台 Client — a no-build React module split into ordered source fragments. */
@@ -51,6 +109,7 @@ const ANN_META = {
   action: { label: '行动事项', short: '行动', tone: 'blue', key: '1' },
   followup: { label: '需跟进事项', short: '跟进', tone: 'orange', key: '2' },
   highlight: { label: '重点内容', short: '重点', tone: 'yellow', key: '3' },
+  irrelevant: { label: '不相关', short: '不相关', tone: 'gray', key: '4' },
 }
 const ACTION_FIELD_LABELS = {
   desc: '事项描述', plan: '行动计划', standard: '检查标准', deadline: '计划时间', owner: '责任人', department: '责任部门',
@@ -102,13 +161,6 @@ function fmtDateTime(value) {
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return String(value).slice(0, 16).replace('T', ' ')
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
-
-function cnNum(i) {
-  const digits = '零一二三四五六七八九'
-  if (i < 10) return digits[i]
-  if (i >= 100) return String(i)
-  return (i >= 20 ? digits[Math.floor(i / 10)] : '') + '十' + (i % 10 ? digits[i % 10] : '')
 }
 
 function plainFromHtml(html) {
@@ -208,7 +260,7 @@ async function mwApi(method, params = {}, signal = undefined) {
     })
   } catch (error) {
     if (error && error.name === 'AbortError') throw error
-    const wrapped = new Error('无法连接会议工作台的本地服务。请确认 DSH 正在运行；你的内容和本地草稿仍在。')
+    const wrapped = new Error('无法连接会议工作台的本地服务。请确认 DSH 正在运行。')
     wrapped.code = 'network_error'
     throw wrapped
   }
@@ -460,6 +512,7 @@ const MW_BASE_STYLE = `
 .mw-root ::highlight(mw-decision) { background-color: rgba(70, 160, 110, .25); }
 .mw-root ::highlight(mw-action) { background-color: rgba(66, 128, 215, .23); }
 .mw-root ::highlight(mw-followup) { background-color: rgba(225, 145, 50, .27); }
+.mw-root ::highlight(mw-irrelevant) { background-color: rgba(132, 140, 154, .35); }
 .mw-root ::highlight(mw-highlight) { background-color: rgba(232, 197, 62, .33); }
 @media (max-width: 1050px) {
 
@@ -591,6 +644,19 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
 .mw-detail .mw-item-card { padding: 12px; border-color: var(--line); }
 .mw-detail .mw-item-head .mw-badge { white-space: normal; }
 .mw-drawer-mask { position: absolute; inset: 0; z-index: 3; border: none; background: rgba(0,0,0,.18); }
+.mw-body-edit { border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--surface); }
+.mw-body-tools {
+  position: sticky; top: 0; z-index: 1;
+  background: inherit; border-radius: 7px 7px 0 0;
+  padding: 8px; border-bottom: 1px solid var(--dsw-alias-border-l2);
+}
+.mw-body-prose { font-size: 14px; line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mw-body-prose[contenteditable] { padding: 14px 18px; min-height: 260px; outline-offset: -2px; }
+.mw-body-prose p, .mw-body-prose div { margin: 0 0 6px; }
+.mw-body-prose :is(h1,h2,h3) { margin: 12px 0 6px; font-weight: 650; line-height: 1.6; }
+.mw-body-prose h1 { font-size: 18px; }
+.mw-body-prose h2 { font-size: 16px; }
+.mw-body-prose h3 { font-size: 14px; }
 .mw-minutes, .mw-draft { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .mw-minutes-bar { flex-wrap: wrap; }
 .mw-minutes > .mw-notice { margin: 6px 12px 0 !important; max-height: 18%; overflow: auto; flex-shrink: 1; }
@@ -606,10 +672,6 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
 .mw-draft .mw-field { gap: 6px; }
 .mw-draft :is(.mw-textarea,.mw-input) { font-size: 14px; padding: 7px 10px; }
 .mw-draft .mw-textarea { field-sizing: content; min-height: 60px; max-height: 45vh; line-height: 1.75; }
-.mw-topic { padding: 14px; margin-top: 12px; border-radius: var(--dsw-radius-md, 8px); background: var(--surface); }
-.mw-topic .mw-item-head input { flex: 1 1 160px; font-weight: 500; }
-.mw-resolution { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: start; gap: 6px; margin: 10px 0; }
-.mw-resolution .mw-textarea { min-height: 40px; }
 .mw-draft-scroll > .mw-empty { border: none; margin: 12% auto 0; font-size: 14px; max-width: 460px; }
 .mw-draft-scroll > .mw-empty strong { font-size: 18px; margin-bottom: 8px; }
 .mw-draft-scroll > .mw-empty .mw-btn { margin-top: 10px; height: 36px; padding-inline: 14px; font-size: 14px; }
@@ -623,9 +685,6 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
   .mw-draft-scroll { padding-inline: 14px; }
   .mw-draft .mw-grid2, .mw-draft .mw-grid3 { grid-template-columns: minmax(0,1fr); }
   .mw-draft :is(.mw-action-top-grid,.mw-action-short-grid) { grid-template-columns: minmax(0,1fr) !important; }
-  .mw-resolution { grid-template-columns: auto minmax(0,1fr); }
-  .mw-resolution > .mw-row { grid-column: 2; justify-content: end; }
-  .mw-topic { padding: 10px; }
   .mw-sections .mw-toolbtn { padding: 0 3px; }
 }
 @container workbench (width < 900px) {
@@ -987,6 +1046,9 @@ body[data-ds-dark-theme] .mw-settings { color-scheme: dark; }
 .mw-pref-body .mw-btn:not(.mw-btn-primary):hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, var(--surface)); }
 .mw-pref-surface { background: var(--surface); border-radius: var(--radius); padding: 16px; gap: 12px; }
 .mw-pref-template + .mw-pref-template { border-top: 1px solid var(--line); padding-top: 16px; }
+.mw-rewrite-rule { display: grid; gap: 6px; min-width: 0; }
+.mw-rewrite-rule strong { font-size: 13px; font-weight: 500; }
+.mw-rewrite-rule textarea { width: 100%; line-height: 1.65; resize: vertical; }
 .mw-pref-advanced { padding: 18px 0; }
 .mw-pref-body summary { cursor: pointer; font-weight: 500; }
 .mw-pref-footer { position: sticky; bottom: 0; background: var(--dsw-alias-bg-base); padding: 14px 0; }
@@ -1109,6 +1171,23 @@ function Icon({ name, size = 15, style = undefined }) {
     strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
     style: { flex: '0 0 auto', display: 'block', ...(style || {}) },
   }, paths.map((d, i) => h('path', { key: i, d })))
+}
+
+function RegenerateMinutesIcon() {
+  const gradientId = 'mw-regenerate-' + React.useId()
+  return h('svg', {
+    width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true,
+    style: { flex: '0 0 auto', display: 'block' },
+  },
+    h('defs', null, h('linearGradient', { id: gradientId, x2: '100%', y2: '100%' },
+      h('stop', { offset: '0%', stopColor: '#0088ce' }),
+      h('stop', { offset: '100%', stopColor: '#9462f5' }))),
+    h('path', {
+      d: 'M20 9a8 8 0 1 0 .2 5M20 4v5h-5',
+      stroke: 'url(#' + gradientId + ')', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+    }),
+    h('path', { d: 'M12 7.5l1.3 3.2 3.2 1.3-3.2 1.3-1.3 3.2-1.3-3.2L7.5 12l3.2-1.3Z',
+      fill: 'url(#' + gradientId + ')' }))
 }
 
 function Button({ children, onClick, tone = '', size = '', disabled = false, title, type = 'button', style, className, busy = false, form }) {
@@ -1413,8 +1492,34 @@ function actionMissing(a) {
   return ACTION_FIELD_KEYS.filter(k => !String(a[k] || '').trim()).map(k => ACTION_FIELD_LABELS[k])
 }
 
+// Only offer to unlink quotes absent from the current text. Repeated or
+// still-present quotes must keep their privacy protection.
+function missingPersonalMarks(meeting) {
+  const compact = text => String(text || '').replace(/\s/g, '')
+  const plain = compact(meeting.record.plainText)
+  if (!plain) return []
+  const fields = meeting.actionItems.flatMap(a => [a.desc, a.plan, a.sourceQuote]).map(compact)
+  return meeting.annotations.filter(a => {
+    const quote = compact(a.quote)
+    return ['followup','private'].includes(a.type) && quote && !plain.includes(quote)
+      && !fields.some(field => field.includes(quote))
+  })
+}
+
+function unlinkMissingMarks(meeting, marks) {
+  const missing = missingPersonalMarks(meeting)
+  const ids = new Set(marks.filter(a => missing.some(b => b.id === a.id && b.quote === a.quote)).map(a => a.id))
+  if (!ids.size) return meeting
+  return { ...meeting, annotations: meeting.annotations.filter(a => !ids.has(a.id)),
+    followUps: meeting.followUps.map(f => {
+      if (!ids.has(f.sourceAnnotationId)) return f
+      const { sourceAnnotationId, ...item } = f
+      return item
+    }) }
+}
+
 function ActionItemsEditor({ meeting, updateMeeting, workspace, standalone = false, onLocate, notify, onFlush, readOnly = false }) {
-  const [extract, setExtract] = useState({ loading: false, result: null, candidates: [], error: '' })
+  const [suggestion, setSuggestion] = useState({ loading: false, result: null, candidates: [], error: '' })
   const [dragId, setDragId] = useState(null)
   const [dragOverId, setDragOverId] = useState(null)
   const items = [...(meeting.actionItems || [])].sort((a, b) => (a.order || 0) - (b.order || 0))
@@ -1481,84 +1586,58 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, standalone = fal
       return { ...m, actionItems: list.map((a, i) => ({ ...a, order: i })) }
     })
   }
-  async function runExtract(target = null) {
-    if (!items.includes(target)) target = null
-    if (extract.loading) return
-    setExtract({ loading: true, result: null, candidates: [], error: '' })
+  async function structureItem(target) {
+    if (suggestion.loading || !items.some(a => a.id === target?.id)) return
+    setSuggestion({ loading: true, result: null, candidates: [], error: '' })
     try {
       await onFlush?.()
-      const result = await mwApi(target ? 'ai.structure-action' : 'ai.extract-actions', { id: meeting.id, actionId:target?.id })
-      if (target) result.target = target
-      setExtract({ loading: false, result, candidates: result.items.map(item => ({ ...item, checked: true })), error: '' })
+      const result = await mwApi('ai.structure-action', { id: meeting.id, actionId: target.id })
+      result.target = target
+      setSuggestion({ loading: false, result, candidates: result.items.map(item => ({ ...item, checked: true })), error: '' })
     } catch (error) {
-      setExtract({ loading: false, result: null, candidates: [], error: errorMessage(error) })
+      const missing = error.code === 'private_anchor' ? missingPersonalMarks(meeting) : []
+      setSuggestion({ loading: false, result: null, candidates: [], error: errorMessage(error),
+        target, missing, reviewing: missing.length > 0, anchorError: error.code === 'private_anchor' })
     }
   }
   function updateCandidate(index, key, value) {
-    setExtract(prev => ({ ...prev, candidates: prev.candidates.map((c, i) => i === index ? { ...c, [key]: value } : c) }))
+    setSuggestion(prev => ({ ...prev, candidates: prev.candidates.map((c, i) => i === index ? { ...c, [key]: value } : c) }))
   }
   function toggleCandidate(index, checked) {
-    setExtract(prev => ({ ...prev, candidates: prev.candidates.map((c, i) => i === index ? { ...c, checked } : c) }))
+    setSuggestion(prev => ({ ...prev, candidates: prev.candidates.map((c, i) => i === index ? { ...c, checked } : c) }))
   }
   function confirmCandidates() {
-    const picked = extract.candidates.filter(c => c.checked && (c.desc || '').trim())
+    const picked = suggestion.candidates.filter(c => c.checked && (c.desc || '').trim())
     if (!picked.length) { notify?.('请至少勾选一条行动事项。'); return }
-    const target = extract.result?.target
-    if (target) {
-      if (picked.length !== 1) return notify?.('请选择一条建议。')
-      if (items.find(a=>a.id===target.id)?.updatedAt !== target.updatedAt) return notify?.('原事项已更新，请重新整理。')
-      const patch = {}
-      for (const key of ACTION_FIELD_KEYS) {
-        if (!target[key] || (key==='desc' && target.desc === target.sourceQuote.replace(/\s+/g,' ').trim()))
-          patch[key] = picked[0][key] || target[key]
-      }
-      updateOne(target.id,patch)
-      setExtract({loading:false,result:null,candidates:[],error:''})
-      return notify?.('已采用建议，手动填写的字段已保留。')
+    const target = suggestion.result?.target
+    if (picked.length !== 1) return notify?.('请选择一条建议。')
+    if (items.find(a=>a.id===target.id)?.updatedAt !== target.updatedAt) return notify?.('原事项已更新，请重新整理。')
+    const patch = {}
+    for (const key of ACTION_FIELD_KEYS) {
+      if (!target[key] || (key==='desc' && target.desc === target.sourceQuote.replace(/\s+/g,' ').trim()))
+        patch[key] = picked[0][key] || target[key]
     }
-    let added = 0
-    let firstId
-    updateMeeting(m => {
-      const list = [...m.actionItems]
-      const existing = new Set(list.map(a => String(a.desc || '').replace(/\s+/g, '').toLowerCase()).filter(Boolean))
-      let order = list.reduce((max, a) => Math.max(max, a.order || 0), -1) + 1
-      for (const c of picked) {
-        const norm = String(c.desc || '').replace(/\s+/g, '').toLowerCase()
-        if (existing.has(norm)) continue
-        existing.add(norm)
-        const id = uid('action')
-        firstId ||= id
-        list.push({
-          id, desc: c.desc || '', plan: c.plan || '', standard: c.standard || '',
-          deadline: c.deadline || '', owner: c.owner || '', department: c.department || '',
-          sourceAnnotationId: null, sourceQuote: c.sourceQuote || '', order: order++, createdAt: nowIso(), updatedAt: nowIso(),
-        })
-        added++
-      }
-      return { ...m, actionItems: list }
-    })
-    setExtract({ loading: false, result: null, candidates: [], error: '' })
-    if (firstId) reveal(firstId, 'desc')
-    notify?.(`已加入 ${added} 条 AI 提取的行动事项。所有字段仍可继续修改。`)
+    updateOne(target.id,patch)
+    setSuggestion({loading:false,result:null,candidates:[],error:''})
+    return notify?.('已采用建议，手动填写的字段已保留。')
   }
-  const ExtractingModal = extract.result ? h(Modal, {
-    title: extract.result.target ? '整理此项 · 仅补空字段和原始描述' : 'AI 提取的行动事项 — 请确认', width: 920, onClose: () => setExtract(prev => ({ ...prev, result: null, candidates: [] })),
+  const suggestionModal = suggestion.result ? h(Modal, {
+    title: '整理此项 · 仅补空字段和原始描述', width: 920, onClose: () => setSuggestion(prev => ({ ...prev, result: null, candidates: [] })),
     footer: [
-      h(Button, { key: 'cancel', onClick: () => setExtract(prev => ({ ...prev, result: null, candidates: [] })) }, '取消，不添加'),
-      h(Button, { key: 'add', tone: 'primary', onClick: confirmCandidates }, extract.result.target ? '采用所选建议' : `添加已勾选的 ${extract.candidates.filter(c => c.checked).length} 条`),
+      h(Button, { key: 'cancel', onClick: () => setSuggestion(prev => ({ ...prev, result: null, candidates: [] })) }, '取消'),
+      h(Button, { key: 'add', tone: 'primary', onClick: confirmCandidates }, '采用所选建议'),
     ],
   }, [
     D({ key: 'warn', className: 'mw-notice warn', style: { marginBottom: 8 } }, [
-      ...(extract.result.warnings || []).map((w, i) => h('div', { key: i }, w)),
-      extract.result.duplicates?.length ? h('div', { key: 'd' }, `已自动排除 ${extract.result.duplicates.length} 条与现有行动事项重复的结果。`) : null,
+      ...(suggestion.result.warnings || []).map((w, i) => h('div', { key: i }, w)),
     ]),
-    extract.candidates.length ? D({ key: 'list' }, extract.candidates.map((c, i) => D({ key: i, className: 'mw-item-card' }, [
+    suggestion.candidates.length ? D({ key: 'list' }, suggestion.candidates.map((c, i) => D({ key: i, className: 'mw-item-card' }, [
       D({ key: 'h', className: 'mw-item-head' }, [
         h('input', { key: 'c', type: 'checkbox', checked: c.checked, onChange: e => toggleCandidate(i, e.target.checked) }),
         h('span', { key: 'i', className: 'mw-item-index' }, `候选 ${i + 1}`),
         c.missingFields?.length ? h(Badge, { key: 'm', tone: 'yellow' }, `待补：${c.missingFields.join('、')}`) : h(Badge, { key: 'm', tone: 'green' }, '字段完整'),
         h('span', { key: 's', className: 'mw-grow' }),
-        h(Button, { key: 'del', size: 'sm', onClick: () => setExtract(prev => ({ ...prev, candidates: prev.candidates.filter((_, j) => j !== i) })) }, '不采用'),
+        h(Button, { key: 'del', size: 'sm', onClick: () => setSuggestion(prev => ({ ...prev, candidates: prev.candidates.filter((_, j) => j !== i) })) }, '不采用'),
       ]),
       D({ key: 'g', className: 'mw-grid3' }, ACTION_FIELD_KEYS.map(key => h('label', { key, className: 'mw-field' }, [
         h('span', { key: 'l', className: 'mw-field-title' }, ACTION_FIELD_LABELS[key]),
@@ -1568,10 +1647,27 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, standalone = fal
       ]))),
       c.sourceQuote ? h('div', { key: 'q', className: 'mw-quote' }, `来源：${c.sourceQuote}`) : null,
       c.confirmations?.length ? h('div', { key: 'cf', className: 'mw-xs mw-muted', style: { marginTop: 4 } }, `请确认：${c.confirmations.join('；')}`) : null,
-    ]))) : h('div', { key: 'empty', className: 'mw-empty-inline' }, '没有发现需要新增的、与现有事项不重复的行动事项。'),
+    ]))) : h('div', { key: 'empty', className: 'mw-empty-inline' }, '没有可采用的整理建议。'),
   ]) : null
 
+  function closeReview() { setSuggestion(prev => ({ ...prev, reviewing: false })) }
+  function confirmReview() {
+    updateMeeting(m => unlinkMissingMarks(m, suggestion.missing))
+    // structureItem flushes the change before requesting any model input.
+    void structureItem(suggestion.target)
+  }
   return D({ ref: root, className: 'mw-action-editor' }, [
+    suggestion.reviewing && h(Modal, { key: 'review', title: '核对失效的个人标注', onClose: closeReview,
+      footer: [
+        h(Button, { key: 'cancel', onClick: closeReview }, '取消'),
+        h(Button, { key: 'confirm', tone: 'primary', onClick: confirmReview }, '解除关联并继续整理'),
+      ] }, [
+      D({ key: 'hint', className: 'mw-notice warn' }, '以下原句已找不到。请核对当前记录，确认其中没有改写后仍需保密的内容。如有，请取消并在会议记录中重新标记「需跟进」。'),
+      ...suggestion.missing.map(a => D({ key: a.id, className: 'mw-quote' }, a.quote)),
+      h('h3', { key: 'label' }, '当前会议记录'),
+      h('pre', { key: 'record', className: 'mw-pre', style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, meeting.record.plainText),
+      D({ key: 'note', className: 'mw-small' }, '确认后将移除以上失效标注，保留会议原文、跟进事项和完成状态。保存并通过隐私检查后，仅发送当前事项的来源原文和会议日期给 AI。'),
+    ]),
     D({ key: 'top', className: 'mw-row mw-row-wrap mw-action-tools' }, [
       Span({ key: 'c', className: 'mw-small mw-muted', role: 'status' },
         standalone ? `共 ${items.length} 条 · ${items.length - missingCount} 条信息完整` : `${items.length} 条行动事项`),
@@ -1581,14 +1677,13 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, standalone = fal
       Span({ key: 'g', className: 'mw-grow' }),
       standalone && items.length > 0 && h(Button, { key: 'toggle', size: 'sm', tone: 'ghost',
         onClick: () => setExpanded(new Set(allOpen ? [] : items.map(a => a.id))) }, allOpen ? '全部收起' : '全部展开'),
-      !readOnly && h(Button, { key: 'extract', size: 'sm', onClick: () => runExtract(), busy: extract.loading,
-        title: '从会议记录提取候选，确认后添加' }, h(Icon, { name: 'sparkles' }), extract.loading ? '识别中…' : 'AI 提取'),
       !readOnly && h(Button, { key: 'add', size: 'sm', tone: standalone ? 'primary' : '', onClick: addBlank },
         h(Icon, { name: 'plus' }), standalone ? '新增事项' : '手动新增'),
     ]),
-    extract.error ? h(Notice, { key: 'err', tone: 'error', style: { marginBottom: 6 } }, [
-      D({ key: 'm' }, `AI 提取失败：${extract.error}`),
-      h(Button, { key: 'retry', size: 'sm', onClick: runExtract, style: { marginTop: 4 } }, '重试'),
+    suggestion.error ? h(Notice, { key: 'err', tone: 'error', style: { marginBottom: 6 } }, [
+      D({ key: 'm' }, suggestion.missing?.length ? `有 ${suggestion.missing.length} 条个人标注找不到原句，尚未发送给 AI。` : `AI 整理失败：${suggestion.error}`),
+      suggestion.missing?.length ? h(Button, { key: 'review', size: 'sm', onClick: () => setSuggestion(prev => ({ ...prev, reviewing: true })) }, '核对失效标注')
+        : !suggestion.anchorError && h(Button, { key: 'retry', size: 'sm', onClick: () => structureItem(suggestion.target), style: { marginTop: 4 } }, '重试'),
     ]) : null,
     items.length ? items.map((a, i) => {
       const missing = actionMissing(a)
@@ -1630,11 +1725,11 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, standalone = fal
         open && a.sourceQuote && D({ key: 'source', className: 'mw-action-source' },
           h('details', { className: 'mw-grow' }, h('summary', null, '来源原文'), D({ className: 'mw-quote' }, a.sourceQuote)),
           onLocate && h(Button, { size: 'sm', tone: 'ghost', onClick: () => onLocate(a.sourceQuote, 0) }, '定位原文'),
-          !readOnly && h(Button, { size: 'sm', tone: 'ghost', disabled: extract.loading, onClick: () => runExtract(a) },
+          !readOnly && h(Button, { size: 'sm', tone: 'ghost', disabled: suggestion.loading, onClick: () => structureItem(a) },
             h(Icon, { name: 'sparkles' }), 'AI 整理此项')),
       ])
-    }) : h(EmptyState, { key: 'empty', title: '暂无行动事项' }, '选中会议记录中的文字并标记为「行动」，或手动新增。AI 提取的候选需确认后才会加入。'),
-    ExtractingModal,
+    }) : h(EmptyState, { key: 'empty', title: '暂无行动事项' }, '选中会议记录中的文字并标记为「行动」，或手动新增。'),
+    suggestionModal,
   ])
 }
 
@@ -1647,18 +1742,18 @@ function AnnotationsPanel({ meeting, updateMeeting, onLocate, notify }) {
   }
   const plain = meeting.record.plainText || ''
   return D({ className: 'mw-annotations' }, [
-    D({ key: 'hint', className: 'mw-xs mw-muted', style: { marginBottom: 8, lineHeight: 1.65 } }, '标注只保留行动、跟进和重点。蓝色“行动”、黄色“重点”会进入整理参考；橙色“需跟进”在程序侧不进入 AI 输入，也不导出 Word。'),
+    D({ key: 'hint', className: 'mw-xs mw-muted', style: { marginBottom: 8, lineHeight: 1.65 } }, '生成正式纪要时，系统会在发送给 AI 前排除「不相关」的原文。需跟进事项可在跟进清单中管理。'),
     annotations.length ? annotations.map(ann => {
       const meta = ANN_META[ann.type] || ANN_META.highlight
       const source = plain.replace(/\s/g,'')
       const quote = ann.quote.replace(/\s/g,'')
       const found = !ann.orphaned && quote && source.includes(quote)
-      const ambiguous = ann.type==='followup' && found && source.indexOf(quote)!==source.lastIndexOf(quote)
+      const ambiguous = ['followup', 'irrelevant'].includes(ann.type) && found && source.indexOf(quote, source.indexOf(quote) + 1) >= 0
       return D({ key: ann.id, className: 'mw-item-card' }, [
         D({ key: 'h', className: 'mw-item-head' }, [
           h('span', { key: 'd', className: `mw-dot ${meta.tone}` }),
           h('select', { key: 't', className: 'mw-select', style: { width: 132, minHeight: 25, padding: '2px 6px', fontSize: 11 }, value: ann.type, onChange: e => {
-            if (ann.type === 'followup' && !window.confirm('更改后这段原文可能进入正式纪要，确认继续？')) return
+            if (ann.type === 'irrelevant' && !window.confirm('更改后这段原文可能进入正式纪要，确认继续？')) return
             update(ann.id, { type: e.target.value })
           } }, Object.entries(ANN_META).map(([k, v]) => h('option', { key: k, value: k }, v.label))),
           (!found || ambiguous) ? h(Badge, { key: 'o', tone: 'yellow' }, ambiguous ? '原文重复，请重新标注完整句子' : '原文未定位') : null,
@@ -1668,7 +1763,7 @@ function AnnotationsPanel({ meeting, updateMeeting, onLocate, notify }) {
         ]),
         h('div', { key: 'q', className: 'mw-quote' }, ann.quote),
       ])
-    }) : h(EmptyState, { title: '尚无会议标注' }, '在会议记录中选中文字，使用浮动条或 Alt/Option + 1–3 快速标注。')
+    }) : h(EmptyState, { title: '尚无会议标注' }, '在会议记录中选中文字，使用浮动条或 Alt/Option + 1–4 快速标注。')
   ])
 }
 
@@ -1986,6 +2081,96 @@ function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestor
 }
 
 
+/* ---- 49-snapshots.js ---- */
+const SNAPSHOT_LABELS = {
+  auto:'定时快照', edit:'开始编辑前', ai:'采用 AI 草稿前', rewrite:'AI 改写前',
+  restore:'恢复版本前', recovery:'恢复本机草稿前',
+}
+
+function restoreSnapshotSection(current, saved, section) {
+  const updatedAt = nowIso()
+  if (section === 'record') {
+    // Keep newer privacy/exclusion marks for review if the old text has no matching mark.
+    const annotations = [...saved.annotations]
+    for (const mark of current.annotations) {
+      if (!['followup','irrelevant'].includes(mark.type)) continue
+      if (annotations.some(a => a.quote === mark.quote && a.type === mark.type)) continue
+      const id = annotations.some(a => a.id === mark.id) ? uid('annotation') : mark.id
+      annotations.push({...mark, id, orphaned:true})
+    }
+    return {...current, annotations, record:{...current.record, ...saved.record, updatedAt}}
+  }
+  return {...current, status:current.status === 'archived' ? 'archived' : 'draft',
+    minutes:{...current.minutes, ...saved.minutes, updatedAt, finalizedAt:null, templateId:''}}
+}
+
+function SnapshotHistory({meeting, section, onBack, onClose, onCheckpoint, updateMeeting, notify}) {
+  const record = section === 'record'
+  const [list, setList] = useState(null)
+  const [name, setName] = useState('')
+  const [preview, setPreview] = useState(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    const signal = controller.signal
+    mwApi('snapshot.list', {id:meeting.id}, signal).then(rows => {
+      if (!signal.aborted) setList(rows.filter(row => row.sections.includes(record ? 'r' : 'm')))
+    }).catch(e => { if (!signal.aborted) setError(errorMessage(e)) })
+    return () => controller.abort()
+  }, [meeting.id, record])
+  useEffect(() => {
+    if (!name) return
+    const controller = new AbortController()
+    const signal = controller.signal
+    mwApi('snapshot.get', {id:meeting.id, name}, signal).then(value => {
+      if (!signal.aborted) setPreview(value)
+    }).catch(e => { if (!signal.aborted) setError(errorMessage(e)) })
+    return () => controller.abort()
+  }, [meeting.id, name])
+  const text = !preview ? '' : record ? preview.record.plainText : minutesCompareText(preview.minutes.data)
+  async function restore() {
+    const scope = record ? '只恢复原始记录和关联标注，保留当前纪要、行动事项和个人跟进。请核对标注。'
+      : '只将所选纪要恢复为草稿，保留原始记录、行动事项和个人跟进。'
+    const blank = !text ? '该快照内容为空，恢复将清空当前正文。\n' : ''
+    if (!window.confirm(blank + scope + '\n恢复前会先保存当前快照。继续吗？')) return
+    setBusy(true)
+    if (!await onCheckpoint(meeting, 'restore')) { setBusy(false); return }
+    updateMeeting(m => restoreSnapshotSection(m, preview, section))
+    onClose()
+    notify(record ? '已恢复记录，正在保存。请核对关联标注。' : '已恢复纪要草稿，正在保存。')
+  }
+  async function copy() {
+    try { await navigator.clipboard.writeText(text); notify('已复制快照内容。') }
+    catch { notify('无法访问剪贴板，请在预览中选中文字复制。','error') }
+  }
+  return h(Modal, {
+    title:(record ? '会议记录' : '正式纪要') + ' · 自动快照', width:900, onClose:busy ? undefined : onClose,
+    footer:[
+      h(Button,{key:'back',onClick:onBack,disabled:busy},'返回历史版本'),
+      Span({key:'space',className:'mw-grow'}),
+      h(Button,{key:'copy',onClick:copy,disabled:!text},'复制内容'),
+      h(Button,{key:'restore',onClick:restore,disabled:!preview,busy,tone:'primary'},'恢复此版本'),
+    ],
+  }, [
+    error && h(Notice,{key:'err',tone:'error'},error),
+    D({key:'grid',className:'mw-grid2',style:{gridTemplateColumns:'minmax(180px, 1fr) minmax(0, 2fr)'}},[
+      D({key:'list',className:'mw-panel mw-scroll',style:{maxHeight:420,overflow:'auto'}},
+        !list ? (error ? null : h(Spinner)) : list.length ? list.map(row =>
+          Btn({key:row.name,type:'button',className:'mw-list-row',disabled:busy,
+            style:{width:'100%',textAlign:'left',cursor:'pointer',background:row.name===name?'var(--dsw-alias-bg-layer-2)':'transparent'},
+            onClick:()=>{ if (name!==row.name) { setError(''); setPreview(null); setName(row.name) } }},
+          D({className:'mw-list-main'},[D({key:'time'},fmtDateTime(new Date(row.time).toISOString())),
+            D({key:'kind',className:'mw-list-sub'},SNAPSHOT_LABELS[row.kind])])))
+        : D({className:'mw-empty-inline'},'暂无快照。内容变更后每 5 分钟自动保存。')),
+      D({key:'preview',className:'mw-panel mw-panel-pad mw-scroll',style:{maxHeight:420,overflow:'auto'}},
+        preview ? h('pre',{className:'mw-pre',style:{userSelect:'text'}},text || '（空白）')
+        : name && !error ? h(Spinner) : '选择快照预览，可选中部分文字复制。'),
+    ]),
+  ])
+}
+
+
 /* ---- 50-record.js ---- */
 function textOffsetRange(root, start, end) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
@@ -2029,7 +2214,7 @@ function applyAnnotationHighlights(editor, annotations) {
   if (!editor || !globalThis.CSS || !globalThis.Highlight) return
   if (!CSS.highlights) return
   for (const type of Object.keys(ANN_META)) CSS.highlights.delete(`mw-${type}`)
-  for (const type of ['highlight','action','followup']) {
+  for (const type of Object.keys(ANN_META)) {
     const group = []
     for (const ann of annotations || []) {
       if (ann.type !== type || ann.orphaned || !ann.quote) continue
@@ -2038,6 +2223,7 @@ function applyAnnotationHighlights(editor, annotations) {
     }
     if (group.length) {
       const highlight = new Highlight()
+      if (type === 'irrelevant') highlight.priority = 1
       group.forEach(range => { try { highlight.add(range) } catch {} })
       CSS.highlights.set(`mw-${type}`, highlight)
     }
@@ -2105,10 +2291,11 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
   useLayoutEffect(() => {
     const el = editorRef.current
     if (!el) return
-    if (el.innerHTML !== (meeting.record.html || '')) el.innerHTML = meeting.record.html || ''
+    if (!meeting.record.html && meeting.record.plainText) el.textContent = meeting.record.plainText
+    else if (el.innerHTML !== (meeting.record.html || '')) el.innerHTML = meeting.record.html || ''
     previousText.current = el.textContent || ''
     // Keep the browser selection when the editor is active.
-  }, [meeting.id, meeting.record.html, editorRef])
+  }, [meeting.id, meeting.record.html, meeting.record.plainText, editorRef])
 
   useEffect(() => {
     const el = editorRef.current
@@ -2146,7 +2333,7 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
       if (rect.bottom < bounds.top || rect.top > bounds.bottom) { setSelection(null); return }
       setSelection({
         quote, start, end: start + quote.length,
-        left: Math.max(bounds.left + 4, Math.min(bounds.right - 248, rect.left)),
+        left: Math.max(bounds.left + 4, Math.min(bounds.right - 290, rect.left)),
         top: Math.max(8, rect.top - 44),
       })
     }
@@ -2167,7 +2354,7 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
   }
 
   function onKeyDown(event) {
-    const digit = event.code?.match(/^Digit([123])$/)?.[1] || event.key
+    const digit = event.code?.match(/^Digit([0-9])$/)?.[1] || event.key
     if (event.altKey && !event.ctrlKey && !event.metaKey && /^[1-3]$/.test(digit)) {
       const type = Object.keys(ANN_META).find(k => ANN_META[k].key === digit)
       if (type && selectionRef.current) { event.preventDefault(); chooseAnnotation(type) }
@@ -2218,7 +2405,11 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
     if (!range) return
     matchRef.current = { index, range, start }
     setMatchLabel(`${index + 1} / ${offsets.length}`)
-    if (globalThis.CSS?.highlights) CSS.highlights.set('mw-search', new Highlight(range))
+    if (globalThis.CSS?.highlights) {
+      const highlight = new Highlight(range)
+      highlight.priority = 2
+      CSS.highlights.set('mw-search', highlight)
+    }
     else { const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range) }
     const rect = range.getBoundingClientRect()
     el.scrollTop += rect.top - el.getBoundingClientRect().top - el.clientHeight / 2
@@ -2290,7 +2481,7 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
     h('div', {
       key: 'editor', ref: editorRef, className: 'mw-editor', contentEditable: true, suppressContentEditableWarning: true,
       role: 'textbox', 'aria-multiline': 'true', 'aria-label': '原始会议记录',
-      'data-placeholder': '开始记录…选中文字可标记行动、跟进或重点。',
+      'data-placeholder': '开始记录…选中文字可标记行动、跟进、重点或不相关。',
       onInput: emit, onPaste, onKeyDown,
     }),
     footer,
@@ -2303,13 +2494,13 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
   )
 }
 
-function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab, notify, onFlush }) {
+function RecordWorkspace({ onCheckpoint, meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab, notify, onFlush }) {
   const editorRef = useRef(null)
   const shell = useRef(null)
   const width = usePanelWidth(shell)
   const narrow = width < 800
-  const [sideTab, setSideTab] = useState('actions')
-  const [sideChoice, setSideOpen] = useState(null)
+  const [sideTab, setSideTab] = useState(showAnnotations ? 'annotations' : 'actions')
+  const [sideChoice, setSideOpen] = useState(showAnnotations ? true : null)
   const sideOpen = sideChoice ?? width >= 980
   const [rightWidth, setRightWidth] = useState(() => { try { return Number(localStorage.getItem('mw.rightWidth')) || 360 } catch { return 360 } })
   const [drag, setDrag] = useState(null)
@@ -2351,13 +2542,13 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
         message = '已加入行动事项，可在事项面板补充详情。'
       } else if (type === 'followup') {
         followUps.push({ id: uid('followup'), title: quote.trim(), meetingId: m.id, sourceAnnotationId: ann.id, completed: false })
-        message = '已加入个人跟进事项，不会进入正式纪要或 Word。'
+        message = '已加入个人跟进事项。'
       } else message = `已标记为${ANN_META[type].label}。`
       return { ...m, annotations, actionItems, followUps }
     })
     if (type === 'action') setSideTab('actions')
     if (type === 'followup') setSideTab('followups')
-    if (type === 'highlight') setSideTab('annotations')
+    if (type === 'highlight' || type === 'irrelevant') setSideTab('annotations')
     if (!focusMode && !narrow) setSideOpen(true)
     notify?.(message)
   }
@@ -2386,8 +2577,9 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
     notify?.('已保存会议记录版本，可在「历史版本」中查看和恢复。')
   }
 
-  function restoreVersion(version) {
+  async function restoreVersion(version) {
     if (!window.confirm(`恢复到 ${fmtDateTime(version.at)} 的会议记录版本？\n当前记录会先保存为一个历史版本，不会丢失。`)) return
+    if (!await onCheckpoint(meeting, 'restore')) return
     const now = nowIso()
     updateMeeting(m => ({
       ...m,
@@ -2441,9 +2633,13 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
 
   const gridCols = sideOpen && !focusMode && !narrow ? `minmax(0, 1fr) 4px ${panelWidth}px` : 'minmax(0, 1fr)'
 
-  const historyModal = historyOpen ? h(Modal, {
+  const historyModal = historyOpen === 'auto' ? h(SnapshotHistory, {
+    meeting, section:'record', updateMeeting, onCheckpoint, notify,
+    onBack:()=>setHistoryOpen(true), onClose:()=>{ setHistoryOpen(false); setPreviewVersion(null) },
+  }) : historyOpen ? h(Modal, {
     title: '会议记录历史版本', width: 880, onClose: () => { setHistoryOpen(false); setPreviewVersion(null) },
     footer: [
+      h(Button, { key:'auto', onClick:()=>setHistoryOpen('auto') }, '自动快照'),
       h(Button, { key: 'save', onClick: () => { saveRecordVersion(); } }, '保存当前为历史版本'),
       h('span', { key: 'sp', className: 'mw-grow' }),
       previewVersion ? h(Button, { key: 'restore', tone: 'primary', onClick: () => restoreVersion(previewVersion) }, '恢复此版本') : null,
@@ -2478,6 +2674,170 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
 }
 
 
+/* ---- 59-resolutions.js ---- */
+function resolutionPreview(body) {
+  return D({ className: 'mw-body-prose' }, resolutionBlocks(body).map(({level, runs}, i) =>
+    h(level ? 'h' + level : 'p', { key:i }, runs.map(({value,bold}, j) =>
+      bold ? h('strong', {key:j}, value) : value))))
+}
+
+function renderResolutionEditor(root, body) {
+  const nodes = resolutionBlocks(body).map(({level, runs}) => {
+    const block = document.createElement(level ? 'h' + level : 'p')
+    for (const {value,bold} of runs) {
+      const run = document.createTextNode(value)
+      if (bold) block.appendChild(document.createElement('b')).append(run)
+      else block.append(run)
+    }
+    if (!runs.length) block.append(document.createElement('br'))
+    return block
+  })
+  root.replaceChildren(...nodes)
+}
+
+// Only read text, headings, paragraph breaks and bold from the editing surface.
+function readResolutionEditor(root) {
+  const lines = []
+  let line = null
+  function flush() {
+    if (line !== null) lines.push(line)
+    line = null
+  }
+  function visit(node, bold = false) {
+    if (node.nodeType === 3) {
+      if (node.data) line = (line ?? '') + (bold ? '**' + node.data + '**' : node.data)
+      return
+    }
+    const tag = node.nodeName
+    if (tag === 'BR') {
+      if (node.nextSibling) { line ??= ''; flush() }
+      return
+    }
+    const block = /^(P|DIV|H[1-3]|LI)$/.test(tag)
+    if (block) {
+      flush()
+      line = tag.startsWith('H') ? '#'.repeat(Number(tag[1])) + ' ' : ''
+    }
+    const weight = node.style?.fontWeight
+    const strong = weight ? weight === 'bold' || Number(weight) >= 600 : bold || tag === 'B' || tag === 'STRONG'
+    for (const child of node.childNodes) visit(child, strong)
+    if (block) flush()
+  }
+  for (const child of root.childNodes) visit(child)
+  flush()
+  return lines.join('\n')
+}
+
+// Mark boundaries on a detached copy so opening the dialog leaves undo and IME untouched.
+function selectedResolution(root, range) {
+  const copy = root.cloneNode(true)
+  function locate(node) {
+    if (node === root) return copy
+    const parent = node.parentNode
+    return locate(parent).childNodes[Array.prototype.indexOf.call(parent.childNodes, node)]
+  }
+  const selected = document.createRange()
+  selected.setStart(locate(range.startContainer), range.startOffset)
+  selected.setEnd(locate(range.endContainer), range.endOffset)
+  const start = '\uE000', end = '\uE001'
+  if (root.textContent.includes(start) || root.textContent.includes(end)) return null
+  for (const marker of [end, start]) {
+    const edge = selected.cloneRange()
+    edge.collapse(marker === start)
+    if (edge.startContainer === copy) {
+      const offset = edge.startOffset
+      const node = copy.childNodes[marker === start ? offset : offset - 1]
+      if (node?.nodeType === 1) {
+        edge.selectNodeContents(node)
+        edge.collapse(marker === start)
+      }
+    }
+    edge.insertNode(document.createTextNode(marker))
+  }
+  // Keep formatting when editing a few words within a bold run.
+  copy.normalize()
+  const marked = readResolutionEditor(copy)
+    .replace(/^(#{1,3} )\uE000/gm, start + '$1')
+    .replace(/\*\*\uE000/g, start + '**').replace(/\uE001\*\*/g, '**' + end)
+  const [before, part] = marked.split(start)
+  const [text, after] = part.split(end)
+  return {before,text,after}
+}
+
+function ResolutionEditor({body, onChange, onRewrite, notify}) {
+  const editor = useRef(null)
+  const previous = useRef(null)
+  useLayoutEffect(() => {
+    if (previous.current !== body) renderResolutionEditor(editor.current, body)
+    previous.current = body
+  }, [body])
+  function sync() {
+    const value = readResolutionEditor(editor.current)
+    if (previous.current === value) return
+    previous.current = value
+    onChange(value)
+  }
+  function selection() {
+    const sel = window.getSelection()
+    const range = sel?.rangeCount && sel.getRangeAt(0)
+    return range && editor.current.contains(range.commonAncestorContainer) ? range : null
+  }
+  function format(command, value) {
+    editor.current.focus()
+    document.execCommand(command, false, value)
+    sync()
+  }
+  function number() {
+    editor.current.focus()
+    const range = selection()
+    if (!range) return
+    const blocks = Array.from(editor.current.children)
+    const picked = blocks.filter(node => range.intersectsNode(node))
+    if (!picked.length) return format('insertText', '1. ')
+    const prev = picked[0].previousElementSibling?.textContent.match(/^(\d+)\.\s/)
+    let index = Number(prev?.[1] || 0)
+    const remove = picked.every(node => /^\d+\.\s/.test(node.textContent))
+    for (const node of picked) {
+      const edge = document.createRange()
+      edge.selectNodeContents(node)
+      edge.collapse(true)
+      const first = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode()
+      const prefix = first?.data.match(/^\d+\.\s/)
+      if (prefix) edge.setEnd(first,prefix[0].length)
+      const sel = window.getSelection()
+      sel.removeAllRanges()
+      sel.addRange(edge)
+      if (remove) format('delete')
+      else format('insertText', ++index + '. ')
+    }
+  }
+  function rewrite(selected) {
+    const range = selection()
+    const part = selected ? range && !range.collapsed && selectedResolution(editor.current, range)
+      : {before:'', text:body, after:''}
+    if (!part?.text.trim()) return notify?.(selected ? '请先选中需要修改的正文。' : '请先填写会议决议。','error')
+    onRewrite({...part, body, label:selected ? '选中内容' : '会议决议全文'})
+  }
+  function tool(label, click) {
+    return Btn({key:label,type:'button',className:'mw-btn mw-btn-ghost mw-btn-sm',
+      onMouseDown:e=>e.preventDefault(),onClick:click},label)
+  }
+  return D({className:'mw-body-edit'},
+    D({className:'mw-row mw-row-wrap mw-gap4 mw-body-tools'},
+      h('strong',null,'会议决议'),
+      ...['正文','一级标题','二级标题','三级标题'].map((label,i)=>tool(label,()=>format('formatBlock', i ? 'h'+i : 'p'))),
+      tool('加粗',()=>format('bold')),tool('编号',number),
+      tool('撤销',()=>format('undo')),tool('重做',()=>format('redo')),
+      tool('AI 润色选中内容',()=>rewrite(true)),tool('AI 润色全文',()=>rewrite(false))),
+    D({ref:editor, className:'mw-body-prose', role:'textbox', 'aria-label':'会议决议正文', 'aria-multiline':true,
+      contentEditable:true, suppressContentEditableWarning:true, onInput:sync,
+      onDrop:e=>e.preventDefault(), onPaste:e=>{
+        e.preventDefault()
+        format('insertText',e.clipboardData.getData('text/plain'))
+      }}))
+}
+
+
 /* ---- 60-minutes.js ---- */
 function formatChineseMeetingTime(meeting) {
   const date = meeting.date || ''
@@ -2509,8 +2869,7 @@ function defaultMinutesData(meeting, workspace) {
     会议地点: meeting.location || '',
     会议主题: meeting.theme || '',
     参会人员: meetingParticipantLines(meeting, workspace),
-    决议概述: '',
-    会议决议: [{ 议题: '会议议题', 条目: [''] }],
+    会议决议正文: '',
     ...minutesPublicationDefaults(workspace),
   }
 }
@@ -2524,11 +2883,7 @@ function minutesCompareText(data,actions) {
   const lines = []
   lines.push('时间：'+data.会议时间,'地点：'+data.会议地点)
   lines.push(`会议名称：${data.会议名称 || ''}`)
-  lines.push(`会议决议：${data.决议概述 || ''}`)
-  for (const [i, group] of (data.会议决议 || []).entries()) {
-    lines.push(`${cnNum(i + 1)}、${group.议题 || '（未填写议题）'}`)
-    for (const [j, item] of (group.条目 || []).entries()) lines.push(`${j + 1}. ${item || ''}`)
-  }
+  lines.push('会议决议：', ...resolutionBlocks(resolutionBody(data)).map(b => b.plain))
   lines.push('会议主题：'+data.会议主题,'参会人员：'+(data.参会人员||[]).join('、'))
   lines.push('主送：'+data.主送+'　抄送：'+data.抄送, '密级：'+data.密级+'　发布：'+data.发布部门+' '+data.发布日期,
     '记录：'+data.记录人+'　签发：'+data.签发人)
@@ -2546,13 +2901,7 @@ function MinutesPreview({ data, meeting }) {
       `会议主题：${data.会议主题 || '—'}`,
       `参会人员：${(data.参会人员 || []).join('\n          ') || '—'}`,
     ]),
-    D({ key: 'content', className: 'mw-pre', style: { lineHeight: 1.9, marginBottom: 14 } }, [
-      data.决议概述 || '',
-      ...(data.会议决议 || []).flatMap((group, i) => [
-        `${cnNum(i + 1)}、${group.议题 || ''}`,
-        ...(group.条目 || []).map((item, j) => `    ${j + 1}. ${item || ''}`),
-      ]),
-    ]),
+    D({key:'content'}, h('strong',null,'会议决议'), resolutionPreview(resolutionBody(data))),
     D({ key: 'action-title', style: { fontWeight: 650, margin: '12px 0 5px' } }, '行动事项'),
     (meeting.actionItems || []).length ? D({ key: 'action-table', style: { overflowX: 'auto' } }, h('table', { className: 'mw-table' }, [
       h('thead', { key: 'h' }, h('tr', null, ['事项描述', '行动计划', '检查标准', '计划时间', '责任人', '责任部门'].map(t => h('th', { key: t }, t)))),
@@ -2566,13 +2915,14 @@ function MinutesPreview({ data, meeting }) {
   ])
 }
 
-function MinutesVersionModal({ meeting, workspace, updateMeeting, onClose, notify }) {
+function MinutesVersionModal({ onCheckpoint, onSnapshots, meeting, workspace, updateMeeting, onClose, notify }) {
   const [selectedId, setSelectedId] = useState('')
   const versions = meeting.minutes.versions || []
   const selected = versions.find(v => v.id === selectedId)
-  function restore() {
+  async function restore() {
     if (!selected) return
     if (!window.confirm(`恢复这个纪要历史版本？${selected.actions ? '行动事项也会一起恢复。' : '旧版本未记录行动事项，将保留当前事项。'}\n当前纪要会先保存为一个新的历史版本，不会丢失。`)) return
+    if (!await onCheckpoint(meeting, 'restore')) return
     const now = nowIso()
     updateMeeting(m => ({
       ...m, actionItems:selected.actions ? cloneMinutesData(selected.actions) : m.actionItems,
@@ -2591,7 +2941,8 @@ function MinutesVersionModal({ meeting, workspace, updateMeeting, onClose, notif
   return h(Modal, {
     title: '正式纪要历史版本', width: 960, onClose,
     footer: [
-      h(Button, { key: 'save', onClick: () => {
+      h(Button, { key:'auto', onClick:onSnapshots }, '自动快照'),
+      h(Button, { key: 'save', disabled:!meeting.minutes.data, onClick: () => {
         const now = nowIso()
         updateMeeting(m => ({ ...m, minutes: { ...m.minutes, versions: [...m.minutes.versions, { id: uid('minutes-version'), at: now, kind: 'manual', label: '手动保存版本', ...archiveFields(m,workspace) }] } }))
         notify?.('已保存当前纪要为历史版本。')
@@ -2700,7 +3051,7 @@ function ExportDialog({ meeting, workspace, onClose, onFlush, onExported, notify
       h(Field, { key: 'name', label: '文件名称', hint: '无需填写 .docx 时会自动补上；默认文件名：日期_会议名称_会议纪要.docx' }, h('input', { className: 'mw-input', value: fileName, onChange: e => setFileName(e.target.value) })),
       h(Field, { key: 'dir', label: '保存文件夹', hint: '同名文件不会覆盖；会自动另存为带序号的副本。' }, D({ className: 'mw-row' }, [h('input', { key: 'i', className: 'mw-input', value: dir, onChange: e => setDir(e.target.value) }), h(Button, { key: 'b', onClick: choose }, '选择…')])),
     ]),
-    D({ key: 'note', className: 'mw-xs mw-muted', style: { marginTop: 10, lineHeight: 1.7 } }, '会严格使用当前模板；个人跟进事项不会进入导出数据。导出不会覆盖已有文件。'),
+    D({ key: 'note', className: 'mw-xs mw-muted', style: { marginTop: 10, lineHeight: 1.7 } }, '会严格使用当前模板；导出使用当前纪要内容及行动事项。导出不会覆盖已有文件。'),
   ])
 }
 
@@ -2715,33 +3066,31 @@ function MinutesRewriteDialog({ rewrite, onClose, onApply, onFlush, notify }) {
     try {
       await onFlush?.()
       const value = await mwApi('ai.rewrite', { id:rewrite.meetingId, text: rewrite.text, mode, instruction })
-      if (rewrite.target==='group' && value.text.trim().split(/\n+/).length !== rewrite.text.trim().split(/\n+/).length)
-        throw new Error('返回条目数有变化，请重试或逐条修改。')
       setResult(value.text)
     } catch (e) { setError(errorMessage(e)) } finally { setLoading(false) }
   }
   return h(Modal, {
-    title: `AI 局部修改 · ${rewrite.label || '选中段落'}`, width: 860, onClose,
+    title: `AI 修改 · ${rewrite.label || '选中段落'}`, width: 860, onClose,
     footer: [
       h(Button, { key: 'cancel', onClick: onClose }, '取消'),
-      result ? h(Button, { key: 'apply', tone: 'primary', onClick: () => { onApply(result); onClose() } }, '应用修改') : h(Button, { key: 'run', tone: 'primary', onClick: run, busy: loading }, [h(Icon, { key: 'i', name: 'sparkles', size: 13 }), '生成修改建议']),
+      result ? h(Button, { key: 'apply', tone: 'primary', onClick: async () => { if (await onApply(result)) onClose() } }, '应用修改') : h(Button, { key: 'run', tone: 'primary', onClick: run, busy: loading }, [h(Icon, { key: 'i', name: 'sparkles', size: 13 }), '生成修改建议']),
     ],
   }, [
     error ? h(Notice, { key: 'e', tone: 'error', style: { marginBottom: 8 } }, error) : null,
     D({ key: 'modes', className: 'mw-row mw-row-wrap', style: { marginBottom: 8 } }, [
-      ...[['polish', '润色'], ['concise', '精简'], ['formal', '正式公文表述']].map(([m, label]) => h(Button, { key: m, size: 'sm', tone: mode === m ? 'primary' : '', onClick: () => { setMode(m); setResult('') } }, label)),
-      mode === 'custom' ? null : h(Button, { key: 'custom', size: 'sm', tone: mode === 'custom' ? 'primary' : '', onClick: () => { setMode('custom'); setResult('') } }, '自定义要求'),
+      ...[['polish', '润色'], ['concise', '精简'], ['formal', '正式公文表述']].map(([m, label]) => h(Button, { key: m, size: 'sm', tone: mode === m ? 'primary' : '', disabled: loading, onClick: () => { setMode(m); setResult('') } }, label)),
+      h(Button, { key: 'custom', size: 'sm', tone: mode === 'custom' ? 'primary' : '', disabled: loading, onClick: () => { setMode('custom'); setResult('') } }, '自定义要求'),
     ]),
-    mode === 'custom' ? h('input', { key: 'ins', className: 'mw-input', value: instruction, placeholder: '例如：合并重复意思，语气更克制，不改变事实与决策力度', onChange: e => setInstruction(e.target.value), style: { marginBottom: 8 } }) : null,
+    mode === 'custom' ? h('input', { key: 'ins', className: 'mw-input', value: instruction, placeholder: '例如：合并重复意思，语气更克制，不改变事实与决策力度', onChange: e => { setInstruction(e.target.value); setResult('') }, disabled: loading, style: { marginBottom: 8 } }) : null,
     D({ key: 'cols', className: 'mw-grid2' }, [
-      h(Field, { key: 'old', label: '修改前' }, h('div', { className: 'mw-panel mw-panel-pad' }, h('pre', { className: 'mw-pre' }, rewrite.text))),
-      h(Field, { key: 'new', label: '修改后（可继续回到表单手动修改）' }, h('div', { className: 'mw-panel mw-panel-pad' }, result ? h('pre', { className: 'mw-pre' }, result) : h('div', { className: 'mw-empty-inline' }, loading ? '正在生成建议…' : '选择方式后点击“生成修改建议”。'))),
+      h(Field, { key: 'old', label: '修改前' }, h('div', { className: 'mw-panel mw-panel-pad' }, resolutionPreview(rewrite.text))),
+      h(Field, { key: 'new', label: '修改后（可继续回到表单手动修改）' }, h('div', { className: 'mw-panel mw-panel-pad' }, result ? resolutionPreview(result) : h('div', { className: 'mw-empty-inline' }, loading ? '正在生成建议…' : '选择方式后点击“生成修改建议”。'))),
     ]),
-    D({ key: 'hint', className: 'mw-xs mw-muted', style: { marginTop: 8 } }, 'AI 仅返回文字建议；不应用就不会修改当前纪要，也不会修改原始会议记录。'),
+    D({ key: 'hint', className: 'mw-xs mw-muted', style: { marginTop: 8 } }, 'AI 按当前正文或选区润色，不参考原始记录中的标注。点击「应用修改」后才会替换草稿。'),
   ])
 }
 
-function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onApplySaved, notify, onSwitchTab, onOpenExport }) {
+function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, onSaveNow, onApplySaved, notify, onSwitchTab, onOpenExport, onReviewAnnotations }) {
   const shell = useRef(null)
   const draft = useRef(null)
   const width = usePanelWidth(shell)
@@ -2773,7 +3122,6 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [proposal,setProposal] = useState(null)
-  const [notice, setNotice] = useState('')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
@@ -2795,26 +3143,6 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
     })
   }
   function setField(key, value) { editData(d => { d[key] = value; return d }) }
-  function setResolution(g, i, value) { editData(d => { d.会议决议[g].条目[i] = value; return d }) }
-  function addTopic() {
-    focusNext.current = '.mw-topic:last-child .mw-item-head input'
-    editData(d => { d.会议决议.push({ 议题: '', 条目: [''] }); return d }) }
-  function addItem(g) {
-    focusNext.current = `.mw-topic:nth-child(${g + 1}) .mw-resolution:last-of-type textarea`
-    editData(d => { d.会议决议[g].条目.push(''); return d }) }
-  function removeItem(g, i) {
-    if (data.会议决议[g].条目[i].trim() && !window.confirm('删除这条决议？')) return
-    editData(d => { d.会议决议[g].条目.splice(i, 1); if (!d.会议决议[g].条目.length) d.会议决议[g].条目.push(''); return d }) }
-  function removeTopic(g) {
-    if (window.confirm('删除这个议题及其中全部条目？'))
-      editData(d => { d.会议决议.splice(g, 1); if (!d.会议决议.length) d.会议决议.push({ 议题: '', 条目: [''] }); return d })
-  }
-  function moveTopic(g, delta) {
-    editData(d => { const n = g + delta; if (n < 0 || n >= d.会议决议.length) return d; ;[d.会议决议[g], d.会议决议[n]] = [d.会议决议[n], d.会议决议[g]]; return d })
-  }
-  function moveItem(g, i, delta) {
-    editData(d => { const n = i + delta; if (n < 0 || n >= d.会议决议[g].条目.length) return d; ;[d.会议决议[g].条目[i], d.会议决议[g].条目[n]] = [d.会议决议[g].条目[n], d.会议决议[g].条目[i]]; return d })
-  }
   function initManual() {
     focusNext.current = '[data-section=base] input'
     updateMeeting(m => ({
@@ -2835,21 +3163,25 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
     })
     notify?.('已将会议名称、时间、地点、主题和实际参会人员同步到当前纪要草稿。')
   }
+  const [annotationError, setAnnotationError] = useState(false)
   async function generate() {
     if (busy) return
     if (data && !window.confirm('将基于已保存的会议记录生成建议，核对后可选择采用。\n\n采用建议时会把原稿保存为历史版本；原始会议记录、行动事项和个人跟进事项不会被修改。确认继续？')) return
-    setBusy('ai'); setError(''); setNotice('')
+    setBusy('ai'); setError(''); setAnnotationError(false)
     try {
       const expected = await onFlush?.()
       const value = await mwApi('ai.minutes', { id: meeting.id, expectedRevision: expected })
       setProposal({...value,stamp:sourceStamp(meeting),before:JSON.stringify(data)})
-      setNotice(`已生成待核对建议${value.excludedPersonalCount ? `，并在送入 AI 前由程序排除了 ${value.excludedPersonalCount} 段个人内容` : ''}。请人工审核修改后再定稿。`)
-    } catch (e) { setError(errorMessage(e)) } finally { setBusy('') }
+    } catch (e) {
+      setError(errorMessage(e))
+      setAnnotationError(e.code === 'irrelevant_anchor')
+    } finally { setBusy('') }
   }
   const stale = proposal && (proposal.meetingId !== meeting.id || proposal.revision !== meeting.revision ||
     proposal.stamp !== sourceStamp(meeting) || proposal.before !== JSON.stringify(data))
-  function applyProposal() {
+  async function applyProposal() {
     if (!proposal || stale) return
+    if (!await onCheckpoint(meeting, 'ai')) return
     const at = nowIso()
     updateMeeting(m => {
       if (m.id !== proposal.meetingId || m.revision !== proposal.revision || proposal.stamp!==sourceStamp(m) || proposal.before!==JSON.stringify(m.minutes.data)) return m
@@ -2884,21 +3216,13 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
     notify?.('已确认定稿。你仍可在历史版本中查看或恢复，也可修订后重新定稿。')
   }
   async function applyRewrite(text) {
-    if (!rewrite) return
-    editData(d => {
-      if (rewrite.target === 'group') {
-        d.会议决议[rewrite.gi].条目 = text.split(/\n+/).map(t=>t.trim().replace(/^\d+[.、]\s*/, '')).filter(Boolean)
-      }
-      if (rewrite.target === 'summary') d.决议概述 = text
-      else if (rewrite.target === 'item') d.会议决议[rewrite.gi].条目[rewrite.ii] = text
-      return d
-    })
+    if (rewrite.meetingId !== meeting.id || rewrite.body !== data?.会议决议正文)
+      return notify?.('正文已变化，请重新选择并润色。','error')
+    if (!await onCheckpoint(meeting, 'rewrite')) return false
+    setField('会议决议正文', rewrite.before + text + rewrite.after)
     notify?.('已应用 AI 修改建议到当前纪要草稿。')
+    return true
   }
-  function openRewrite(target, label, text) {
-    setRewrite({ meetingId:meeting.id, target, ...target === 'item' ? { gi: null, ii: null } : {}, label, text })
-  }
-  function startItemRewrite(gi, ii, text) { setRewrite({ meetingId:meeting.id, target: 'item', gi, ii, label: `议题 ${cnNum(gi + 1)} · 条目 ${ii + 1}`, text }) }
   const actionSummary = `${(meeting.actionItems || []).length} 条行动事项`
   return D({ ref: shell, className: 'mw-minutes', onKeyDown: e => {
     if (e.key === 'Escape' && narrow && sourceOpen) setSourceChoice(false)
@@ -2907,8 +3231,9 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
       Btn({ type: 'button', className: 'mw-toolbtn', 'aria-pressed': sourceOpen,
         onClick: () => setSourceChoice(!sourceOpen) }, h(Icon, { name: 'panel' }), '原始记录'),
       Span({ className: 'mw-grow' }),
+      !data && h(Button, {size:'sm', onClick:()=>setHistoryOpen(true)}, '历史版本'),
       data && h(Fragment, null,
-        h(Button, { size: 'sm', tone: 'ghost', onClick: generate, busy: busy === 'ai' }, h(Icon, { name: 'sparkles' }), 'AI 重新生成'),
+        h(Button, { size: 'sm', tone: 'ghost', onClick: generate, busy: busy === 'ai' }, h(RegenerateMinutesIcon), 'AI 重新生成'),
         h(IconButton, { icon: 'save', title: '保存版本', onClick: saveVersion }),
         h(IconButton, { icon: 'clock', title: '历史版本与对比', onClick: () => setHistoryOpen(true) }),
         Span({ className: 'mw-toolsep' }),
@@ -2917,11 +3242,11 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
         h(Button, { size: 'sm', tone: final ? 'primary' : '', onClick: () => setExportOpen(true), disabled: !!busy },
           h(Icon, { name: 'download' }), '导出 Word'))),
     busy === 'ai' ? h(Notice, { key: 'busy', style: { marginBottom: 8 } }, [h('span', { key: 's', className: 'mw-spinner', style: { marginRight: 6 } }), 'AI 正在整理纪要与核查结构；原始会议记录、已有草稿备份和所有个人事项不受影响。']) : null,
-    error ? h(Notice, { key: 'error', tone: 'error', style: { marginBottom: 8 } }, [h('div', { key: 'm' }, error), h(Button, { key: 'r', size: 'sm', onClick: generate, style: { marginTop: 5 }, disabled: busy === 'ai' }, '重试 AI 生成')]) : null,
-    notice ? h(Notice, { key: 'notice', style: { marginBottom: 8 } }, notice) : null,
+    error ? h(Notice, { key: 'error', tone: 'error', style: { marginBottom: 8 } }, [h('div', { key: 'm' }, error), h(Button, { key: 'r', size: 'sm', onClick: annotationError ? onReviewAnnotations : generate, style: { marginTop: 5 }, disabled: busy === 'ai' }, annotationError ? '核对标注' : '重试 AI 生成')]) : null,
     proposal ? h(Modal,{key:'proposal',title:'核对 AI 纪要草稿',width:940,onClose:()=>setProposal(null),
       footer:[h(Button,{key:'close',onClick:()=>setProposal(null)},'保留原稿'),
         h(Button,{key:'accept',tone:'primary',disabled:!!stale,onClick:applyProposal},'采用草稿')]},[
+      h(Notice, { key: 'notice', style: { marginBottom: 8 } }, `已生成待核对建议${proposal.excludedIrrelevantCount ? `，并在送入 AI 前由程序排除了 ${proposal.excludedIrrelevantCount} 段标为「不相关」的原文` : ''}。请人工审核修改后再定稿。`),
       stale ? h(Notice,{key:'warn',tone:'warn'},'会议已有新编辑，请保留原稿后重新生成。') : null,
       D({key:'compare',className:'mw-grid2'},[D({key:'before'},['当前纪要',h('pre',{key:'old',className:'mw-pre'},minutesCompareText(data)||'暂无')]),
         D({key:'after'},['AI 建议',h('pre',{key:'new',className:'mw-pre'},minutesCompareText(proposal.data))])]),
@@ -2932,10 +3257,6 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
     revisedAfterFinal ? h(Notice, { key: 'revised', tone: 'warn', style: { marginBottom: 8 } }, [
       h('div', { key: 'm' }, '已定稿的纪要已被修改为修订草稿；原定稿仍保存在历史版本中。修改完成后请重新“确认定稿”，否则导出前会提醒尚未定稿。'),
     ]) : null,
-    (meeting.minutes.warnings || []).length ? h(Notice, { key: 'warn', tone: 'warn', style: { marginBottom: 8 } }, [
-      h('div', { key: 't', className: 'mw-bold' }, '上次生成留下的待核对提示（不会写入 Word 正文）'),
-      ...meeting.minutes.warnings.map((w, i) => h('div', { key: i }, '• ' + w)),
-    ]) : null,
     D({ key: 'grid', className: 'mw-minutes-layout' }, [
       sourceOpen && narrow && Btn({ key: 'mask', className: 'mw-drawer-mask', 'aria-label': '关闭原始记录', onClick: () => setSourceChoice(false) }),
       sourceOpen && D({ key: 'left', className: 'mw-source mw-scroll' }, [
@@ -2945,14 +3266,14 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
         D({ key: 'meta', className: 'mw-xs mw-muted', style: { marginBottom: 8 } }, `${meeting.record.plainText ? meeting.record.plainText.length : 0} 字 · ${(meeting.annotations || []).length} 条标注 · ${actionSummary}`),
         meeting.record.plainText ? h('pre', { key: 't', className: 'mw-pre', style: { whiteSpace: 'pre-wrap', fontSize: 14, lineHeight: 1.85 } }, meeting.record.plainText) : h('div', { key: 'e', className: 'mw-empty-inline' }, '原始会议记录为空。可以返回“会议记录”开始记录。'),
         D({ key: 'ann', className: 'mw-section' }, [
-          D({ key: 'at', className: 'mw-section-title' }, '人工标注依据'),
-          ...(meeting.annotations || []).map(a => D({ key: a.id, className: 'mw-row', style: { alignItems: 'flex-start', marginTop: 3 } }, [
+          D({ key: 'at', className: 'mw-section-title' }, '不相关标注'),
+          ...(meeting.annotations || []).filter(a => a.type === 'irrelevant').map(a => D({ key: a.id, className: 'mw-row', style: { alignItems: 'flex-start', marginTop: 3 } }, [
             h(Badge, { key: 'b', tone: ANN_META[a.type]?.tone || 'gray' }, ANN_META[a.type]?.short || a.type),
             h('span', { key: 'q', className: 'mw-small', style: { whiteSpace: 'normal' } }, clipText(a.quote, 100)),
           ])),
-          !(meeting.annotations || []).length ? h('div', { key: 'e', className: 'mw-empty-inline' }, '没有人工标注。AI 会仅根据原始记录整理。') : null,
+          !meeting.annotations.some(a => a.type === 'irrelevant') ? h('div', { key: 'e', className: 'mw-empty-inline' }, '当前没有「不相关」标注。') : null,
         ]),
-        D({ key: 'priv', className: 'mw-xs mw-muted', style: { marginTop: 12, lineHeight: 1.7, paddingTop: 8, borderTop: '1px solid var(--dsw-alias-border-l1)' } }, '隐私隔离：生成纪要时排除个人跟进原文。若标注无法定位或出现重复，请先在记录中核对。'),
+        D({ key: 'priv', className: 'mw-xs mw-muted', style: { marginTop: 12, lineHeight: 1.7, paddingTop: 8, borderTop: '1px solid var(--dsw-alias-border-l1)' } }, '生成纪要时会排除「不相关」的原文。若这类标注无法唯一定位，请在会议记录中核对。'),
       ]),
       D({ key: 'right', className: 'mw-draft' },
         data && D({ className: 'mw-sections', role: 'navigation', 'aria-label': '纪要章节' },
@@ -2978,36 +3299,9 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
           h(Field, { key: 'people', label: '参会人员', hint: '每行一个分组，按填写顺序输出。', style: { marginTop: 12 } }, h('textarea', { className: 'mw-textarea', rows: 4, value: (data.参会人员 || []).join('\n'), onChange: e => setField('参会人员', e.target.value.split(/\n/)) })),
         ]),
         D({ key: 'res', 'data-section': 'res', tabIndex: -1 }, [
-          D({ key: 'h', className: 'mw-row mw-row-wrap', style: { marginBottom: 6 } }, [h('strong', { key: 't' }, '会议决议'), h('span', { key: 's', className: 'mw-xs mw-muted' }, '自动编号'), h('span', { key: 'sp', className: 'mw-grow' }), h(Button, { key: 'add', size: 'sm', onClick: addTopic }, '+ 添加议题')]),
-          h(Field, { key: 'summary', label: '决议概述' }, [
-            h('textarea', { key: 'i', className: 'mw-textarea', rows: 2, value: data.决议概述 || '', onChange: e => setField('决议概述', e.target.value) }),
-            h('button', { key: 'ai', type: 'button', className: 'mw-btn mw-btn-ghost mw-btn-sm', style: { alignSelf: 'flex-start' }, onClick: () => setRewrite({ meetingId:meeting.id, target: 'summary', label: '决议概述', text: data.决议概述 || '（空，请基于会议记录撰写）' }) }, [h(Icon, { key: 'x', name: 'sparkles', size: 12 }), 'AI 润色此段']),
-          ]),
-          D({ key: 'groups', className: 'mw-topics', style: { marginTop: 8 } }, (data.会议决议 || []).map((group, gi) => D({ key: gi, className: 'mw-topic' }, [
-            D({ key: 'gh', className: 'mw-item-head' }, [
-              h('strong', { key: 'n', style: { minWidth: 30 } }, `${cnNum(gi + 1)}、`),
-              h('input', { key: 't', className: 'mw-input mw-grow', value: group.议题 || '', 'aria-label': `议题 ${gi + 1} 名称`, placeholder: '一级议题名称', onChange: e => editData(d => { d.会议决议[gi].议题 = e.target.value; return d }) }),
-              h(Button,{key:'polish',size:'sm',disabled:!group.条目.some(t=>t.trim()),onClick:()=>setRewrite({
-                meetingId:meeting.id,target:'group',gi,label:group.议题,mode:'custom',
-                instruction:'只润色当前议题。每条一行，保持条数、原意、专业名称、数据和决策力度，不加标题或序号。',
-                text:group.条目.filter(t=>t.trim()).join('\n')
-              })},'润色本议题'),
-              h(IconButton, { key: 'up', icon: 'chevronUp', size: 15, title: '上移议题', disabled: gi === 0, onClick: () => moveTopic(gi, -1) }),
-              h(IconButton, { key: 'dn', icon: 'chevronDown', size: 15, title: '下移议题', disabled: gi === data.会议决议.length - 1, onClick: () => moveTopic(gi, 1) }),
-              h(IconButton, { key: 'del', icon: 'trash', size: 13, title: '删除议题', onClick: () => removeTopic(gi) }),
-            ]),
-            (group.条目 || []).map((item, ii) => D({ key: ii, className: 'mw-resolution' }, [
-              h('span', { key: 'n', className: 'mw-small mw-muted', style: { minWidth: 20, paddingTop: 6 } }, `${ii + 1}.`),
-              h('textarea', { key: 'i', className: 'mw-textarea', rows: 2, 'aria-label': `议题 ${gi + 1} 条目 ${ii + 1}`, value: item || '', placeholder: '具体条目；不要手写编号', onChange: e => setResolution(gi, ii, e.target.value) }),
-              D({ key: 'ops', className: 'mw-row mw-gap4' }, [
-                h(IconButton, { key: 'up', icon: 'chevronUp', size: 15, title: '上移条目', disabled: ii === 0, onClick: () => moveItem(gi, ii, -1) }),
-                h(IconButton, { key: 'dn', icon: 'chevronDown', size: 15, title: '下移条目', disabled: ii === group.条目.length - 1, onClick: () => moveItem(gi, ii, 1) }),
-                h(IconButton, { key: 'ai', icon: 'sparkles', size: 12, title: 'AI 局部修改此条', onClick: () => startItemRewrite(gi, ii, item || '（空，请基于会议记录撰写）') }),
-                h(IconButton, { key: 'del', icon: 'trash', size: 12, title: '删除条目', onClick: () => removeItem(gi, ii) }),
-              ]),
-            ])),
-            h(Button, { key: 'add', size: 'sm', onClick: () => addItem(gi), style: { marginTop: 5 } }, '+ 添加条目'),
-          ]))),
+          h(ResolutionEditor, {key:meeting.id, body:resolutionBody(data), notify,
+            onChange:value=>setField('会议决议正文',value),
+            onRewrite:part=>setRewrite({...part,meetingId:meeting.id})}),
         ]),
         D({ key: 'pub', 'data-section': 'pub', tabIndex: -1 }, [
           D({ key: 'h', className: 'mw-section-title' }, '发布信息'),
@@ -3032,7 +3326,10 @@ function MinutesTab({ meeting, workspace, updateMeeting, onFlush, onSaveNow, onA
       ]) })),
     ),
       ]),
-    historyOpen ? h(MinutesVersionModal, { key: 'hist', meeting, workspace, updateMeeting, onClose: () => setHistoryOpen(false), notify }) : null,
+    historyOpen === 'auto' ? h(SnapshotHistory, {
+      meeting, section:'minutes', updateMeeting, onCheckpoint, notify,
+      onBack:()=>setHistoryOpen(true), onClose:()=>setHistoryOpen(false),
+    }) : historyOpen ? h(MinutesVersionModal, { onCheckpoint, onSnapshots:()=>setHistoryOpen('auto'), key: 'hist', meeting, workspace, updateMeeting, onClose: () => setHistoryOpen(false), notify }) : null,
     exportOpen ? h(ExportDialog, { key: 'exp', meeting, workspace, onClose: () => setExportOpen(false), onFlush, notify, onExported: value => onOpenExport?.(value) }) : null,
     previewOpen ? h(Modal, { key: 'prev', title: '正式会议纪要预览', width: 900, onClose: () => setPreviewOpen(false), footer: h(Button, { key: 'x', onClick: () => setPreviewOpen(false) }, '关闭') }, h(MinutesPreview, { data, meeting })) : null,
     rewrite ? h(MinutesRewriteDialog, { key: 'rw', rewrite, onClose: () => setRewrite(null), onApply: applyRewrite, onFlush, notify }) : null,
@@ -3377,7 +3674,7 @@ const SETTINGS_SECTIONS = [
   ['publication', '默认发布信息', 'followup', '发布'],
   ['ai', 'AI 写作偏好', 'sparkles', 'AI 写作'],
   ['template', 'Word 模板', 'copy', '模板'],
-  ['data', '数据与导出', 'folder', '数据'],
+  ['data', '数据、快照与导出', 'folder', '数据与快照'],
 ]
 
 function SettingsGroup({ title, hint, action, children }) {
@@ -3390,6 +3687,7 @@ function SettingsGroup({ title, hint, action, children }) {
 function SettingsView({ workspace, templates, models, coremail, defaults, dataDir, loadWarnings, updateWorkspace, refreshData, initialSection, leaveRef }) {
   const [section, setSection] = useState(() => SETTINGS_SECTIONS.some(([id]) => id === initialSection) ? initialSection : 'coremail')
   const [drafts, setDrafts] = useState({})
+  const [rewriteMode, setRewriteMode] = useState('polish')
   const [busy, setBusy] = useState('')
   const [feedback, setFeedback] = useState(null)
   const [confirm, setConfirm] = useState(null)
@@ -3460,6 +3758,8 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
     h(Icon, { name: feedback.error ? 'warning' : 'check' }), Span(null, feedback.message))
   function saveDefaults() {
     return run('save', async () => {
+      if (section === 'ai' && Object.keys(defaults?.rewritePrompts || {}).some(k => !draft.rewritePrompts?.[k]?.trim()))
+        throw new Error('会议决议编辑提示词不能为空，请填写内容或恢复默认。')
       const lines = text => text.split('\n').map(x => x.trim()).filter(Boolean)
       const patch = section === 'publication' ? { defaultPublication: draft } : section === 'data' ?
         { exportDir: draft.exportDir.trim() } :
@@ -3564,6 +3864,22 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
       } }, h('option', { value: '' }, '沿用 DSH 默认模型'),
       !current && key(draft) && h('option', { value: key(draft) }, draft.model + '（当前设置）'),
       list.map(m => h('option', { key: key(m), value: key(m) }, (m.providerName || m.provider) + ' / ' + (m.name || m.model)))))
+    const modes = { polish: '润色', concise: '精简', formal: '正式公文表述', custom: '自定义要求' }
+    const rules = draft.rewritePrompts || defaults?.rewritePrompts || {}
+    function editRule(name, value) {
+      const next = { ...rules, [name]: value }
+      const unchanged = Object.keys(next).every(k => next[k] === saved.ai.rewritePrompts?.[k])
+      edit({ rewritePrompts: unchanged ? saved.ai.rewritePrompts : next })
+    }
+    function ruleEditor(name, label, rows) {
+      const original = defaults?.rewritePrompts?.[name]
+      const restore = () => ask('恢复「' + label + '」默认提示词？', '只替换这一项，保存修改后生效。', '恢复默认', () => editRule(name, original))
+      return D({ key: name, className: 'mw-rewrite-rule' },
+        line(h('strong', { className: 'mw-grow' }, label),
+          button('恢复默认', restore, 'ghost', '', !original || rules[name] === original)),
+        h('textarea', { className: 'mw-textarea', rows, 'aria-label': label + '提示词',
+          value: rules[name] ?? '', onChange: e => editRule(name, e.target.value) }))
+    }
     const reset = () => ask('恢复默认提示词？', '这会替换当前编辑的提示词，保存修改后生效。', '恢复默认', () => edit({ prompt: defaults.aiPrompt }))
     return h(React.Fragment, null,
       group('模型', '仅使用 DSH 中已配置的模型。', null,
@@ -3577,10 +3893,19 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
         Lbl({ className: 'mw-pref-line' }, Inp({ type: 'checkbox', checked: draft.useHistoricalStyle,
           onChange: e => edit({ useHistoricalStyle: e.target.checked }) }), '授权使用历史纪要片段作为写作风格参考'),
         draft.useHistoricalStyle && field('styleReference', '历史纪要片段', '仅参考格式与表达，不引入历史会议事实', { rows: 4 })),
-      h('details', { className: 'mw-pref-advanced' }, h('summary', null, '系统提示词'),
+      h('details', { className: 'mw-pref-advanced' }, h('summary', null, '生成会议纪要提示词'),
         group('纪要整理规则', '输出格式和字段校验由工作台处理。',
           button('恢复默认提示词', reset, '', '', !defaults?.aiPrompt || draft.prompt === defaults.aiPrompt),
-          h('textarea', { className: 'mw-textarea', 'aria-label': '系统提示词', rows: 12, value: draft.prompt, onChange: e => edit({ prompt: e.target.value }) }))))
+          h('textarea', { className: 'mw-textarea', 'aria-label': '系统提示词', rows: 12, value: draft.prompt, onChange: e => edit({ prompt: e.target.value }) }))),
+      h('details', { className: 'mw-pref-advanced' }, h('summary', null, '会议决议编辑提示词'),
+        group('全文与选区润色', '全文和选区共用以下规则。每次只使用通用规则和当前模式的提示词。工作台自动附加返回格式。', null,
+          ruleEditor('common', '通用规则', 5),
+          D({ className: 'mw-row mw-row-wrap mw-gap4' },
+            ...Object.entries(modes).map(([id, label]) => Btn({ key: id, type: 'button',
+              className: 'mw-btn ' + (rewriteMode === id ? 'mw-btn-primary' : ''),
+              'aria-pressed': rewriteMode === id, onClick: () => setRewriteMode(id) }, label))),
+          ruleEditor(rewriteMode, modes[rewriteMode], 3),
+          rewriteMode === 'custom' && h('p', null, '编辑时输入的本次要求会追加在这条提示词之后，不会改写这里的设置。'))))
   }
   function word() {
     const active = templates.find(t => t.active)
@@ -3594,7 +3919,7 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
     const test = () => run('test', async () => {
       const result = await mwApi('template.test', { id: active.id })
       return h('details', null, h('summary', null, '测试通过 · 已用示例数据生成 Word 文档，查看 ' + result.fields.length + ' 个字段'),
-        h('p', null, result.fields.join('、')))
+        result.report?.legacy ? h('p', null, '当前为旧版模板，建议将三个决议占位段替换为单独一段 {{会议决议正文}}。') : null, h('p', null, result.fields.join('、')))
     })
     function uploadFile(file) {
       if (!file) return
@@ -3630,6 +3955,9 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
     })
     const open = () => run('open', async () => { await mwApi('data.openDir', {}) })
     return h(React.Fragment, null,
+      group('自动快照', h(React.Fragment, null,
+        '记录或纪要有改动时，每 5 分钟在本机保存一次快照，最长保留 30 天。采用 AI 修改前也会备份。',
+        h('br'), '在「会议记录」或「正式会议纪要」中打开「历史版本 → 自动快照」，即可预览、复制或恢复。')),
       group('Word 导出', '每次导出前仍可修改位置。同名文件会自动添加序号。', null,
         field('exportDir', '默认导出文件夹', '留空使用默认导出目录'),
         runtimeCtx.uiWorkspace?.pickDirectory && line(button('选择文件夹', choose, '', 'choose', false, 'folder'))),
@@ -3674,7 +4002,8 @@ function SaveIndicator({ state, lastSavedAt, error }) {
   ])
 }
 
-function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeeting, onOpenMeeting, fromCalendar, onBack, onSaveNow, onFlush, saveState, lastSavedAt, saveError, onReloadActive, recovery, onRestoreRecovery, onDiscardRecovery, onApplySaved, notify, onGo, updateWorkspace }) {
+function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeeting, onOpenMeeting, fromCalendar, onBack, onSaveNow, onFlush, onCheckpoint, saveState, lastSavedAt, saveError, onReloadActive, recovery, onRestoreRecovery, onDiscardRecovery, onApplySaved, notify, onGo, updateWorkspace }) {
+  const [showAnnotations, setShowAnnotations] = useState(false)
   const tabs = [
     { id: 'info', label: '会议信息' }, { id: 'record', label: '会议记录' },
     { id: 'actions', label: '行动事项', badge: meeting.actionItems.length },
@@ -3704,7 +4033,7 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
         h('span', { key: 'f' }, `${meeting.followUps.filter(x => !x.completed).length} 条待跟进`),
       ]),
     ]),
-    h(Tabs, { key: 'tabs', value: tab, onChange: onSetTab, items: tabs, className: 'mw-detail-tabs', style: { margin: 0 } }),
+    h(Tabs, { key: 'tabs', value: tab, onChange: next => { setShowAnnotations(false); onSetTab(next) }, items: tabs, className: 'mw-detail-tabs', style: { margin: 0 } }),
     saveState === 'error' ? h(Notice, { key: 'saveerr', tone: 'error', style: { margin: '8px 14px 0', flex: '0 0 auto' } }, [
       h('div', { key: 'm' }, saveError || '保存失败，内容仍在当前页面和本机草稿中。'),
       D({ key: 'b', className: 'mw-row', style: { marginTop: 5 } }, [
@@ -3720,7 +4049,7 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
       ]),
     ]) : null,
     h('div', { key: 'body', style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, [
-      tab === 'record' ? h(RecordWorkspace, { key: 'record', meeting, workspace, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab: onSetTab, notify, onFlush }) : null,
+      tab === 'record' ? h(RecordWorkspace, { onCheckpoint, key: 'record', meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab: onSetTab, notify, onFlush }) : null,
       tab === 'info' ? h('div', { key: 'info', className: 'mw-page mw-scroll' }, [
         h(MeetingInfoForm, { key: 'form', meeting, updateMeeting, workspace, updateWorkspace, summaries: meetings, notify }),
       ]) : null,
@@ -3732,8 +4061,9 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
         h(MeetingFollowUpsTab, { key: 'fl', meeting, workspace, updateMeeting, notify, onGoFollowups: () => onGo('followups') }),
       ]) : null,
       tab === 'minutes' ? h(MinutesTab, {
-        key: 'minutes', meeting, workspace, updateMeeting, onFlush, onSaveNow,
+        key: 'minutes', meeting, workspace, updateMeeting, onFlush, onCheckpoint, onSaveNow,
         onApplySaved, notify, onSwitchTab: onSetTab,
+        onReviewAnnotations: () => { setShowAnnotations(true); onSetTab('record') },
         onOpenExport: value => { onApplySaved?.(value.fullMeeting, value.meeting); },
       }) : null,
     ]),
@@ -3754,31 +4084,56 @@ function recoveryComparable(m) {
   })
 }
 
-function draftStorageKey(id) { return `mw.draft.${id}` }
-
-function writeRecoveryDraft(meeting) {
-  if (!meeting || !meeting.id) return
-  try {
-    const copy = cloneMeetingForEdit(meeting)
-    if (copy.record) copy.record.versions = []
-    if (copy.minutes) copy.minutes.versions = []
-    copy.exports = []
-    localStorage.setItem(draftStorageKey(meeting.id), JSON.stringify({ savedAt: nowIso(), meeting: copy }))
-  } catch {}
-}
-
-function clearRecoveryDraft(id) {
-  try { localStorage.removeItem(draftStorageKey(id)) } catch {}
-}
-
-function readRecoveryDraft(id) {
-  try {
-    const raw = localStorage.getItem(draftStorageKey(id))
-    if (!raw) return null
-    const value = JSON.parse(raw)
-    if (!value || !value.meeting || typeof value.meeting !== 'object') return null
-    return value
-  } catch { return null }
+// Each open editor owns its key. A successful save must not erase another editor's draft.
+function recoverySession(saved) {
+  const key = `mw.draft.${saved.id}.${uid('editor')}`
+  let restored = null
+  function pending(section, meeting) {
+    const known = new Set(saved[section].versions.map(v => v.id))
+    return meeting[section].versions.filter(v => !known.has(v.id))
+  }
+  function write(meeting) {
+    try {
+      const copy = { ...meeting, exports: [] }
+      for (const section of ['record', 'minutes']) {
+        copy[section] = { ...meeting[section], versions: pending(section, meeting) }
+      }
+      localStorage.setItem(key, JSON.stringify({ savedAt: nowIso(), meeting: copy }))
+      return true
+    } catch { return false }
+  }
+  function find() {
+    const prefix = `mw.draft.${saved.id}`
+    let latest = null
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const name = localStorage.key(i)
+        if (name === key || (name !== prefix && !name?.startsWith(prefix + '.'))) continue
+        const raw = localStorage.getItem(name)
+        try {
+          const { meeting, savedAt } = JSON.parse(raw)
+          if (meeting?.id !== saved.id || !meeting.record || !meeting.minutes) continue
+          if (recoveryComparable(meeting) === recoveryComparable(saved) &&
+              !pending('record', meeting).length && !pending('minutes', meeting).length) continue
+          if (!latest || savedAt > latest.savedAt) latest = { name, raw, meeting, savedAt }
+        } catch {}
+      }
+    } catch {}
+    return latest
+  }
+  function discard(draft) {
+    try {
+      if (localStorage.getItem(draft.name) === draft.raw) localStorage.removeItem(draft.name)
+    } catch {}
+  }
+  function commit(meeting, clean) {
+    saved = meeting
+    if (!clean) return
+    try { localStorage.removeItem(key) } catch {}
+    if (restored) discard(restored)
+    restored = null
+  }
+  return { key, write, find, discard, commit, pending, restoring(draft) { restored = draft } }
 }
 
 function readSavedNavigation() {
@@ -3834,7 +4189,8 @@ function MeetingWorkbenchApp() {
   const saveInFlightRef = useRef(null)
   const saveNowRef = useRef(null)
   const saveBlockedRef = useRef(false)
-  const recoveryRef = useRef(null)
+  const drafts = useRef(null)
+  const openSeq = useRef(0)
   const toastIdRef = useRef(0)
   const initializedViewRef = useRef(false)
   const followupPendingRef = useRef(new Map())
@@ -3842,8 +4198,6 @@ function MeetingWorkbenchApp() {
   const followupWrites = useRef(new Map())
   viewRef.current = view
   workspaceRef.current = workspace
-  activeRef.current = active
-  recoveryRef.current = recovery
 
   const notify = useCallback((message, tone = 'info', duration = 4800) => {
     toastIdRef.current += 1
@@ -3879,7 +4233,7 @@ function MeetingWorkbenchApp() {
   const saveNow = useCallback(async function saveActiveNow() {
     clearTimeout(saveTimerRef.current)
     if (!activeRef.current) return { ok: true, revision: 0 }
-    if (saveInFlightRef.current) {
+    while (saveInFlightRef.current) {
       try { await saveInFlightRef.current } catch {}
     }
     if (!activeRef.current) return { ok: true, revision: 0 }
@@ -3888,21 +4242,30 @@ function MeetingWorkbenchApp() {
     const snapshot = activeRef.current
     const seq = editSeqRef.current
     setSaveState('saving'); setSaveError('')
-    writeRecoveryDraft(snapshot)
+    const session = drafts.current
+    session.write(snapshot)
     const promise = (async () => {
       try {
-        const res = await mwApi('meeting.save', { meeting: snapshot, expectedRevision: snapshot.revision })
+        const res = await mwApi('meeting.save', { meeting: snapshot, expectedRevision: snapshot.revision, editor: session.key })
         upsertSummary(res.summary)
         if (Array.isArray(res.followUps)) setFollowUps(res.followUps)
-        if (activeRef.current?.id === snapshot.id) {
+        if (drafts.current === session && activeRef.current?.id === snapshot.id) {
+          const savedIrrelevantIds = new Set(res.meeting.annotations.filter(a => a.type === 'irrelevant').map(a => a.id))
+          if (snapshot.annotations.some(a => a.type === 'irrelevant' && !savedIrrelevantIds.has(a.id))) {
+            // A running older host may save the record while dropping annotations it cannot read.
+            activeRef.current = { ...activeRef.current, revision: res.meeting.revision }
+            setActive(activeRef.current)
+            const error = new Error('后台未能保存「不相关」标注。请检查 DSH 版本。')
+            error.code = 'annotation_not_saved'
+            throw error
+          }
           if (editSeqRef.current === seq) {
             activeRef.current = res.meeting
             setActive(res.meeting)
             dirtyRef.current = false
             setSaveState('saved')
             setLastSavedAt(res.meeting.updatedAt)
-            setRecovery(null)
-            clearRecoveryDraft(snapshot.id)
+            session.commit(res.meeting, true)
           } else {
             // New typing happened while the request was in flight. Keep the new
             // content and only lift the server-assigned revision.
@@ -3913,6 +4276,8 @@ function MeetingWorkbenchApp() {
             }
             activeRef.current = current
             setActive(current)
+            session.commit(res.meeting, false)
+            session.write(current)
             dirtyRef.current = true
             setSaveState('saving')
             setTimeout(() => { void saveNowRef.current?.() }, 80)
@@ -3920,14 +4285,14 @@ function MeetingWorkbenchApp() {
         }
         return { ok: true, revision: activeRef.current?.revision ?? res.meeting.revision }
       } catch (error) {
-        if (activeRef.current?.id === snapshot.id) {
+        if (drafts.current === session && activeRef.current?.id === snapshot.id) {
           setSaveState('error')
           const message = error?.code === 'conflict'
-            ? '会议已在其他窗口更新，当前编辑没有覆盖较新内容。请“载入最新版本”后合并你的修改（本机草稿仍保留）。'
-            : `保存失败：${errorMessage(error)}。内容仍在页面和本机草稿中；请检查本地服务或 DSH 连接后重试。`
-          setSaveError(message)
-          writeRecoveryDraft(activeRef.current)
-          if (error?.code === 'conflict') saveBlockedRef.current = true
+            ? '会议已在其他窗口更新，当前编辑没有覆盖较新内容。请“载入最新版本”后合并你的修改。'
+            : error?.code === 'annotation_not_saved' ? error.message
+              : `保存失败：${errorMessage(error)}。请检查本地服务或 DSH 连接后重试。`
+          setSaveError(message + (session.write(activeRef.current) ? ' 已保留本机草稿。' : ' 本机草稿也写入失败，请勿关闭页面，请先复制内容。'))
+          if (['conflict', 'annotation_not_saved'].includes(error?.code)) saveBlockedRef.current = true
         }
         return { ok: false, revision: activeRef.current?.revision || 0, error }
       } finally {
@@ -3942,7 +4307,10 @@ function MeetingWorkbenchApp() {
 
   const scheduleAutoSave = useCallback(() => {
     clearTimeout(saveTimerRef.current)
-    writeRecoveryDraft(activeRef.current)
+    if (!drafts.current.write(activeRef.current)) {
+      setSaveState('error')
+      setSaveError('本机草稿写入失败，仍会尝试保存到 DSH。保存成功前请勿关闭页面。')
+    }
     saveTimerRef.current = setTimeout(() => { void saveNowRef.current?.() }, 850)
   }, [])
 
@@ -3966,13 +4334,13 @@ function MeetingWorkbenchApp() {
     if (options.save === false) return
     editSeqRef.current += 1
     dirtyRef.current = true
-    setSaveState('saving')
+    if (!saveBlockedRef.current) setSaveState('saving')
     scheduleAutoSave()
   }, [scheduleAutoSave])
 
   const flushActive = useCallback(async () => {
     clearTimeout(saveTimerRef.current)
-    if (saveInFlightRef.current) {
+    while (saveInFlightRef.current) {
       try { await saveInFlightRef.current } catch {}
     }
     if (!activeRef.current) return 0
@@ -3985,8 +4353,25 @@ function MeetingWorkbenchApp() {
     return activeRef.current?.revision || 0
   }, [saveError])
 
+  async function checkpoint(meeting, kind) {
+    const seq = editSeqRef.current
+    const session = drafts.current
+    try {
+      if (activeRef.current !== meeting) throw new Error('当前内容已更新，请核对后重试。')
+      const expectedRevision = await flushActive()
+      await mwApi('snapshot.create', { id:meeting.id, expectedRevision, kind })
+      if (drafts.current !== session || editSeqRef.current !== seq ||
+          activeRef.current?.revision !== expectedRevision || activeRef.current?.id !== meeting.id)
+        throw new Error('备份期间会议已变化，请核对后重试。')
+      return true
+    } catch (e) {
+      notify('未替换当前内容。' + errorMessage(e), 'error')
+      return false
+    }
+  }
+
   function adoptServerMeeting(meeting, summary) {
-    if (!meeting || activeRef.current?.id !== meeting.id) return
+    if (!meeting || activeRef.current?.id !== meeting.id || meeting.revision < activeRef.current.revision) return
     if (dirtyRef.current) {
       const current = activeRef.current
       if (meeting.revision === current.revision + 1) {
@@ -4002,8 +4387,7 @@ function MeetingWorkbenchApp() {
     editSeqRef.current += 1
     setSaveState('saved'); setSaveError('')
     setLastSavedAt(meeting.updatedAt)
-    setRecovery(null)
-    clearRecoveryDraft(meeting.id)
+    drafts.current.commit(meeting, true)
     if (summary) upsertSummary(summary)
   }
 
@@ -4029,6 +4413,11 @@ function MeetingWorkbenchApp() {
     const current = viewRef.current
     return current.page === 'calendar' || (current.page === 'meeting' && current.fromCalendar)
   }
+  function ensureDraft() {
+    if (!dirtyRef.current || drafts.current.write(activeRef.current)) return true
+    notify('本机草稿写入失败，已暂停离开。请先复制内容或重试保存。', 'error')
+    return false
+  }
   async function openMeeting(id, tab, options = {}) {
     if (followupPendingRef.current.size || followupWrites.current.size) {
       try { await flushFollowupEdits() } catch {return false}
@@ -4040,6 +4429,7 @@ function MeetingWorkbenchApp() {
     if (!options.skipFlush && viewRef.current.page === 'meeting' && activeRef.current) {
       try { await flushActive() }
       catch (error) {
+        if (!ensureDraft()) return false
         if (!window.confirm(`切换会议前保存失败：${errorMessage(error)}\n\n仍要切换吗？未保存内容已留在本机草稿，可在下次打开该会议时恢复。`)) return false
       }
     }
@@ -4047,9 +4437,11 @@ function MeetingWorkbenchApp() {
       activeRef.current = null; setActive(null); dirtyRef.current = false
       clearTimeout(saveTimerRef.current)
     }
+    const request = ++openSeq.current
     setMeetingLoading(true); setSaveError(''); setRecovery(null)
     try {
       const data = await mwApi('meeting.get', { id })
+      if (request !== openSeq.current) return false
       const meeting = data.meeting
       activeRef.current = meeting
       setActive(meeting)
@@ -4058,13 +4450,12 @@ function MeetingWorkbenchApp() {
       setSaveState('saved'); setLastSavedAt(meeting.updatedAt)
       const defaultTab = tab || (meeting.minutes?.data ? 'minutes' : (meeting.record?.plainText ? 'record' : (meeting.status === 'recording' || meeting.status === 'to-organize' ? 'record' : 'info')))
       setView({ page: 'meeting', id, tab: defaultTab, fromCalendar: calendarOrigin() })
-      const local = readRecoveryDraft(id)
-      if (local && local.meeting && recoveryComparable(local.meeting) !== recoveryComparable(meeting)) {
-        setRecovery({ id, savedAt: local.savedAt, meeting: local.meeting })
-      } else if (local) clearRecoveryDraft(id)
+      drafts.current = recoverySession(meeting)
+      setRecovery(drafts.current.find())
       setMeetingLoading(false)
       return true
     } catch (error) {
+      if (request !== openSeq.current) return false
       setMeetingLoading(false)
       notify(`打开会议失败：${errorMessage(error)}`)
       setView({ page: calendarOrigin() ? 'calendar' : 'meetings' })
@@ -4086,12 +4477,15 @@ function MeetingWorkbenchApp() {
     if (viewRef.current.page === 'meeting' && activeRef.current) {
       try { await flushActive() }
       catch (error) {
+        if (!ensureDraft()) return
         if (!window.confirm(`离开会议前保存失败：${errorMessage(error)}\n\n仍要离开吗？未保存内容已留在本机草稿。`)) return
       }
       activeRef.current = null; setActive(null); dirtyRef.current = false
       clearTimeout(saveTimerRef.current)
       setSaveState('saved'); setSaveError(''); setRecovery(null)
     }
+    openSeq.current++
+    setMeetingLoading(false)
     if (!MW_PAGE_IDS.includes(page)) { setView({ page: 'home' }); return }
     const next = { page }
     if (page === 'settings' && payload.section) next.section = payload.section
@@ -4101,6 +4495,7 @@ function MeetingWorkbenchApp() {
   async function reloadActiveFromServer() {
     const current = activeRef.current
     if (!current) return
+    if (!ensureDraft()) return
     if (!window.confirm('载入服务器上最新保存的版本？\n当前未保存的修改仍保留在本机草稿中；载入后可在提示条中选择恢复。')) return
     dirtyRef.current = false; saveBlockedRef.current = false
     setSaveError(''); setSaveState('saved')
@@ -4134,11 +4529,11 @@ function MeetingWorkbenchApp() {
     const unload = event => {
       if (settingsLeave.current) { event.preventDefault(); event.returnValue = '' }
       if (dirtyRef.current) {
-        writeRecoveryDraft(activeRef.current)
+        drafts.current.write(activeRef.current)
         event.preventDefault(); event.returnValue = ''
       }
     }
-    const pagehide = () => { if (dirtyRef.current) { writeRecoveryDraft(activeRef.current); void saveNowRef.current?.() } }
+    const pagehide = () => { if (dirtyRef.current) { drafts.current.write(activeRef.current); void saveNowRef.current?.() } }
     const visibility = () => { if (document.visibilityState === 'hidden' && dirtyRef.current) void saveNowRef.current?.() }
     window.addEventListener('beforeunload', unload)
     window.addEventListener('pagehide', pagehide)
@@ -4153,11 +4548,19 @@ function MeetingWorkbenchApp() {
     const res = await mwApi('meeting.create', { meeting: fields })
     upsertSummary(res.summary)
     if (res.followUps) setFollowUps(res.followUps)
+    if (dirtyRef.current) {
+      setCreateSeed(null)
+      notify('已创建会议。当前修改尚未保存，请稍后从会议管理打开新会议。')
+      return
+    }
+    openSeq.current++
+    setMeetingLoading(false)
+    drafts.current = recoverySession(res.meeting)
     activeRef.current = res.meeting
     setActive(res.meeting)
     dirtyRef.current = false; saveBlockedRef.current = false
     setSaveState('saved'); setSaveError(''); setLastSavedAt(res.meeting.updatedAt)
-    setRecovery(null); clearRecoveryDraft(res.meeting.id)
+    setRecovery(null)
     const fromCalendar = calendarOrigin()
     if (fromCalendar && res.meeting.date) setCalendarDay(res.meeting.date)
     setView({ page: 'meeting', id: res.meeting.id, fromCalendar, tab: mode === 'record' ? 'record' : 'info' })
@@ -4171,7 +4574,7 @@ function MeetingWorkbenchApp() {
       await flushActive()
       const res = await mwApi('meeting.duplicate', { id })
       upsertSummary(res.summary)
-      await openMeeting(res.meeting.id, 'info', { skipFlush: true })
+      await openMeeting(res.meeting.id, 'info')
       notify('已创建会议副本：只复用了基本信息、人员（实际参会已重置）和资料名称，未复制会议记录、正式纪要、行动事项或个人跟进。')
     } catch (error) { notify(`复制会议失败：${errorMessage(error)}`, 'error') }
   }
@@ -4245,12 +4648,28 @@ function MeetingWorkbenchApp() {
   async function completeFollowupFromHome(f) {
     patchFollowupOptimistic(f.id, f.meetingId, { completed: true }, true)
   }
-  function restoreRecovery() {
+  async function restoreRecovery() {
     if (!recovery?.meeting) return
     const current = activeRef.current
+    if (!current || current.id !== recovery.meeting.id) return
+    if (drafts.current.find()?.raw !== recovery.raw) {
+      setRecovery(drafts.current.find())
+      return notify('其他窗口已更新草稿，请重新核对。')
+    }
+    if (dirtyRef.current) return notify('请先保存当前修改，再恢复草稿。', 'error')
+    if (!window.confirm('恢复将用本机草稿替换整场会议，包括会议信息、标注和跟进事项。当前原始记录和已有纪要会保留为历史版本。继续吗？')) return
+    if (!await checkpoint(current, 'recovery')) return
     const restored = cloneMeetingForEdit(recovery.meeting)
-    restored.record.versions = current.record.versions
-    restored.minutes.versions = current.minutes.versions
+    const at = nowIso()
+    const snapshot = { at, kind: 'restore', label: '恢复本机草稿前' }
+    const { html, plainText } = current.record
+    restored.record.versions = [...current.record.versions, ...drafts.current.pending('record', restored)]
+    restored.minutes.versions = [...current.minutes.versions, ...drafts.current.pending('minutes', restored)]
+    if ((html || plainText) && (html !== restored.record.html || plainText !== restored.record.plainText))
+      restored.record.versions.push({ ...snapshot, id: uid('record-version'), html, plainText, chars: plainText.length })
+    if (current.minutes.data && JSON.stringify([current.minutes.data,current.actionItems]) !== JSON.stringify([restored.minutes.data,restored.actionItems]))
+      restored.minutes.versions.push({ ...snapshot, id: uid('minutes-version'), ...archiveFields(current, workspace) })
+    drafts.current.restoring(recovery)
     restored.exports = current.exports
     if (restored.minutes.finalizedAt !== current.minutes.finalizedAt) {
       restored.minutes.finalizedAt = null
@@ -4269,8 +4688,9 @@ function MeetingWorkbenchApp() {
     notify('已恢复本机未同步草稿，将重新保存。')
   }
   function discardRecovery() {
-    if (activeRef.current) clearRecoveryDraft(activeRef.current.id)
-    setRecovery(null)
+    if (!recovery || !window.confirm('确定丢弃这份未同步的本机草稿？')) return
+    drafts.current.discard(recovery)
+    setRecovery(drafts.current.find())
   }
 
   if (loadingBoot) {
@@ -4308,7 +4728,7 @@ function MeetingWorkbenchApp() {
     else content = h(MeetingDetail, {
       key: active.id, meeting: active, workspace, meetings, tab: view.tab || 'info',
       onSetTab: tab => setView(v => ({ ...v, tab })), updateMeeting: mutateActive, onOpenMeeting: openMeeting,
-      fromCalendar: view.fromCalendar, onBack: () => { void navigate(view.fromCalendar ? 'calendar' : 'meetings') }, onSaveNow: () => { saveBlockedRef.current = false; void saveNow() }, onFlush: flushActive,
+      fromCalendar: view.fromCalendar, onBack: () => { void navigate(view.fromCalendar ? 'calendar' : 'meetings') }, onSaveNow: () => { saveBlockedRef.current = false; void saveNow() }, onFlush: flushActive, onCheckpoint: checkpoint,
       saveState, lastSavedAt, saveError, onReloadActive: reloadActiveFromServer,
       recovery, onRestoreRecovery: restoreRecovery, onDiscardRecovery: discardRecovery,
       onApplySaved: adoptServerMeeting, notify, onGo: (page, payload) => void navigate(page, payload),
@@ -4351,7 +4771,7 @@ class MeetingWorkbenchErrorBoundary extends React.Component {
         h('style', { key: 'style' }, MW_STYLE),
         D({ key: 'e', style: { margin: 'auto', padding: 24, maxWidth: 560, textAlign: 'center' } }, [
           h('h2', { key: 't' }, '会议工作台界面遇到错误'),
-          h('p', { key: 'm', className: 'mw-muted' }, '你的数据仍然安全地保存在 DSH 本地目录和自动保存中。请重新加载界面；若问题持续，查看 DSH 日志。'),
+          h('p', { key: 'm', className: 'mw-muted' }, '请重新加载界面并核对最近的修改和本机草稿。若问题持续，请查看 DSH 日志。'),
           h('pre', { key: 'p', className: 'mw-pre', style: { marginTop: 10, textAlign: 'left' } }, String(this.state.error?.message || this.state.error)),
           h('button', { key: 'r', type: 'button', className: 'mw-btn mw-btn-primary', style: { marginTop: 12 }, onClick: () => window.location.reload() }, '重新加载界面'),
         ]),

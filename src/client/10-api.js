@@ -10,7 +10,7 @@ async function mwApi(method, params = {}, signal = undefined) {
     })
   } catch (error) {
     if (error && error.name === 'AbortError') throw error
-    const wrapped = new Error('无法连接会议工作台的本地服务。请确认 DSH 正在运行；你的内容和本地草稿仍在。')
+    const wrapped = new Error('无法连接会议工作台的本地服务。请确认 DSH 正在运行。')
     wrapped.code = 'network_error'
     throw wrapped
   }
@@ -262,6 +262,7 @@ const MW_BASE_STYLE = `
 .mw-root ::highlight(mw-decision) { background-color: rgba(70, 160, 110, .25); }
 .mw-root ::highlight(mw-action) { background-color: rgba(66, 128, 215, .23); }
 .mw-root ::highlight(mw-followup) { background-color: rgba(225, 145, 50, .27); }
+.mw-root ::highlight(mw-irrelevant) { background-color: rgba(132, 140, 154, .35); }
 .mw-root ::highlight(mw-highlight) { background-color: rgba(232, 197, 62, .33); }
 @media (max-width: 1050px) {
 

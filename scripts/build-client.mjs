@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const sourceDir = path.join(root, 'src/client')
 const files = (await fs.readdir(sourceDir)).filter(name => name.endsWith('.js')).sort()
-const chunks = []
+const shared = await fs.readFile(path.join(root, 'src/resolutions.js'), 'utf8')
+const chunks = [shared.replace(/^export /gm, '')]
 for (const file of files) {
   chunks.push(`\n/* ---- ${file} ---- */\n` + await fs.readFile(path.join(sourceDir, file), 'utf8'))
 }

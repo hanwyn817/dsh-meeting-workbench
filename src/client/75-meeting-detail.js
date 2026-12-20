@@ -6,7 +6,8 @@ function SaveIndicator({ state, lastSavedAt, error }) {
   ])
 }
 
-function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeeting, onOpenMeeting, fromCalendar, onBack, onSaveNow, onFlush, saveState, lastSavedAt, saveError, onReloadActive, recovery, onRestoreRecovery, onDiscardRecovery, onApplySaved, notify, onGo, updateWorkspace }) {
+function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeeting, onOpenMeeting, fromCalendar, onBack, onSaveNow, onFlush, onCheckpoint, saveState, lastSavedAt, saveError, onReloadActive, recovery, onRestoreRecovery, onDiscardRecovery, onApplySaved, notify, onGo, updateWorkspace }) {
+  const [showAnnotations, setShowAnnotations] = useState(false)
   const tabs = [
     { id: 'info', label: '会议信息' }, { id: 'record', label: '会议记录' },
     { id: 'actions', label: '行动事项', badge: meeting.actionItems.length },
@@ -36,7 +37,7 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
         h('span', { key: 'f' }, `${meeting.followUps.filter(x => !x.completed).length} 条待跟进`),
       ]),
     ]),
-    h(Tabs, { key: 'tabs', value: tab, onChange: onSetTab, items: tabs, className: 'mw-detail-tabs', style: { margin: 0 } }),
+    h(Tabs, { key: 'tabs', value: tab, onChange: next => { setShowAnnotations(false); onSetTab(next) }, items: tabs, className: 'mw-detail-tabs', style: { margin: 0 } }),
     saveState === 'error' ? h(Notice, { key: 'saveerr', tone: 'error', style: { margin: '8px 14px 0', flex: '0 0 auto' } }, [
       h('div', { key: 'm' }, saveError || '保存失败，内容仍在当前页面和本机草稿中。'),
       D({ key: 'b', className: 'mw-row', style: { marginTop: 5 } }, [
@@ -52,7 +53,7 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
       ]),
     ]) : null,
     h('div', { key: 'body', style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, [
-      tab === 'record' ? h(RecordWorkspace, { key: 'record', meeting, workspace, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab: onSetTab, notify, onFlush }) : null,
+      tab === 'record' ? h(RecordWorkspace, { onCheckpoint, key: 'record', meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab: onSetTab, notify, onFlush }) : null,
       tab === 'info' ? h('div', { key: 'info', className: 'mw-page mw-scroll' }, [
         h(MeetingInfoForm, { key: 'form', meeting, updateMeeting, workspace, updateWorkspace, summaries: meetings, notify }),
       ]) : null,
@@ -64,8 +65,9 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
         h(MeetingFollowUpsTab, { key: 'fl', meeting, workspace, updateMeeting, notify, onGoFollowups: () => onGo('followups') }),
       ]) : null,
       tab === 'minutes' ? h(MinutesTab, {
-        key: 'minutes', meeting, workspace, updateMeeting, onFlush, onSaveNow,
+        key: 'minutes', meeting, workspace, updateMeeting, onFlush, onCheckpoint, onSaveNow,
         onApplySaved, notify, onSwitchTab: onSetTab,
+        onReviewAnnotations: () => { setShowAnnotations(true); onSetTab('record') },
         onOpenExport: value => { onApplySaved?.(value.fullMeeting, value.meeting); },
       }) : null,
     ]),

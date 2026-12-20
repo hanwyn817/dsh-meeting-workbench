@@ -2,8 +2,34 @@ function actionMissing(a) {
   return ACTION_FIELD_KEYS.filter(k => !String(a[k] || '').trim()).map(k => ACTION_FIELD_LABELS[k])
 }
 
+// Only offer to unlink quotes absent from the current text. Repeated or
+// still-present quotes must keep their privacy protection.
+function missingPersonalMarks(meeting) {
+  const compact = text => String(text || '').replace(/\s/g, '')
+  const plain = compact(meeting.record.plainText)
+  if (!plain) return []
+  const fields = meeting.actionItems.flatMap(a => [a.desc, a.plan, a.sourceQuote]).map(compact)
+  return meeting.annotations.filter(a => {
+    const quote = compact(a.quote)
+    return ['followup','private'].includes(a.type) && quote && !plain.includes(quote)
+      && !fields.some(field => field.includes(quote))
+  })
+}
+
+function unlinkMissingMarks(meeting, marks) {
+  const missing = missingPersonalMarks(meeting)
+  const ids = new Set(marks.filter(a => missing.some(b => b.id === a.id && b.quote === a.quote)).map(a => a.id))
+  if (!ids.size) return meeting
+  return { ...meeting, annotations: meeting.annotations.filter(a => !ids.has(a.id)),
+    followUps: meeting.followUps.map(f => {
+      if (!ids.has(f.sourceAnnotationId)) return f
+      const { sourceAnnotationId, ...item } = f
+      return item
+    }) }
+}
+
 function ActionItemsEditor({ meeting, updateMeeting, workspace, standalone = false, onLocate, notify, onFlush, readOnly = false }) {
-  const [extract, setExtract] = useState({ loading: false, result: null, candidates: [], error: '' })
+  const [suggestion, setSuggestion] = useState({ loading: false, result: null, candidates: [], error: '' })
   const [dragId, setDragId] = useState(null)
   const [dragOverId, setDragOverId] = useState(null)
   const items = [...(meeting.actionItems || [])].sort((a, b) => (a.order || 0) - (b.order || 0))
@@ -70,84 +96,58 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, standalone = fal
       return { ...m, actionItems: list.map((a, i) => ({ ...a, order: i })) }
     })
   }
-  async function runExtract(target = null) {
-    if (!items.includes(target)) target = null
-    if (extract.loading) return
-    setExtract({ loading: true, result: null, candidates: [], error: '' })
+  async function structureItem(target) {
+    if (suggestion.loading || !items.some(a => a.id === target?.id)) return
+    setSuggestion({ loading: true, result: null, candidates: [], error: '' })
     try {
       await onFlush?.()
-      const result = await mwApi(target ? 'ai.structure-action' : 'ai.extract-actions', { id: meeting.id, actionId:target?.id })
-      if (target) result.target = target
-      setExtract({ loading: false, result, candidates: result.items.map(item => ({ ...item, checked: true })), error: '' })
+      const result = await mwApi('ai.structure-action', { id: meeting.id, actionId: target.id })
+      result.target = target
+      setSuggestion({ loading: false, result, candidates: result.items.map(item => ({ ...item, checked: true })), error: '' })
     } catch (error) {
-      setExtract({ loading: false, result: null, candidates: [], error: errorMessage(error) })
+      const missing = error.code === 'private_anchor' ? missingPersonalMarks(meeting) : []
+      setSuggestion({ loading: false, result: null, candidates: [], error: errorMessage(error),
+        target, missing, reviewing: missing.length > 0, anchorError: error.code === 'private_anchor' })
     }
   }
   function updateCandidate(index, key, value) {
-    setExtract(prev => ({ ...prev, candidates: prev.candidates.map((c, i) => i === index ? { ...c, [key]: value } : c) }))
+    setSuggestion(prev => ({ ...prev, candidates: prev.candidates.map((c, i) => i === index ? { ...c, [key]: value } : c) }))
   }
   function toggleCandidate(index, checked) {
-    setExtract(prev => ({ ...prev, candidates: prev.candidates.map((c, i) => i === index ? { ...c, checked } : c) }))
+    setSuggestion(prev => ({ ...prev, candidates: prev.candidates.map((c, i) => i === index ? { ...c, checked } : c) }))
   }
   function confirmCandidates() {
-    const picked = extract.candidates.filter(c => c.checked && (c.desc || '').trim())
+    const picked = suggestion.candidates.filter(c => c.checked && (c.desc || '').trim())
     if (!picked.length) { notify?.('请至少勾选一条行动事项。'); return }
-    const target = extract.result?.target
-    if (target) {
-      if (picked.length !== 1) return notify?.('请选择一条建议。')
-      if (items.find(a=>a.id===target.id)?.updatedAt !== target.updatedAt) return notify?.('原事项已更新，请重新整理。')
-      const patch = {}
-      for (const key of ACTION_FIELD_KEYS) {
-        if (!target[key] || (key==='desc' && target.desc === target.sourceQuote.replace(/\s+/g,' ').trim()))
-          patch[key] = picked[0][key] || target[key]
-      }
-      updateOne(target.id,patch)
-      setExtract({loading:false,result:null,candidates:[],error:''})
-      return notify?.('已采用建议，手动填写的字段已保留。')
+    const target = suggestion.result?.target
+    if (picked.length !== 1) return notify?.('请选择一条建议。')
+    if (items.find(a=>a.id===target.id)?.updatedAt !== target.updatedAt) return notify?.('原事项已更新，请重新整理。')
+    const patch = {}
+    for (const key of ACTION_FIELD_KEYS) {
+      if (!target[key] || (key==='desc' && target.desc === target.sourceQuote.replace(/\s+/g,' ').trim()))
+        patch[key] = picked[0][key] || target[key]
     }
-    let added = 0
-    let firstId
-    updateMeeting(m => {
-      const list = [...m.actionItems]
-      const existing = new Set(list.map(a => String(a.desc || '').replace(/\s+/g, '').toLowerCase()).filter(Boolean))
-      let order = list.reduce((max, a) => Math.max(max, a.order || 0), -1) + 1
-      for (const c of picked) {
-        const norm = String(c.desc || '').replace(/\s+/g, '').toLowerCase()
-        if (existing.has(norm)) continue
-        existing.add(norm)
-        const id = uid('action')
-        firstId ||= id
-        list.push({
-          id, desc: c.desc || '', plan: c.plan || '', standard: c.standard || '',
-          deadline: c.deadline || '', owner: c.owner || '', department: c.department || '',
-          sourceAnnotationId: null, sourceQuote: c.sourceQuote || '', order: order++, createdAt: nowIso(), updatedAt: nowIso(),
-        })
-        added++
-      }
-      return { ...m, actionItems: list }
-    })
-    setExtract({ loading: false, result: null, candidates: [], error: '' })
-    if (firstId) reveal(firstId, 'desc')
-    notify?.(`已加入 ${added} 条 AI 提取的行动事项。所有字段仍可继续修改。`)
+    updateOne(target.id,patch)
+    setSuggestion({loading:false,result:null,candidates:[],error:''})
+    return notify?.('已采用建议，手动填写的字段已保留。')
   }
-  const ExtractingModal = extract.result ? h(Modal, {
-    title: extract.result.target ? '整理此项 · 仅补空字段和原始描述' : 'AI 提取的行动事项 — 请确认', width: 920, onClose: () => setExtract(prev => ({ ...prev, result: null, candidates: [] })),
+  const suggestionModal = suggestion.result ? h(Modal, {
+    title: '整理此项 · 仅补空字段和原始描述', width: 920, onClose: () => setSuggestion(prev => ({ ...prev, result: null, candidates: [] })),
     footer: [
-      h(Button, { key: 'cancel', onClick: () => setExtract(prev => ({ ...prev, result: null, candidates: [] })) }, '取消，不添加'),
-      h(Button, { key: 'add', tone: 'primary', onClick: confirmCandidates }, extract.result.target ? '采用所选建议' : `添加已勾选的 ${extract.candidates.filter(c => c.checked).length} 条`),
+      h(Button, { key: 'cancel', onClick: () => setSuggestion(prev => ({ ...prev, result: null, candidates: [] })) }, '取消'),
+      h(Button, { key: 'add', tone: 'primary', onClick: confirmCandidates }, '采用所选建议'),
     ],
   }, [
     D({ key: 'warn', className: 'mw-notice warn', style: { marginBottom: 8 } }, [
-      ...(extract.result.warnings || []).map((w, i) => h('div', { key: i }, w)),
-      extract.result.duplicates?.length ? h('div', { key: 'd' }, `已自动排除 ${extract.result.duplicates.length} 条与现有行动事项重复的结果。`) : null,
+      ...(suggestion.result.warnings || []).map((w, i) => h('div', { key: i }, w)),
     ]),
-    extract.candidates.length ? D({ key: 'list' }, extract.candidates.map((c, i) => D({ key: i, className: 'mw-item-card' }, [
+    suggestion.candidates.length ? D({ key: 'list' }, suggestion.candidates.map((c, i) => D({ key: i, className: 'mw-item-card' }, [
       D({ key: 'h', className: 'mw-item-head' }, [
         h('input', { key: 'c', type: 'checkbox', checked: c.checked, onChange: e => toggleCandidate(i, e.target.checked) }),
         h('span', { key: 'i', className: 'mw-item-index' }, `候选 ${i + 1}`),
         c.missingFields?.length ? h(Badge, { key: 'm', tone: 'yellow' }, `待补：${c.missingFields.join('、')}`) : h(Badge, { key: 'm', tone: 'green' }, '字段完整'),
         h('span', { key: 's', className: 'mw-grow' }),
-        h(Button, { key: 'del', size: 'sm', onClick: () => setExtract(prev => ({ ...prev, candidates: prev.candidates.filter((_, j) => j !== i) })) }, '不采用'),
+        h(Button, { key: 'del', size: 'sm', onClick: () => setSuggestion(prev => ({ ...prev, candidates: prev.candidates.filter((_, j) => j !== i) })) }, '不采用'),
       ]),
       D({ key: 'g', className: 'mw-grid3' }, ACTION_FIELD_KEYS.map(key => h('label', { key, className: 'mw-field' }, [
         h('span', { key: 'l', className: 'mw-field-title' }, ACTION_FIELD_LABELS[key]),
@@ -157,10 +157,27 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, standalone = fal
       ]))),
       c.sourceQuote ? h('div', { key: 'q', className: 'mw-quote' }, `来源：${c.sourceQuote}`) : null,
       c.confirmations?.length ? h('div', { key: 'cf', className: 'mw-xs mw-muted', style: { marginTop: 4 } }, `请确认：${c.confirmations.join('；')}`) : null,
-    ]))) : h('div', { key: 'empty', className: 'mw-empty-inline' }, '没有发现需要新增的、与现有事项不重复的行动事项。'),
+    ]))) : h('div', { key: 'empty', className: 'mw-empty-inline' }, '没有可采用的整理建议。'),
   ]) : null
 
+  function closeReview() { setSuggestion(prev => ({ ...prev, reviewing: false })) }
+  function confirmReview() {
+    updateMeeting(m => unlinkMissingMarks(m, suggestion.missing))
+    // structureItem flushes the change before requesting any model input.
+    void structureItem(suggestion.target)
+  }
   return D({ ref: root, className: 'mw-action-editor' }, [
+    suggestion.reviewing && h(Modal, { key: 'review', title: '核对失效的个人标注', onClose: closeReview,
+      footer: [
+        h(Button, { key: 'cancel', onClick: closeReview }, '取消'),
+        h(Button, { key: 'confirm', tone: 'primary', onClick: confirmReview }, '解除关联并继续整理'),
+      ] }, [
+      D({ key: 'hint', className: 'mw-notice warn' }, '以下原句已找不到。请核对当前记录，确认其中没有改写后仍需保密的内容。如有，请取消并在会议记录中重新标记「需跟进」。'),
+      ...suggestion.missing.map(a => D({ key: a.id, className: 'mw-quote' }, a.quote)),
+      h('h3', { key: 'label' }, '当前会议记录'),
+      h('pre', { key: 'record', className: 'mw-pre', style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, meeting.record.plainText),
+      D({ key: 'note', className: 'mw-small' }, '确认后将移除以上失效标注，保留会议原文、跟进事项和完成状态。保存并通过隐私检查后，仅发送当前事项的来源原文和会议日期给 AI。'),
+    ]),
     D({ key: 'top', className: 'mw-row mw-row-wrap mw-action-tools' }, [
       Span({ key: 'c', className: 'mw-small mw-muted', role: 'status' },
         standalone ? `共 ${items.length} 条 · ${items.length - missingCount} 条信息完整` : `${items.length} 条行动事项`),
@@ -170,14 +187,13 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, standalone = fal
       Span({ key: 'g', className: 'mw-grow' }),
       standalone && items.length > 0 && h(Button, { key: 'toggle', size: 'sm', tone: 'ghost',
         onClick: () => setExpanded(new Set(allOpen ? [] : items.map(a => a.id))) }, allOpen ? '全部收起' : '全部展开'),
-      !readOnly && h(Button, { key: 'extract', size: 'sm', onClick: () => runExtract(), busy: extract.loading,
-        title: '从会议记录提取候选，确认后添加' }, h(Icon, { name: 'sparkles' }), extract.loading ? '识别中…' : 'AI 提取'),
       !readOnly && h(Button, { key: 'add', size: 'sm', tone: standalone ? 'primary' : '', onClick: addBlank },
         h(Icon, { name: 'plus' }), standalone ? '新增事项' : '手动新增'),
     ]),
-    extract.error ? h(Notice, { key: 'err', tone: 'error', style: { marginBottom: 6 } }, [
-      D({ key: 'm' }, `AI 提取失败：${extract.error}`),
-      h(Button, { key: 'retry', size: 'sm', onClick: runExtract, style: { marginTop: 4 } }, '重试'),
+    suggestion.error ? h(Notice, { key: 'err', tone: 'error', style: { marginBottom: 6 } }, [
+      D({ key: 'm' }, suggestion.missing?.length ? `有 ${suggestion.missing.length} 条个人标注找不到原句，尚未发送给 AI。` : `AI 整理失败：${suggestion.error}`),
+      suggestion.missing?.length ? h(Button, { key: 'review', size: 'sm', onClick: () => setSuggestion(prev => ({ ...prev, reviewing: true })) }, '核对失效标注')
+        : !suggestion.anchorError && h(Button, { key: 'retry', size: 'sm', onClick: () => structureItem(suggestion.target), style: { marginTop: 4 } }, '重试'),
     ]) : null,
     items.length ? items.map((a, i) => {
       const missing = actionMissing(a)
@@ -219,11 +235,11 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, standalone = fal
         open && a.sourceQuote && D({ key: 'source', className: 'mw-action-source' },
           h('details', { className: 'mw-grow' }, h('summary', null, '来源原文'), D({ className: 'mw-quote' }, a.sourceQuote)),
           onLocate && h(Button, { size: 'sm', tone: 'ghost', onClick: () => onLocate(a.sourceQuote, 0) }, '定位原文'),
-          !readOnly && h(Button, { size: 'sm', tone: 'ghost', disabled: extract.loading, onClick: () => runExtract(a) },
+          !readOnly && h(Button, { size: 'sm', tone: 'ghost', disabled: suggestion.loading, onClick: () => structureItem(a) },
             h(Icon, { name: 'sparkles' }), 'AI 整理此项')),
       ])
-    }) : h(EmptyState, { key: 'empty', title: '暂无行动事项' }, '选中会议记录中的文字并标记为「行动」，或手动新增。AI 提取的候选需确认后才会加入。'),
-    ExtractingModal,
+    }) : h(EmptyState, { key: 'empty', title: '暂无行动事项' }, '选中会议记录中的文字并标记为「行动」，或手动新增。'),
+    suggestionModal,
   ])
 }
 
@@ -236,18 +252,18 @@ function AnnotationsPanel({ meeting, updateMeeting, onLocate, notify }) {
   }
   const plain = meeting.record.plainText || ''
   return D({ className: 'mw-annotations' }, [
-    D({ key: 'hint', className: 'mw-xs mw-muted', style: { marginBottom: 8, lineHeight: 1.65 } }, '标注只保留行动、跟进和重点。蓝色“行动”、黄色“重点”会进入整理参考；橙色“需跟进”在程序侧不进入 AI 输入，也不导出 Word。'),
+    D({ key: 'hint', className: 'mw-xs mw-muted', style: { marginBottom: 8, lineHeight: 1.65 } }, '生成正式纪要时，系统会在发送给 AI 前排除「不相关」的原文。需跟进事项可在跟进清单中管理。'),
     annotations.length ? annotations.map(ann => {
       const meta = ANN_META[ann.type] || ANN_META.highlight
       const source = plain.replace(/\s/g,'')
       const quote = ann.quote.replace(/\s/g,'')
       const found = !ann.orphaned && quote && source.includes(quote)
-      const ambiguous = ann.type==='followup' && found && source.indexOf(quote)!==source.lastIndexOf(quote)
+      const ambiguous = ['followup', 'irrelevant'].includes(ann.type) && found && source.indexOf(quote, source.indexOf(quote) + 1) >= 0
       return D({ key: ann.id, className: 'mw-item-card' }, [
         D({ key: 'h', className: 'mw-item-head' }, [
           h('span', { key: 'd', className: `mw-dot ${meta.tone}` }),
           h('select', { key: 't', className: 'mw-select', style: { width: 132, minHeight: 25, padding: '2px 6px', fontSize: 11 }, value: ann.type, onChange: e => {
-            if (ann.type === 'followup' && !window.confirm('更改后这段原文可能进入正式纪要，确认继续？')) return
+            if (ann.type === 'irrelevant' && !window.confirm('更改后这段原文可能进入正式纪要，确认继续？')) return
             update(ann.id, { type: e.target.value })
           } }, Object.entries(ANN_META).map(([k, v]) => h('option', { key: k, value: k }, v.label))),
           (!found || ambiguous) ? h(Badge, { key: 'o', tone: 'yellow' }, ambiguous ? '原文重复，请重新标注完整句子' : '原文未定位') : null,
@@ -257,6 +273,6 @@ function AnnotationsPanel({ meeting, updateMeeting, onLocate, notify }) {
         ]),
         h('div', { key: 'q', className: 'mw-quote' }, ann.quote),
       ])
-    }) : h(EmptyState, { title: '尚无会议标注' }, '在会议记录中选中文字，使用浮动条或 Alt/Option + 1–3 快速标注。')
+    }) : h(EmptyState, { title: '尚无会议标注' }, '在会议记录中选中文字，使用浮动条或 Alt/Option + 1–4 快速标注。')
   ])
 }

@@ -3,7 +3,7 @@ const SETTINGS_SECTIONS = [
   ['publication', '默认发布信息', 'followup', '发布'],
   ['ai', 'AI 写作偏好', 'sparkles', 'AI 写作'],
   ['template', 'Word 模板', 'copy', '模板'],
-  ['data', '数据与导出', 'folder', '数据'],
+  ['data', '数据、快照与导出', 'folder', '数据与快照'],
 ]
 
 function SettingsGroup({ title, hint, action, children }) {
@@ -16,6 +16,7 @@ function SettingsGroup({ title, hint, action, children }) {
 function SettingsView({ workspace, templates, models, coremail, defaults, dataDir, loadWarnings, updateWorkspace, refreshData, initialSection, leaveRef }) {
   const [section, setSection] = useState(() => SETTINGS_SECTIONS.some(([id]) => id === initialSection) ? initialSection : 'coremail')
   const [drafts, setDrafts] = useState({})
+  const [rewriteMode, setRewriteMode] = useState('polish')
   const [busy, setBusy] = useState('')
   const [feedback, setFeedback] = useState(null)
   const [confirm, setConfirm] = useState(null)
@@ -86,6 +87,8 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
     h(Icon, { name: feedback.error ? 'warning' : 'check' }), Span(null, feedback.message))
   function saveDefaults() {
     return run('save', async () => {
+      if (section === 'ai' && Object.keys(defaults?.rewritePrompts || {}).some(k => !draft.rewritePrompts?.[k]?.trim()))
+        throw new Error('会议决议编辑提示词不能为空，请填写内容或恢复默认。')
       const lines = text => text.split('\n').map(x => x.trim()).filter(Boolean)
       const patch = section === 'publication' ? { defaultPublication: draft } : section === 'data' ?
         { exportDir: draft.exportDir.trim() } :
@@ -190,6 +193,22 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
       } }, h('option', { value: '' }, '沿用 DSH 默认模型'),
       !current && key(draft) && h('option', { value: key(draft) }, draft.model + '（当前设置）'),
       list.map(m => h('option', { key: key(m), value: key(m) }, (m.providerName || m.provider) + ' / ' + (m.name || m.model)))))
+    const modes = { polish: '润色', concise: '精简', formal: '正式公文表述', custom: '自定义要求' }
+    const rules = draft.rewritePrompts || defaults?.rewritePrompts || {}
+    function editRule(name, value) {
+      const next = { ...rules, [name]: value }
+      const unchanged = Object.keys(next).every(k => next[k] === saved.ai.rewritePrompts?.[k])
+      edit({ rewritePrompts: unchanged ? saved.ai.rewritePrompts : next })
+    }
+    function ruleEditor(name, label, rows) {
+      const original = defaults?.rewritePrompts?.[name]
+      const restore = () => ask('恢复「' + label + '」默认提示词？', '只替换这一项，保存修改后生效。', '恢复默认', () => editRule(name, original))
+      return D({ key: name, className: 'mw-rewrite-rule' },
+        line(h('strong', { className: 'mw-grow' }, label),
+          button('恢复默认', restore, 'ghost', '', !original || rules[name] === original)),
+        h('textarea', { className: 'mw-textarea', rows, 'aria-label': label + '提示词',
+          value: rules[name] ?? '', onChange: e => editRule(name, e.target.value) }))
+    }
     const reset = () => ask('恢复默认提示词？', '这会替换当前编辑的提示词，保存修改后生效。', '恢复默认', () => edit({ prompt: defaults.aiPrompt }))
     return h(React.Fragment, null,
       group('模型', '仅使用 DSH 中已配置的模型。', null,
@@ -203,10 +222,19 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
         Lbl({ className: 'mw-pref-line' }, Inp({ type: 'checkbox', checked: draft.useHistoricalStyle,
           onChange: e => edit({ useHistoricalStyle: e.target.checked }) }), '授权使用历史纪要片段作为写作风格参考'),
         draft.useHistoricalStyle && field('styleReference', '历史纪要片段', '仅参考格式与表达，不引入历史会议事实', { rows: 4 })),
-      h('details', { className: 'mw-pref-advanced' }, h('summary', null, '系统提示词'),
+      h('details', { className: 'mw-pref-advanced' }, h('summary', null, '生成会议纪要提示词'),
         group('纪要整理规则', '输出格式和字段校验由工作台处理。',
           button('恢复默认提示词', reset, '', '', !defaults?.aiPrompt || draft.prompt === defaults.aiPrompt),
-          h('textarea', { className: 'mw-textarea', 'aria-label': '系统提示词', rows: 12, value: draft.prompt, onChange: e => edit({ prompt: e.target.value }) }))))
+          h('textarea', { className: 'mw-textarea', 'aria-label': '系统提示词', rows: 12, value: draft.prompt, onChange: e => edit({ prompt: e.target.value }) }))),
+      h('details', { className: 'mw-pref-advanced' }, h('summary', null, '会议决议编辑提示词'),
+        group('全文与选区润色', '全文和选区共用以下规则。每次只使用通用规则和当前模式的提示词。工作台自动附加返回格式。', null,
+          ruleEditor('common', '通用规则', 5),
+          D({ className: 'mw-row mw-row-wrap mw-gap4' },
+            ...Object.entries(modes).map(([id, label]) => Btn({ key: id, type: 'button',
+              className: 'mw-btn ' + (rewriteMode === id ? 'mw-btn-primary' : ''),
+              'aria-pressed': rewriteMode === id, onClick: () => setRewriteMode(id) }, label))),
+          ruleEditor(rewriteMode, modes[rewriteMode], 3),
+          rewriteMode === 'custom' && h('p', null, '编辑时输入的本次要求会追加在这条提示词之后，不会改写这里的设置。'))))
   }
   function word() {
     const active = templates.find(t => t.active)
@@ -220,7 +248,7 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
     const test = () => run('test', async () => {
       const result = await mwApi('template.test', { id: active.id })
       return h('details', null, h('summary', null, '测试通过 · 已用示例数据生成 Word 文档，查看 ' + result.fields.length + ' 个字段'),
-        h('p', null, result.fields.join('、')))
+        result.report?.legacy ? h('p', null, '当前为旧版模板，建议将三个决议占位段替换为单独一段 {{会议决议正文}}。') : null, h('p', null, result.fields.join('、')))
     })
     function uploadFile(file) {
       if (!file) return
@@ -256,6 +284,9 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
     })
     const open = () => run('open', async () => { await mwApi('data.openDir', {}) })
     return h(React.Fragment, null,
+      group('自动快照', h(React.Fragment, null,
+        '记录或纪要有改动时，每 5 分钟在本机保存一次快照，最长保留 30 天。采用 AI 修改前也会备份。',
+        h('br'), '在「会议记录」或「正式会议纪要」中打开「历史版本 → 自动快照」，即可预览、复制或恢复。')),
       group('Word 导出', '每次导出前仍可修改位置。同名文件会自动添加序号。', null,
         field('exportDir', '默认导出文件夹', '留空使用默认导出目录'),
         runtimeCtx.uiWorkspace?.pickDirectory && line(button('选择文件夹', choose, '', 'choose', false, 'folder'))),

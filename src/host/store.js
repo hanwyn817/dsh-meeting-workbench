@@ -1,4 +1,5 @@
-import { containsPersonal, privacyRanges } from './privacy.js'
+import { Snapshots } from './snapshots.js'
+import { resolutionBody, resolutionWarnings } from '../resolutions.js'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
@@ -8,7 +9,7 @@ import {
   DATA_SCHEMA_VERSION, RECORD_SCHEMA_VERSION, PLUGIN_ID, BUILTIN_TEMPLATE_ID,
   ACTION_FIELDS, ANNOTATION_TYPES, STATUSES,
   defaultWorkspace, defaultSettings, defaultMeeting, defaultSettings as _ds,
-  makeId, nowIso,
+  makeId, nowIso, upgradeMinutesPrompt,
 } from './defaults.js'
 import {
   sanitizeRecordHtml, htmlToPlainText, dateInTimeZone, formatChineseDateTime,
@@ -177,14 +178,11 @@ function normalizeFollowUpLocal(raw, meetingId) {
 
 function normalizeMinutesData(raw) {
   if (!isObject(raw)) return null
-  const scalar = ['会议名称', '会议时间', '会议地点', '会议主题', '决议概述', '主送', '抄送', '密级', '发布部门', '发布日期', '记录人', '签发人']
+  const scalar = ['会议名称', '会议时间', '会议地点', '会议主题', '主送', '抄送', '密级', '发布部门', '发布日期', '记录人', '签发人']
   const out = {}
   for (const key of scalar) out[key] = asString(raw[key])
   out.参会人员 = (Array.isArray(raw.参会人员) ? raw.参会人员 : []).map(x => asString(x))
-  out.会议决议 = (Array.isArray(raw.会议决议) ? raw.会议决议 : []).map(group => ({
-    议题: asString(group?.议题),
-    条目: (Array.isArray(group?.条目) ? group.条目 : []).map(x => asString(x)),
-  }))
+  out.会议决议正文 = resolutionBody(raw)
   return out
 }
 
@@ -297,10 +295,10 @@ function normalizeWorkspaceShape(raw, dataDir) {
   const value = withDefaults(defaults, raw)
   value.schemaVersion = DATA_SCHEMA_VERSION
   if (typeof value.settings.ai.prompt === 'string') {
-    value.settings.ai.prompt = value.settings.ai.prompt.replace(
-      '个人跟进事项、个人内部备注、待确认且尚未确认的文本已被程序隔离，不会出现在输入中。不要尝试恢复、推测或写入这些内容。',
-      '个人跟进事项对应的原文已被程序隔离，不会出现在输入中。不要尝试恢复、推测或写入这些内容。',
-    )
+    value.settings.ai.prompt = upgradeMinutesPrompt(value.settings.ai.prompt)
+      .replace('原始会议记录、人工标注和已确认', '原始会议记录和已确认')
+      .replace(/个人跟进事项(?:、个人内部备注、待确认且尚未确认的文本|对应的原文)已被程序隔离/g,
+        '标为「不相关」的原文已被程序隔离')
   }
   delete value.categories
   value.persons = (Array.isArray(value.persons) ? value.persons : []).map(normalizePersonRef).filter(p => p.name)
@@ -394,7 +392,9 @@ export class MeetingStore {
     this.workspaceFile = path.join(this.dataDir, 'workspace.json')
     this.workspace = null
     this.meetings = new Map()
+    this.snapshots = new Snapshots(this)
     this.loadWarnings = []
+    this.recoveredFiles = new Set()
     this.queue = Promise.resolve()
     this.ready = false
   }
@@ -447,14 +447,27 @@ export class MeetingStore {
           if (/^[A-Za-z0-9_-]+$/.test(stem)) meeting.id = stem
         }
         this.meetings.set(meeting.id, meeting)
-        // Migrate only the follow-up list, leaving the original document and revisions intact.
-        const old = loaded.value.followUps
-        if (Array.isArray(old) && !loaded.warning && file === meeting.id + '.json') {
-          const clean = meeting.followUps.map(item => ({ ...item, meetingId: meeting.id }))
-          if (JSON.stringify(old) !== JSON.stringify(clean)) {
-            meeting.followUps = clean
-            await this.atomicWrite(full, JSON.stringify({ ...loaded.value, followUps: clean }, null, 2))
+        // Keep unrelated fields and audit timestamps intact during on-disk upgrades.
+        if (!loaded.warning && file === meeting.id + '.json') {
+          const raw = loaded.value
+          let changed = false
+          if (Array.isArray(raw.followUps)) {
+            const clean = meeting.followUps.map(item => ({ ...item, meetingId: meeting.id }))
+            if (JSON.stringify(raw.followUps) !== JSON.stringify(clean)) {
+              raw.followUps = meeting.followUps = clean
+              changed = true
+            }
           }
+          const versions = Array.isArray(raw.minutes?.versions) ? raw.minutes.versions : []
+          for (const entry of [raw.minutes, ...versions]) {
+            const data = entry?.data
+            if (!isObject(data) || !('会议决议' in data || '决议概述' in data)) continue
+            data.会议决议正文 = resolutionBody(data)
+            delete data.会议决议
+            delete data.决议概述
+            changed = true
+          }
+          if (changed) await this.atomicWrite(full, JSON.stringify(raw, null, 2))
         }
       } catch (error) {
         this.loadWarnings.push(`会议文件 ${file} 校验失败：${error instanceof Error ? error.message : String(error)}`)
@@ -473,6 +486,7 @@ export class MeetingStore {
       try {
         const backupText = await fs.readFile(`${file}.bak`, 'utf8')
         const value = JSON.parse(backupText)
+        this.recoveredFiles.add(file)
         return { value, warning: `${path.basename(file)} 已从 .bak 备份恢复` }
       } catch {
         return { value: fallback, warning: `${path.basename(file)} 无法解析，已保留原文件` }
@@ -482,15 +496,30 @@ export class MeetingStore {
 
   async atomicWrite(file, data, mode = 0o600) {
     const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`
-    const handle = await fs.open(tmp, 'w', mode)
+    const backup = tmp + '.bak'
     try {
-      await handle.writeFile(data)
-      await handle.sync()
-    } finally {
-      await handle.close()
+      const handle = await fs.open(tmp, 'wx', mode)
+      try {
+        await handle.writeFile(data)
+        await handle.sync()
+      } finally {
+        await handle.close()
+      }
+      // Never rotate a corrupt primary over the backup used during startup.
+      if (!this.recoveredFiles.has(file)) {
+        try {
+          await fs.copyFile(file, backup)
+          await fs.rename(backup, file + '.bak')
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error
+        }
+      }
+      await fs.rename(tmp, file)
+      this.recoveredFiles.delete(file)
+    } catch (error) {
+      await Promise.allSettled([fs.unlink(tmp), fs.unlink(backup)])
+      throw error
     }
-    try { await fs.copyFile(file, `${file}.bak`) } catch {}
-    await fs.rename(tmp, file)
   }
 
   async writeWorkspace() {
@@ -608,7 +637,7 @@ export class MeetingStore {
     })
   }
 
-  async saveMeeting(input, expectedRevision = undefined) {
+  async saveMeeting(input, expectedRevision = undefined, editor = null) {
     return this.enqueue(async () => {
       const id = asString(input?.id)
       const existing = this.meetings.get(id)
@@ -661,6 +690,7 @@ export class MeetingStore {
       }
       await this.writeMeeting(meeting)
       this.meetings.set(id, meeting)
+      await this.snapshots.saved(existing, meeting, editor).catch(e => this.snapshots.warn(e))
       return meeting
     })
   }
@@ -693,6 +723,7 @@ export class MeetingStore {
     return this.enqueue(async () => {
       const m = this.getMeeting(id)
       if (!m.deletedAt) throw new StoreError('not_in_trash', '只有回收站中的会议才能彻底删除')
+      await this.snapshots.purge(m.id)
       this.meetings.delete(id)
       try { await fs.unlink(path.join(this.meetingsDir, `${id}.json`)) } catch {}
       try { await fs.unlink(path.join(this.meetingsDir, `${id}.json.bak`)) } catch {}
@@ -867,11 +898,7 @@ export class MeetingStore {
       会议地点: asString(data.会议地点) || meeting.location,
       会议主题: asString(data.会议主题) || meeting.theme,
       参会人员: Array.isArray(data.参会人员) && data.参会人员.length ? data.参会人员 : participantLines(meeting, workspace),
-      决议概述: asString(data.决议概述),
-      会议决议: (Array.isArray(data.会议决议) ? data.会议决议 : []).map(group => ({
-        议题: asString(group.议题),
-        条目: (Array.isArray(group.条目) ? group.条目 : []).map(x => asString(x)),
-      })),
+      会议决议正文: resolutionBody(data),
       行动事项: meeting.actionItems.map(a => ({
         事项: a.desc, 计划: a.plan, 标准: a.standard, 期限: a.deadline, 姓名: a.owner, 部门: a.department,
       })),
@@ -917,22 +944,15 @@ export class MeetingStore {
       if (serialized.includes('{{') || serialized.includes('}}')) {
         warnings.push({ code: 'braces_in_content', message: '正式纪要内容中包含双花括号，可能与 Word 模板标记冲突。' })
       }
-      const numbers = (data.会议决议 || []).map(g => g.议题)
-      const duplicateTopics = numbers.filter((x, i) => numbers.indexOf(x) !== i && x.trim())
-      if (duplicateTopics.length) warnings.push({ code: 'duplicate_topic', message: `存在重复议题：${[...new Set(duplicateTopics)].join('、')}` })
-      if (!(data.会议决议 || []).some(g => (g.条目 || []).some(t=>t.trim()))) warnings.push({ code: 'resolutions_missing', message: '会议决议尚无任何条目。' })
+      warnings.push(...resolutionWarnings(resolutionBody(data)))
     }
-    const followUpLeakage = containsPersonal(meeting, this.buildExportData(meeting))
-    if (followUpLeakage) errors.push({code:'personal_content',message:'正式内容包含个人跟进原文，请检查正文和行动事项后再导出。'})
-    if (privacyRanges(meeting, meeting.record.plainText).unresolved.length)
-      errors.push({code:'private_anchor',message:'有个人标注无法唯一定位，请在会议记录中重新标注或移除失效标注。'})
     let templateOk = true
     try {
       // The actual template read occurs during export; this is a cheap existence check.
       if (this.workspace.settings.templateId !== BUILTIN_TEMPLATE_ID && !this.workspace.templates.some(t => t.id === this.workspace.settings.templateId)) templateOk = false
     } catch { templateOk = false }
     if (!templateOk) errors.push({ code: 'template_unusable', message: '当前 Word 模板不存在或已损坏，请在设置中恢复默认模板。' })
-    return { ok: errors.length === 0, errors, warnings, followUpLeakage }
+    return { ok: errors.length === 0, errors, warnings }
   }
 
   async exportWord(meetingId, options = {}) {

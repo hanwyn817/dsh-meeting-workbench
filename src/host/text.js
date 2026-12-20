@@ -1,4 +1,7 @@
+import { resolutionBody, resolutionBlocks } from '../resolutions.js'
 /** Shared, dependency-free text helpers for the Host half. */
+
+const RECORD_TAG = /<(?:[^>"']|"[^"]*"|'[^']*')*>|<[^>]*>/g
 
 export function sanitizeRecordHtml(html) {
   return String(html ?? '')
@@ -6,9 +9,11 @@ export function sanitizeRecordHtml(html) {
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
     .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, '')
     .replace(/<(object|embed|link|meta)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/\s(?:href|src|xlink:href)\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*')/gi, '')
-    .replace(/javascript:/gi, '')
+    // Attribute rules must not remove literal meeting text such as " online=1".
+    .replace(RECORD_TAG, tag => tag
+      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      .replace(/\s(?:href|src|xlink:href)\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*')/gi, '')
+      .replace(/javascript:/gi, ''))
 }
 
 export function decodeEntities(value) {
@@ -29,8 +34,7 @@ export function htmlToPlainText(html) {
   value = value
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(p|div|li|h[1-6]|tr|blockquote)>/gi, '\n')
-    .replace(/<(p|div|li|h[1-6]|tr|blockquote)\b[^>]*>/gi, '')
-    .replace(/<[^>]+>/g, '')
+    .replace(RECORD_TAG, '')
   value = decodeEntities(value)
     .replace(/\u00a0/g, ' ')
     .replace(/\r\n?/g, '\n')
@@ -62,15 +66,6 @@ export function splitLines(value) {
 
 export function uniqueStrings(values) {
   return [...new Set((Array.isArray(values) ? values : []).map(v => String(v ?? '').trim()).filter(Boolean))]
-}
-
-/** Remove prefixes such as “一、” or “1.” that the program will otherwise add twice. */
-export function stripTopicNumbering(value) {
-  return String(value ?? '').trim().replace(/^[（(]?[一二三四五六七八九十百零〇]+[)）]?\s*[、.．:：]\s*/, '').trim()
-}
-
-export function stripItemNumbering(value) {
-  return String(value ?? '').trim().replace(/^[（(]?\d+[)）]?\s*[、.．:：]\s*/, '').trim()
 }
 
 export function dateInTimeZone(date = new Date(), timeZone = 'Asia/Shanghai') {
@@ -119,11 +114,8 @@ export function formatChineseDateTime(meeting) {
 export function flattenMinutesText(data) {
   if (!data || typeof data !== 'object') return ''
   const parts = [
-    data.会议名称, data.会议时间, data.会议地点, data.会议主题, data.决议概述,
+    data.会议名称, data.会议时间, data.会议地点, data.会议主题, ...resolutionBlocks(resolutionBody(data)).map(b => b.plain),
     ...(Array.isArray(data.参会人员) ? data.参会人员 : []),
   ]
-  for (const group of Array.isArray(data.会议决议) ? data.会议决议 : []) {
-    parts.push(group?.议题 ?? '', ...(Array.isArray(group?.条目) ? group.条目 : []))
-  }
   return parts.filter(Boolean).join('\n')
 }

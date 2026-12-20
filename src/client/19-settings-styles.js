@@ -41,6 +41,9 @@ body[data-ds-dark-theme] .mw-settings { color-scheme: dark; }
 .mw-pref-body .mw-btn:not(.mw-btn-primary):hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, var(--surface)); }
 .mw-pref-surface { background: var(--surface); border-radius: var(--radius); padding: 16px; gap: 12px; }
 .mw-pref-template + .mw-pref-template { border-top: 1px solid var(--line); padding-top: 16px; }
+.mw-rewrite-rule { display: grid; gap: 6px; min-width: 0; }
+.mw-rewrite-rule strong { font-size: 13px; font-weight: 500; }
+.mw-rewrite-rule textarea { width: 100%; line-height: 1.65; resize: vertical; }
 .mw-pref-advanced { padding: 18px 0; }
 .mw-pref-body summary { cursor: pointer; font-weight: 500; }
 .mw-pref-footer { position: sticky; bottom: 0; background: var(--dsw-alias-bg-base); padding: 14px 0; }

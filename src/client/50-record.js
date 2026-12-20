@@ -40,7 +40,7 @@ function applyAnnotationHighlights(editor, annotations) {
   if (!editor || !globalThis.CSS || !globalThis.Highlight) return
   if (!CSS.highlights) return
   for (const type of Object.keys(ANN_META)) CSS.highlights.delete(`mw-${type}`)
-  for (const type of ['highlight','action','followup']) {
+  for (const type of Object.keys(ANN_META)) {
     const group = []
     for (const ann of annotations || []) {
       if (ann.type !== type || ann.orphaned || !ann.quote) continue
@@ -49,6 +49,7 @@ function applyAnnotationHighlights(editor, annotations) {
     }
     if (group.length) {
       const highlight = new Highlight()
+      if (type === 'irrelevant') highlight.priority = 1
       group.forEach(range => { try { highlight.add(range) } catch {} })
       CSS.highlights.set(`mw-${type}`, highlight)
     }
@@ -116,10 +117,11 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
   useLayoutEffect(() => {
     const el = editorRef.current
     if (!el) return
-    if (el.innerHTML !== (meeting.record.html || '')) el.innerHTML = meeting.record.html || ''
+    if (!meeting.record.html && meeting.record.plainText) el.textContent = meeting.record.plainText
+    else if (el.innerHTML !== (meeting.record.html || '')) el.innerHTML = meeting.record.html || ''
     previousText.current = el.textContent || ''
     // Keep the browser selection when the editor is active.
-  }, [meeting.id, meeting.record.html, editorRef])
+  }, [meeting.id, meeting.record.html, meeting.record.plainText, editorRef])
 
   useEffect(() => {
     const el = editorRef.current
@@ -157,7 +159,7 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
       if (rect.bottom < bounds.top || rect.top > bounds.bottom) { setSelection(null); return }
       setSelection({
         quote, start, end: start + quote.length,
-        left: Math.max(bounds.left + 4, Math.min(bounds.right - 248, rect.left)),
+        left: Math.max(bounds.left + 4, Math.min(bounds.right - 290, rect.left)),
         top: Math.max(8, rect.top - 44),
       })
     }
@@ -178,7 +180,7 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
   }
 
   function onKeyDown(event) {
-    const digit = event.code?.match(/^Digit([123])$/)?.[1] || event.key
+    const digit = event.code?.match(/^Digit([0-9])$/)?.[1] || event.key
     if (event.altKey && !event.ctrlKey && !event.metaKey && /^[1-3]$/.test(digit)) {
       const type = Object.keys(ANN_META).find(k => ANN_META[k].key === digit)
       if (type && selectionRef.current) { event.preventDefault(); chooseAnnotation(type) }
@@ -229,7 +231,11 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
     if (!range) return
     matchRef.current = { index, range, start }
     setMatchLabel(`${index + 1} / ${offsets.length}`)
-    if (globalThis.CSS?.highlights) CSS.highlights.set('mw-search', new Highlight(range))
+    if (globalThis.CSS?.highlights) {
+      const highlight = new Highlight(range)
+      highlight.priority = 2
+      CSS.highlights.set('mw-search', highlight)
+    }
     else { const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range) }
     const rect = range.getBoundingClientRect()
     el.scrollTop += rect.top - el.getBoundingClientRect().top - el.clientHeight / 2
@@ -301,7 +307,7 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
     h('div', {
       key: 'editor', ref: editorRef, className: 'mw-editor', contentEditable: true, suppressContentEditableWarning: true,
       role: 'textbox', 'aria-multiline': 'true', 'aria-label': '原始会议记录',
-      'data-placeholder': '开始记录…选中文字可标记行动、跟进或重点。',
+      'data-placeholder': '开始记录…选中文字可标记行动、跟进、重点或不相关。',
       onInput: emit, onPaste, onKeyDown,
     }),
     footer,
@@ -314,13 +320,13 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
   )
 }
 
-function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab, notify, onFlush }) {
+function RecordWorkspace({ onCheckpoint, meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab, notify, onFlush }) {
   const editorRef = useRef(null)
   const shell = useRef(null)
   const width = usePanelWidth(shell)
   const narrow = width < 800
-  const [sideTab, setSideTab] = useState('actions')
-  const [sideChoice, setSideOpen] = useState(null)
+  const [sideTab, setSideTab] = useState(showAnnotations ? 'annotations' : 'actions')
+  const [sideChoice, setSideOpen] = useState(showAnnotations ? true : null)
   const sideOpen = sideChoice ?? width >= 980
   const [rightWidth, setRightWidth] = useState(() => { try { return Number(localStorage.getItem('mw.rightWidth')) || 360 } catch { return 360 } })
   const [drag, setDrag] = useState(null)
@@ -362,13 +368,13 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
         message = '已加入行动事项，可在事项面板补充详情。'
       } else if (type === 'followup') {
         followUps.push({ id: uid('followup'), title: quote.trim(), meetingId: m.id, sourceAnnotationId: ann.id, completed: false })
-        message = '已加入个人跟进事项，不会进入正式纪要或 Word。'
+        message = '已加入个人跟进事项。'
       } else message = `已标记为${ANN_META[type].label}。`
       return { ...m, annotations, actionItems, followUps }
     })
     if (type === 'action') setSideTab('actions')
     if (type === 'followup') setSideTab('followups')
-    if (type === 'highlight') setSideTab('annotations')
+    if (type === 'highlight' || type === 'irrelevant') setSideTab('annotations')
     if (!focusMode && !narrow) setSideOpen(true)
     notify?.(message)
   }
@@ -397,8 +403,9 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
     notify?.('已保存会议记录版本，可在「历史版本」中查看和恢复。')
   }
 
-  function restoreVersion(version) {
+  async function restoreVersion(version) {
     if (!window.confirm(`恢复到 ${fmtDateTime(version.at)} 的会议记录版本？\n当前记录会先保存为一个历史版本，不会丢失。`)) return
+    if (!await onCheckpoint(meeting, 'restore')) return
     const now = nowIso()
     updateMeeting(m => ({
       ...m,
@@ -452,9 +459,13 @@ function RecordWorkspace({ meeting, workspace, updateMeeting, saveState, lastSav
 
   const gridCols = sideOpen && !focusMode && !narrow ? `minmax(0, 1fr) 4px ${panelWidth}px` : 'minmax(0, 1fr)'
 
-  const historyModal = historyOpen ? h(Modal, {
+  const historyModal = historyOpen === 'auto' ? h(SnapshotHistory, {
+    meeting, section:'record', updateMeeting, onCheckpoint, notify,
+    onBack:()=>setHistoryOpen(true), onClose:()=>{ setHistoryOpen(false); setPreviewVersion(null) },
+  }) : historyOpen ? h(Modal, {
     title: '会议记录历史版本', width: 880, onClose: () => { setHistoryOpen(false); setPreviewVersion(null) },
     footer: [
+      h(Button, { key:'auto', onClick:()=>setHistoryOpen('auto') }, '自动快照'),
       h(Button, { key: 'save', onClick: () => { saveRecordVersion(); } }, '保存当前为历史版本'),
       h('span', { key: 'sp', className: 'mw-grow' }),
       previewVersion ? h(Button, { key: 'restore', tone: 'primary', onClick: () => restoreVersion(previewVersion) }, '恢复此版本') : null,

@@ -9,6 +9,7 @@ import { createApiHandler } from './api.js'
 export async function apply(ctx, config = {}) {
   const store = new MeetingStore(ctx, config)
   await store.init()
+  ctx.effect(() => store.snapshots.start(), 'meeting-workbench.snapshots')
   const handler = createApiHandler(store, ctx)
   const route = {
     kind: 'prefix',

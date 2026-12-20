@@ -5,14 +5,14 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { containsPersonal } from './privacy.js'
 import { StoreError } from './store.js'
-import { AiError, listModels, prepareMeetingSource, generateMinutes, extractActionCandidates, rewriteText } from './ai.js'
+import { AiError, listModels, prepareMeetingSource, generateMinutes, structureAction, rewriteText } from './ai.js'
 import {
   CalendarError, publicCoremailConfig, credentialStatus, readCoremailSecret, saveCoremailSecret,
   clearCoremailSecret, testCoremailConnection, fetchCoremailEvents,
 } from './calendar.js'
 import { parseCheckedCalendar, previewOccurrences, commitOccurrences } from './calendar.js'
 import { dateInTimeZone, uniqueStrings } from './text.js'
-import { nowIso, DEFAULT_AI_PROMPT, DEFAULT_AI_STYLE } from './defaults.js'
+import { nowIso, DEFAULT_AI_PROMPT, DEFAULT_AI_STYLE, DEFAULT_REWRITE_PROMPTS } from './defaults.js'
 
 const execFileAsync = promisify(execFile)
 const MAX_BODY_BYTES = 40 * 1024 * 1024
@@ -102,7 +102,7 @@ export function createApiHandler(store, ctx) {
       ...base,
       coremail: publicCoremailConfig(store.workspace, cred),
       models,
-      defaults: { aiPrompt: DEFAULT_AI_PROMPT, aiStyle: DEFAULT_AI_STYLE },
+      defaults: { aiPrompt: DEFAULT_AI_PROMPT, aiStyle: DEFAULT_AI_STYLE, rewritePrompts: DEFAULT_REWRITE_PROMPTS },
       today: dateInTimeZone(),
       now: nowIso(),
     }
@@ -185,8 +185,26 @@ export function createApiHandler(store, ctx) {
         const summary = store.listMeetings({ includeDeleted: true }).find(x => x.id === meeting.id)
         return { meeting, summary, followUps: store.allFollowUps() }
       }
+      case 'snapshot.list': {
+        const m = store.getMeeting(params.id)
+        return store.snapshots.entries(m.id)
+      }
+      case 'snapshot.get': {
+        const m = store.getMeeting(params.id)
+        return store.snapshots.read(m.id, params.name)
+      }
+      case 'snapshot.create':
+        return store.enqueue(async () => {
+          const m = store.getMeeting(params.id)
+          if (m.deletedAt || m.revision !== params.expectedRevision)
+            throw new StoreError('conflict','会议已变化，请重新载入后再操作。')
+          if (!['restore','recovery','ai','rewrite'].includes(params.kind))
+            throw new ApiError('invalid','快照类型无效')
+          await store.snapshots.capture(m, params.kind)
+          return { revision:m.revision }
+        })
       case 'meeting.save': {
-        const meeting = await store.saveMeeting(params.meeting, params.expectedRevision)
+        const meeting = await store.saveMeeting(params.meeting, params.expectedRevision, asString(params.editor).slice(0, 200))
         return {
           meeting,
           summary: store.listMeetings({ includeDeleted: true }).find(x => x.id === meeting.id),
@@ -271,17 +289,12 @@ export function createApiHandler(store, ctx) {
         const quote = item?.sourceQuote || item?.desc
         if (!quote || containsPersonal(meeting,quote) || !prepareMeetingSource(meeting).text.includes(quote))
           throw new AiError('source_missing','请确认行动事项原文仍在正式记录中，且未标为个人跟进。')
-        return extractActionCandidates(ctx, store.workspace, { ...meeting, actionItems: [], annotations: [], record: {plainText:quote} })
-      }
-      case 'ai.extract-actions': {
-        const meeting = store.getMeeting(params.id)
-        return extractActionCandidates(ctx, store.workspace, meeting)
+        return structureAction(ctx, store.workspace, meeting.date, quote)
       }
       case 'ai.rewrite': {
-        const meeting = store.getMeeting(params.id)
-        prepareMeetingSource(meeting)
-        if (containsPersonal(meeting,[params.text,params.instruction])) throw new AiError('private_overlap','所选内容含个人跟进原文，请核对。')
-        return rewriteText(ctx, store.workspace, params)
+        // The current draft or selection is authoritative, independent of the record.
+        const { text, mode, instruction } = params
+        return rewriteText(ctx, store.workspace, { text, mode, instruction })
       }
       case 'models.list':
         return listModels(ctx)
