@@ -298,7 +298,7 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
     return h(React.Fragment, null,
       group('自动快照', h(React.Fragment, null,
         '记录或纪要有改动时，每 5 分钟在本机保存一次快照，最长保留 30 天。采用 AI 修改前也会备份。',
-        h('br'), '在「会议记录」或「正式会议纪要」中打开「历史版本 → 自动快照」，即可预览、复制或恢复。')),
+        h('br'), '在「会议记录」或「会议纪要输出」中打开「历史版本 → 自动快照」，即可预览、复制或恢复。')),
       group('Word 导出', '每次导出前仍可修改位置。同名文件会自动添加序号。', null,
         field('exportDir', '默认导出文件夹', '留空使用默认导出目录'),
         runtimeCtx.uiWorkspace?.pickDirectory && line(button('选择文件夹', choose, '', 'choose', false, 'folder'))),

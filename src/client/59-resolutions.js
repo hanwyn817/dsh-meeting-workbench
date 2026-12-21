@@ -90,6 +90,42 @@ function selectedResolution(root, range) {
 function ResolutionEditor({body, onChange, onRewrite, notify}) {
   const editor = useRef(null)
   const previous = useRef(null)
+  const [active, setActive] = useState({})
+  const count = useMemo(() => resolutionBlocks(body).reduce(
+    (sum, block) => sum + block.plain.replace(/\s/g, '').length, 0), [body])
+
+  function selectedBlocks(range) {
+    if (range.collapsed) {
+      const start = range.startContainer
+      const element = start.nodeType === 3 ? start.parentElement : start
+      const block = element.closest('h1,h2,h3,p,div')
+      return block && block !== editor.current ? [block] : []
+    }
+    return Array.from(editor.current.children).filter(node => range.intersectsNode(node))
+  }
+
+  function updateTools() {
+    const range = selection()
+    if (!range) {
+      setActive(current => current.block ? {} : current)
+      return
+    }
+    const blocks = selectedBlocks(range)
+    const tags = new Set(blocks.map(node => node.tagName === 'DIV' ? 'P' : node.tagName))
+    const next = {
+      block: tags.size > 1 ? 'mixed' : tags.values().next().value || 'P',
+      bold: tags.size <= 1 && document.queryCommandState('bold') && !document.queryCommandIndeterm('bold'),
+      numbered: blocks.length > 0 && blocks.every(node => /^\d+\.\s/.test(node.textContent)),
+      selected: range.toString().replace(/\s/g, '').length,
+    }
+    setActive(current => Object.keys(next).every(key => next[key] === current[key]) ? current : next)
+  }
+
+  useEffect(() => {
+    document.addEventListener('selectionchange', updateTools)
+    return () => document.removeEventListener('selectionchange', updateTools)
+  }, [])
+
   useLayoutEffect(() => {
     if (previous.current !== body) renderResolutionEditor(editor.current, body)
     previous.current = body
@@ -109,13 +145,13 @@ function ResolutionEditor({body, onChange, onRewrite, notify}) {
     editor.current.focus()
     document.execCommand(command, false, value)
     sync()
+    updateTools()
   }
   function number() {
     editor.current.focus()
     const range = selection()
     if (!range) return
-    const blocks = Array.from(editor.current.children)
-    const picked = blocks.filter(node => range.intersectsNode(node))
+    const picked = selectedBlocks(range)
     if (!picked.length) return format('insertText', '1. ')
     const prev = picked[0].previousElementSibling?.textContent.match(/^(\d+)\.\s/)
     let index = Number(prev?.[1] || 0)
@@ -141,21 +177,53 @@ function ResolutionEditor({body, onChange, onRewrite, notify}) {
     if (!part?.text.trim()) return notify?.(selected ? '请先选中需要修改的正文。' : '请先填写会议决议。','error')
     onRewrite({...part, body, label:selected ? '选中内容' : '会议决议全文'})
   }
-  function tool(label, click) {
-    return Btn({key:label,type:'button',className:'mw-btn mw-btn-ghost mw-btn-sm',
-      onMouseDown:e=>e.preventDefault(),onClick:click},label)
+  function tool(label, content, onClick, pressed) {
+    return Btn({
+      key: label, type: 'button', className: 'mw-toolbtn', title: label,
+      'aria-label': label, 'aria-pressed': pressed,
+      onMouseDown: event => event.preventDefault(), onClick,
+    }, content)
+  }
+  function polish(selected) {
+    const label = selected ? 'AI 润色选中内容' : 'AI 润色全文'
+    const disabled = selected ? !active.selected : !count
+    return Btn({
+      type: 'button', className: 'mw-toolbtn', disabled, 'aria-label': label,
+      title: selected && disabled ? '先选中要润色的文字' : label,
+      onMouseDown: event => event.preventDefault(), onClick: () => rewrite(selected),
+    }, selected ? (active.selected ? '润色选中 ' + active.selected + ' 字' : '润色选中内容') : '润色全文')
   }
   return D({className:'mw-body-edit'},
-    D({className:'mw-row mw-row-wrap mw-gap4 mw-body-tools'},
-      h('strong',null,'会议决议'),
-      ...['正文','一级标题','二级标题','三级标题'].map((label,i)=>tool(label,()=>format('formatBlock', i ? 'h'+i : 'p'))),
-      tool('加粗',()=>format('bold')),tool('编号',number),
-      tool('撤销',()=>format('undo')),tool('重做',()=>format('redo')),
-      tool('AI 润色选中内容',()=>rewrite(true)),tool('AI 润色全文',()=>rewrite(false))),
-    D({ref:editor, className:'mw-body-prose', role:'textbox', 'aria-label':'会议决议正文', 'aria-multiline':true,
-      contentEditable:true, suppressContentEditableWarning:true, onInput:sync,
-      onDrop:e=>e.preventDefault(), onPaste:e=>{
-        e.preventDefault()
-        format('insertText',e.clipboardData.getData('text/plain'))
-      }}))
+    D({ className: 'mw-body-heading mw-row' },
+      h('strong', null, '会议决议'),
+      Span({ className: 'mw-xs mw-muted' }, count + ' 字')),
+    D({ className: 'mw-body-tools', role: 'group', 'aria-label': '会议决议编辑工具' },
+      D({ className: 'mw-body-group' },
+        ...['正文', '一级标题', '二级标题', '三级标题'].map((label, index) => {
+          const tag = index ? 'H' + index : 'P'
+          const content = index ? h(Fragment, null, Span({className:'mw-level-name'}, label),
+            Span({className:'mw-level-short'}, tag)) : label
+          return tool(label, content, () => format('formatBlock', tag.toLowerCase()), active.block === tag)
+        })),
+      D({ className: 'mw-body-group' },
+        tool('加粗', h('b', {style:{fontSize:15}}, 'B'), () => format('bold'), !!active.bold),
+        tool('编号', h(Icon, {name:'ordered', size:17}), number, !!active.numbered),
+        Span({className:'mw-toolsep'}),
+        tool('撤销', h(Icon, {name:'undo'}), () => format('undo')),
+        tool('重做', h(Icon, {name:'redo'}), () => format('redo'))),
+      D({ className: 'mw-body-group mw-body-ai' },
+        h(Icon, {name:'sparkles', size:16}), 'AI',
+        polish(true), polish(false))),
+    D({className:'mw-body-paper'},
+      !count && !body && Span({className:'mw-body-placeholder', 'aria-hidden':true}, '在这里输入或粘贴会议决议…'),
+      D({
+        ref: editor, className: 'mw-body-prose', role: 'textbox',
+        'aria-label': '会议决议正文', 'aria-multiline': true,
+        contentEditable: true, suppressContentEditableWarning: true, onInput: sync,
+        onDrop: event => event.preventDefault(),
+        onPaste: event => {
+          event.preventDefault()
+          format('insertText', event.clipboardData.getData('text/plain'))
+        },
+      })))
 }

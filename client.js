@@ -643,14 +643,43 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
 .mw-detail .mw-item-card { padding: 12px; border-color: var(--line); }
 .mw-detail .mw-item-head .mw-badge { white-space: normal; }
 .mw-drawer-mask { position: absolute; inset: 0; z-index: 3; border: none; background: rgba(0,0,0,.18); }
-.mw-body-edit { border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--surface); }
+.mw-body-edit { container: resolution / inline-size; }
+.mw-body-heading { margin-bottom: 12px; font-size: 15px; gap: 10px; }
+.mw-body-tools, .mw-body-group { display: flex; align-items: center; gap: 2px; }
 .mw-body-tools {
-  position: sticky; top: 0; z-index: 1;
-  background: inherit; border-radius: 7px 7px 0 0;
-  padding: 8px; border-bottom: 1px solid var(--dsw-alias-border-l2);
+  position: sticky; top: 0; z-index: 1; flex-wrap: wrap; gap: 6px;
+  background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--line);
+  border-radius: 10px 10px 0 0; padding: 6px 8px;
 }
+.mw-body-group:first-child { border-right: 1px solid var(--line); padding-right: 6px; }
+.mw-body-ai { margin-left: auto; color: var(--mw-accent); font-size: 12px; font-weight: 600; }
+.mw-body-ai .mw-toolbtn { color: inherit; font-weight: 500; }
+.mw-body-ai .mw-toolbtn:disabled { color: var(--muted); opacity: .55; cursor: default; background: transparent; }
+.mw-detail .mw-body-tools .mw-toolbtn[aria-pressed=true] {
+  color: var(--mw-accent); background: var(--mw-tint); font-weight: 600;
+}
+.mw-body-paper {
+  position: relative; background: var(--surface); border: 1px solid var(--line);
+  border-top: none; border-radius: 0 0 10px 10px; --inset: clamp(14px, 4cqi, 30px);
+}
+.mw-body-edit:focus-within :is(.mw-body-paper,.mw-body-tools) { border-color: var(--mw-accent); }
+.mw-body-edit:focus-within .mw-body-tools { border-bottom-color: var(--line); }
 .mw-body-prose { font-size: 14px; line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; }
-.mw-body-prose[contenteditable] { padding: 14px 18px; min-height: 260px; outline-offset: -2px; }
+.mw-body-prose[contenteditable] {
+  padding: 20px var(--inset) 32px; min-height: clamp(280px, 40vh, 480px);
+  outline: none; caret-color: var(--mw-accent); cursor: text;
+}
+.mw-body-placeholder { position: absolute; top: 20px; left: var(--inset); pointer-events: none;
+  color: var(--muted); font-size: 14px; line-height: 1.9; }
+.mw-body-paper .mw-body-prose > :first-child { margin-top: 0; }
+.mw-level-short { display: none; }
+@container resolution (width < 650px) {
+  .mw-level-name { display: none; }
+  .mw-level-short { display: inline; }
+}
+@container resolution (width < 530px) {
+  .mw-body-ai { flex-basis: 100%; border-top: 1px solid var(--line); padding-top: 4px; }
+}
 .mw-body-prose p, .mw-body-prose div { margin: 0 0 6px; }
 .mw-body-prose :is(h1,h2,h3) { margin: 12px 0 6px; font-weight: 650; line-height: 1.6; }
 .mw-body-prose h1 { font-size: 18px; }
@@ -2770,6 +2799,42 @@ function selectedResolution(root, range) {
 function ResolutionEditor({body, onChange, onRewrite, notify}) {
   const editor = useRef(null)
   const previous = useRef(null)
+  const [active, setActive] = useState({})
+  const count = useMemo(() => resolutionBlocks(body).reduce(
+    (sum, block) => sum + block.plain.replace(/\s/g, '').length, 0), [body])
+
+  function selectedBlocks(range) {
+    if (range.collapsed) {
+      const start = range.startContainer
+      const element = start.nodeType === 3 ? start.parentElement : start
+      const block = element.closest('h1,h2,h3,p,div')
+      return block && block !== editor.current ? [block] : []
+    }
+    return Array.from(editor.current.children).filter(node => range.intersectsNode(node))
+  }
+
+  function updateTools() {
+    const range = selection()
+    if (!range) {
+      setActive(current => current.block ? {} : current)
+      return
+    }
+    const blocks = selectedBlocks(range)
+    const tags = new Set(blocks.map(node => node.tagName === 'DIV' ? 'P' : node.tagName))
+    const next = {
+      block: tags.size > 1 ? 'mixed' : tags.values().next().value || 'P',
+      bold: tags.size <= 1 && document.queryCommandState('bold') && !document.queryCommandIndeterm('bold'),
+      numbered: blocks.length > 0 && blocks.every(node => /^\d+\.\s/.test(node.textContent)),
+      selected: range.toString().replace(/\s/g, '').length,
+    }
+    setActive(current => Object.keys(next).every(key => next[key] === current[key]) ? current : next)
+  }
+
+  useEffect(() => {
+    document.addEventListener('selectionchange', updateTools)
+    return () => document.removeEventListener('selectionchange', updateTools)
+  }, [])
+
   useLayoutEffect(() => {
     if (previous.current !== body) renderResolutionEditor(editor.current, body)
     previous.current = body
@@ -2789,13 +2854,13 @@ function ResolutionEditor({body, onChange, onRewrite, notify}) {
     editor.current.focus()
     document.execCommand(command, false, value)
     sync()
+    updateTools()
   }
   function number() {
     editor.current.focus()
     const range = selection()
     if (!range) return
-    const blocks = Array.from(editor.current.children)
-    const picked = blocks.filter(node => range.intersectsNode(node))
+    const picked = selectedBlocks(range)
     if (!picked.length) return format('insertText', '1. ')
     const prev = picked[0].previousElementSibling?.textContent.match(/^(\d+)\.\s/)
     let index = Number(prev?.[1] || 0)
@@ -2821,23 +2886,55 @@ function ResolutionEditor({body, onChange, onRewrite, notify}) {
     if (!part?.text.trim()) return notify?.(selected ? '请先选中需要修改的正文。' : '请先填写会议决议。','error')
     onRewrite({...part, body, label:selected ? '选中内容' : '会议决议全文'})
   }
-  function tool(label, click) {
-    return Btn({key:label,type:'button',className:'mw-btn mw-btn-ghost mw-btn-sm',
-      onMouseDown:e=>e.preventDefault(),onClick:click},label)
+  function tool(label, content, onClick, pressed) {
+    return Btn({
+      key: label, type: 'button', className: 'mw-toolbtn', title: label,
+      'aria-label': label, 'aria-pressed': pressed,
+      onMouseDown: event => event.preventDefault(), onClick,
+    }, content)
+  }
+  function polish(selected) {
+    const label = selected ? 'AI 润色选中内容' : 'AI 润色全文'
+    const disabled = selected ? !active.selected : !count
+    return Btn({
+      type: 'button', className: 'mw-toolbtn', disabled, 'aria-label': label,
+      title: selected && disabled ? '先选中要润色的文字' : label,
+      onMouseDown: event => event.preventDefault(), onClick: () => rewrite(selected),
+    }, selected ? (active.selected ? '润色选中 ' + active.selected + ' 字' : '润色选中内容') : '润色全文')
   }
   return D({className:'mw-body-edit'},
-    D({className:'mw-row mw-row-wrap mw-gap4 mw-body-tools'},
-      h('strong',null,'会议决议'),
-      ...['正文','一级标题','二级标题','三级标题'].map((label,i)=>tool(label,()=>format('formatBlock', i ? 'h'+i : 'p'))),
-      tool('加粗',()=>format('bold')),tool('编号',number),
-      tool('撤销',()=>format('undo')),tool('重做',()=>format('redo')),
-      tool('AI 润色选中内容',()=>rewrite(true)),tool('AI 润色全文',()=>rewrite(false))),
-    D({ref:editor, className:'mw-body-prose', role:'textbox', 'aria-label':'会议决议正文', 'aria-multiline':true,
-      contentEditable:true, suppressContentEditableWarning:true, onInput:sync,
-      onDrop:e=>e.preventDefault(), onPaste:e=>{
-        e.preventDefault()
-        format('insertText',e.clipboardData.getData('text/plain'))
-      }}))
+    D({ className: 'mw-body-heading mw-row' },
+      h('strong', null, '会议决议'),
+      Span({ className: 'mw-xs mw-muted' }, count + ' 字')),
+    D({ className: 'mw-body-tools', role: 'group', 'aria-label': '会议决议编辑工具' },
+      D({ className: 'mw-body-group' },
+        ...['正文', '一级标题', '二级标题', '三级标题'].map((label, index) => {
+          const tag = index ? 'H' + index : 'P'
+          const content = index ? h(Fragment, null, Span({className:'mw-level-name'}, label),
+            Span({className:'mw-level-short'}, tag)) : label
+          return tool(label, content, () => format('formatBlock', tag.toLowerCase()), active.block === tag)
+        })),
+      D({ className: 'mw-body-group' },
+        tool('加粗', h('b', {style:{fontSize:15}}, 'B'), () => format('bold'), !!active.bold),
+        tool('编号', h(Icon, {name:'ordered', size:17}), number, !!active.numbered),
+        Span({className:'mw-toolsep'}),
+        tool('撤销', h(Icon, {name:'undo'}), () => format('undo')),
+        tool('重做', h(Icon, {name:'redo'}), () => format('redo'))),
+      D({ className: 'mw-body-group mw-body-ai' },
+        h(Icon, {name:'sparkles', size:16}), 'AI',
+        polish(true), polish(false))),
+    D({className:'mw-body-paper'},
+      !count && !body && Span({className:'mw-body-placeholder', 'aria-hidden':true}, '在这里输入或粘贴会议决议…'),
+      D({
+        ref: editor, className: 'mw-body-prose', role: 'textbox',
+        'aria-label': '会议决议正文', 'aria-multiline': true,
+        contentEditable: true, suppressContentEditableWarning: true, onInput: sync,
+        onDrop: event => event.preventDefault(),
+        onPaste: event => {
+          event.preventDefault()
+          format('insertText', event.clipboardData.getData('text/plain'))
+        },
+      })))
 }
 
 
@@ -3359,7 +3456,7 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
       onBack:()=>setHistoryOpen(true), onClose:()=>setHistoryOpen(false),
     }) : historyOpen ? h(MinutesVersionModal, { onCheckpoint, onSnapshots:()=>setHistoryOpen('auto'), key: 'hist', meeting, workspace, updateMeeting, onClose: () => setHistoryOpen(false), notify }) : null,
     exportOpen ? h(ExportDialog, { key: 'exp', meeting, workspace, onClose: () => setExportOpen(false), onFlush, notify, onExported: value => onOpenExport?.(value) }) : null,
-    previewOpen ? h(Modal, { key: 'prev', title: '正式会议纪要预览', width: 900, onClose: () => setPreviewOpen(false), footer: h(Button, { key: 'x', onClick: () => setPreviewOpen(false) }, '关闭') }, h(MinutesPreview, { data, meeting })) : null,
+    previewOpen ? h(Modal, { key: 'prev', title: '会议纪要预览', width: 900, onClose: () => setPreviewOpen(false), footer: h(Button, { key: 'x', onClick: () => setPreviewOpen(false) }, '关闭') }, h(MinutesPreview, { data, meeting })) : null,
     rewrite ? h(MinutesRewriteDialog, { key: 'rw', rewrite, onClose: () => setRewrite(null), onApply: applyRewrite, onFlush, notify }) : null,
   ])
 }
@@ -3997,7 +4094,7 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
     return h(React.Fragment, null,
       group('自动快照', h(React.Fragment, null,
         '记录或纪要有改动时，每 5 分钟在本机保存一次快照，最长保留 30 天。采用 AI 修改前也会备份。',
-        h('br'), '在「会议记录」或「正式会议纪要」中打开「历史版本 → 自动快照」，即可预览、复制或恢复。')),
+        h('br'), '在「会议记录」或「会议纪要输出」中打开「历史版本 → 自动快照」，即可预览、复制或恢复。')),
       group('Word 导出', '每次导出前仍可修改位置。同名文件会自动添加序号。', null,
         field('exportDir', '默认导出文件夹', '留空使用默认导出目录'),
         runtimeCtx.uiWorkspace?.pickDirectory && line(button('选择文件夹', choose, '', 'choose', false, 'folder'))),
@@ -4048,7 +4145,7 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
     { id: 'info', label: '会议信息' }, { id: 'record', label: '会议记录' },
     { id: 'actions', label: '行动事项', badge: meeting.actionItems.length },
     { id: 'followups', label: '需跟进事项', badge: meeting.followUps.filter(f => !f.completed).length },
-    { id: 'minutes', label: '正式会议纪要', badge: meeting.minutes.data ? '已有纪要' : undefined },
+    { id: 'minutes', label: '会议纪要输出', badge: meeting.minutes.data ? '已有纪要' : undefined },
   ]
   function setTitle(value) { updateMeeting(m => ({ ...m, title: value })) }
   function setStatus(value) {

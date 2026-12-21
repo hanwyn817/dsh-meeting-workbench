@@ -12,7 +12,7 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
     { id: 'info', label: '会议信息' }, { id: 'record', label: '会议记录' },
     { id: 'actions', label: '行动事项', badge: meeting.actionItems.length },
     { id: 'followups', label: '需跟进事项', badge: meeting.followUps.filter(f => !f.completed).length },
-    { id: 'minutes', label: '正式会议纪要', badge: meeting.minutes.data ? '已有纪要' : undefined },
+    { id: 'minutes', label: '会议纪要输出', badge: meeting.minutes.data ? '已有纪要' : undefined },
   ]
   function setTitle(value) { updateMeeting(m => ({ ...m, title: value })) }
   function setStatus(value) {
