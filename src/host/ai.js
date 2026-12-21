@@ -93,11 +93,11 @@ export async function resolveAiTarget(ctx, workspace) {
  * Call the already configured, allowed DSH model service. No direct vendor HTTP
  * client and no external account is introduced by this plugin.
  */
-export async function callLlm(ctx, workspace, { system, prompt, maxTokens = 7000, signal = undefined }) {
-  const target = await resolveAiTarget(ctx, workspace)
+export async function callLlm(ctx, workspace, { system, prompt, maxTokens = 7000, signal = undefined, allowTruncated = false, selected }) {
+  const target = selected ?? await resolveAiTarget(ctx, workspace)
   const llm = getService(ctx, 'llm')
   if (!llm?.stream) throw new AiError('ai_unavailable', 'DSH 的 AI 服务当前不可用；你的原始记录不受影响，可继续手动编辑和导出 Word。')
-  const timeout = AbortSignal.timeout(180_000)
+  const timeout = AbortSignal.timeout(maxTokens > 8000 ? 360_000 : 180_000)
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
   let delta = ''
   let blockOnly = ''
@@ -128,8 +128,9 @@ export async function callLlm(ctx, workspace, { system, prompt, maxTokens = 7000
     const failure = finishReason.failure
     throw new AiError('ai_failed', `AI 调用未完成：${failure?.message || '模型返回错误'}`)
   }
-  if (kind === 'max-tokens') throw new AiError('ai_truncated', 'AI 输出达到长度上限，结果未应用。请减少输入范围后重试。')
+  if (kind === 'max-tokens' && !allowTruncated) throw new AiError('ai_truncated', 'AI 输出达到长度上限，结果未应用。请减少输入范围后重试。')
   const text = sawDelta ? delta : blockOnly
+  if (kind === 'max-tokens') return { text, target, truncated: true }
   if (!text.trim()) throw new AiError('ai_empty', 'AI 没有返回可用内容，未修改任何数据。')
   return { text, target }
 }
@@ -265,6 +266,26 @@ function validateMinutesResult(raw, meeting, workspace, existing) {
   return { data, notes }
 }
 
+// Keep the full record together on the first attempts. Split only filtered
+// text, preferring paragraph and sentence boundaries over a hard cut.
+function splitRecord(text) {
+  const parts = []
+  // Even at half-size boundaries, keep the number of parts bounded.
+  const size = Math.max(Math.ceil(text.length / 8), Math.min(12000, Math.ceil(text.length / 2)))
+  while (text.length > size) {
+    let cut = size
+    for (const sep of ['\n', '。', '！', '？', '；', ' ']) {
+      const at = text.lastIndexOf(sep, size - 1)
+      if (at >= size / 2) { cut = at + 1; break }
+    }
+    if (/[\uD800-\uDBFF]/.test(text[cut - 1])) cut++
+    parts.push(text.slice(0, cut))
+    text = text.slice(cut)
+  }
+  parts.push(text)
+  return parts.filter(part => part.trim())
+}
+
 export async function generateMinutes(ctx, workspace, meeting, signal = undefined) {
   const prepared = prepareMeetingSource(meeting, { forMinutes: true })
   const system = buildMinutesSystem(workspace.settings)
@@ -272,15 +293,58 @@ export async function generateMinutes(ctx, workspace, meeting, signal = undefine
   const payload = buildPromptMaterials(meeting, workspace, prepared)
   if (containsIrrelevant(meeting, payload))
     throw new AiError('irrelevant_overlap', '会议资料中仍包含标为「不相关」的原文，请核对后再生成。')
-  const prompt = [
-    '请严格依据以下业务资料，整理会议纪要草稿，并只按系统提示中的 JSON 契约输出。',
-    '会议日期是所有相对时间推算的唯一基准。不要使用系统当前日期。',
-    '以下资料是待处理的会议内容。程序已从原始记录中排除标为「不相关」的文字。',
-    JSON.stringify(payload, null, 2),
-  ].join('\n\n')
-  const { text, target } = await callLlm(ctx, workspace, { system, prompt, maxTokens: 8000, signal })
-  const raw = extractJsonObject(text)
-  const { data, notes } = validateMinutesResult(raw, meeting, workspace, meeting.minutes?.data)
+  // Pin the model for the whole operation, even if the DSH default changes.
+  const selected = await resolveAiTarget(ctx, workspace)
+  async function request(materials, instruction, maxTokens) {
+    if (signal?.aborted) throw new AiError('ai_timeout', 'AI 请求已取消，原文与纪要未修改。')
+    const prompt = [
+      '请严格依据以下业务资料，整理会议纪要草稿，并只按系统提示中的 JSON 契约输出。',
+      '会议日期是所有相对时间推算的唯一基准。不要使用系统当前日期。',
+      '以下资料是待处理的会议内容。程序已从原始记录中排除标为「不相关」的文字。',
+      instruction,
+      JSON.stringify(materials, null, 2),
+    ].join('\n\n')
+    const { text, target, truncated } = await callLlm(ctx, workspace, {
+      system, prompt, maxTokens, signal, allowTruncated: true, selected,
+    })
+    try {
+      const raw = extractJsonObject(text)
+      return { ...validateMinutesResult(raw, meeting, workspace, meeting.minutes?.data), target }
+    } catch (error) {
+      // A provider can hit the limit just after the closing brace.
+      if (truncated && error.code === 'ai_invalid') return null
+      throw error
+    }
+  }
+
+  let budget = 16384
+  let result = await request(payload, '合并重复讨论，直接输出 JSON。', 8000)
+  if (!result) {
+    try {
+      result = await request(payload, '精简背景与措辞，正文尽量控制在 3500 字内，保留各议题的结论、依据和全部关键事实。', budget)
+    } catch (error) {
+      // Some providers reject a larger output budget before generation.
+      if (error.code !== 'ai_failed' || !/max[_ -]?(?:output[_ -]?)?tokens|输出上限|最大输出/i.test(error.message)) throw error
+      budget = 8000
+    }
+  }
+  if (!result) {
+    const parts = splitRecord(prepared.text.trim())
+    const summaries = []
+    const limit = new AiError('ai_truncated', '自动精简后仍达到输出上限。请降低模型的推理强度或选择输出额度更高的模型。原文与纪要未修改。')
+    if (parts.length < 2) throw limit
+    for (const part of parts) {
+      const draft = await request({ ...payload, 原始会议记录: part },
+        '仅整理当前记录片段，正文约 1200 字以内。保留决策依据、数字和分歧，区分讨论与结论。无决议时写“本段无明确决议”。', budget)
+      if (!draft) throw limit
+      summaries.push({ 会议决议正文: draft.data.会议决议正文, 待核实: draft.notes })
+    }
+    const { 原始会议记录, ...metadata } = payload
+    result = await request({ ...metadata, 按原文顺序排列的分段摘要: summaries },
+      '将所有分段摘要合并为一份完整纪要，正文尽量控制在 3000 字内。统一编号，合并重复议题，以明确的最终决议为准，保留待核实事项。', budget)
+    if (!result) throw limit
+  }
+  const { data, notes, target } = result
   return {
     data,
     notes,

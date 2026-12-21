@@ -906,4 +906,50 @@ await check('snapshot restoration isolates sections and keeps newer exclusion ma
   assert.equal(minutes.followUps,current.followUps)
 })
 
+await check('minutes recover from output limits without applying partial JSON', async () => {
+  const meeting = normalizeMeeting({ title:'试运行', record:{plainText:'第一项暂缓。第二项通过。'} })
+  const workspace = defaultWorkspace(os.tmpdir())
+  Object.assign(workspace.settings.ai, {provider:'local', model:'test'})
+  const calls = []
+  const complete = JSON.stringify({会议决议正文:'第一项暂缓，第二项通过。',待核实:['日期']})
+  const partial = complete.slice(0, -3)
+  let replies
+  const ctx = {llm:{async *stream(req) {
+    calls.push(req)
+    const text = replies.shift()
+    if (text instanceof Error) throw text
+    yield {type:'text-delta', text}
+    yield {type:'finish', reason:{kind:'max-tokens'}}
+  }}}
+  replies = [partial, complete]
+  assert.deepEqual((await generateMinutes(ctx,workspace,meeting)).notes,['日期'])
+  assert.deepEqual(calls.map(c => c.maxTokens),[8000,16384])
+  calls.length = 0
+  replies = ['', new Error('max_tokens must be <= 8192'), complete, complete, complete]
+  const result = await generateMinutes(ctx,workspace,meeting)
+  assert.equal(result.data.会议决议正文,'第一项暂缓，第二项通过。')
+  const prompts = calls.map(c => c.messages[0].content[0].text)
+  assert.match(prompts[2], /第一项暂缓/)
+  assert.doesNotMatch(prompts[2], /第二项通过/)
+  assert.match(prompts[3], /第二项通过/)
+  assert.match(prompts[4], /按原文顺序排列的分段摘要/)
+  replies = [partial, partial, complete, partial]
+  await assert.rejects(generateMinutes(ctx,workspace,meeting), {code:'ai_truncated'})
+  assert.equal(meeting.minutes.data,null)
+  calls.length = 0
+  const longText = '议题讨论。'.repeat(6000)
+  const longMeeting = normalizeMeeting({record:{plainText:longText}})
+  replies = [partial, partial, complete, complete, complete, complete]
+  await generateMinutes(ctx,workspace,longMeeting)
+  const fragments = calls.slice(2,-1).map(c => {
+    const prompt = c.messages[0].content[0].text
+    return JSON.parse(prompt.slice(prompt.indexOf('{'))).原始会议记录
+  })
+  assert.equal(fragments.length,3)
+  assert.equal(fragments.join(''),longText)
+  assert.equal(calls.at(-1).maxTokens,16384)
+  replies = [new Error('offline')]
+  await assert.rejects(generateMinutes(ctx,workspace,meeting), {code:'ai_failed'})
+})
+
 console.log('Passed test groups:',passed)
