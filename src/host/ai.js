@@ -257,7 +257,7 @@ function validateMinutesResult(raw, meeting, workspace, existing) {
     会议名称: asString(old.会议名称) || meeting.title,
     会议时间: asString(old.会议时间) || formatChineseDateTime(meeting),
     会议地点: asString(old.会议地点) || meeting.location,
-    会议主题: asString(raw.会议主题).trim() || asString(old.会议主题) || meeting.theme,
+    会议主题: meeting.theme ?? '',
     参会人员: (Array.isArray(old.参会人员) && old.参会人员.length) ? old.参会人员.map(asString) : derivedAttendees,
     会议决议正文: body,
     ...defaultPublication(workspace.settings, old),

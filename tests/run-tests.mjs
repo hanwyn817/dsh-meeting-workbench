@@ -694,6 +694,21 @@ await check('ICS preview counts cancellations and stale updates cannot recreate 
 })
 import { resolutionBody, resolutionWarnings } from '../src/resolutions.js'
 
+await check('minutes always use the meeting theme even when blank or contradicted by AI and prior draft', async () => {
+  const workspace = defaultWorkspace(os.tmpdir())
+  Object.assign(workspace.settings.ai, {provider:'local',model:'test'})
+  const ctx = {llm:{async *stream(req) {
+    assert.doesNotMatch(req.system, /"会议主题"\s*:/)
+    yield {type:'text-delta',text:JSON.stringify({会议主题:'模型猜测',会议决议正文:'核对预算。',待核实:['金额']})}
+  }}}
+  for (const theme of ['预算核对','']) {
+    const meeting = normalizeMeeting({theme,record:{plainText:'核对预算。'},minutes:{data:{会议主题:'旧主题'}}})
+    const result = await generateMinutes(ctx,workspace,meeting)
+    assert.equal(result.data.会议主题,theme)
+    assert.deepEqual(result.warnings,['金额'])
+  }
+})
+
 await check('free-form AI body accepts plain prose and mixed headings, rejects invalid drafts', async () => {
   const meeting = normalizeMeeting({title:'试运行', record:{plainText:'确认试用。'}})
   const workspace = defaultWorkspace(os.tmpdir())

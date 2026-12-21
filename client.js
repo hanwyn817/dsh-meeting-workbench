@@ -3157,7 +3157,7 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
       d.会议名称 = meeting.title || d.会议名称
       d.会议时间 = formatChineseMeetingTime(meeting) || d.会议时间
       d.会议地点 = meeting.location || d.会议地点
-      d.会议主题 = meeting.theme || d.会议主题
+      d.会议主题 = meeting.theme ?? ''
       d.参会人员 = meetingParticipantLines(meeting, workspace)
       return d
     })
@@ -3188,7 +3188,8 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
       const versions = [...m.minutes.versions]
       if (m.minutes.data) versions.push({id:uid('minutes-version'),at,kind:'manual',label:'采用 AI 建议前',...archiveFields(m,workspace)})
       return {...m,status:m.status==='archived'?'archived':'draft',minutes:{...m.minutes,versions,
-        data:proposal.data,finalizedAt:null,templateId:'',updatedAt:at,sourceStamp:sourceStamp(m),
+        data:{...proposal.data, ...m.minutes.data, 会议主题:m.theme ?? '', 会议决议正文:proposal.data.会议决议正文},
+        finalizedAt:null,templateId:'',updatedAt:at,sourceStamp:sourceStamp(m),
         generatedAt:at,generatedBy:proposal.model,warnings:proposal.warnings || []}}
     })
     setProposal(null)
@@ -3246,11 +3247,12 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
     proposal ? h(Modal,{key:'proposal',title:'核对 AI 纪要草稿',width:940,onClose:()=>setProposal(null),
       footer:[h(Button,{key:'close',onClick:()=>setProposal(null)},'保留原稿'),
         h(Button,{key:'accept',tone:'primary',disabled:!!stale,onClick:applyProposal},'采用草稿')]},[
-      h(Notice, { key: 'notice', style: { marginBottom: 8 } }, `已生成待核对建议${proposal.excludedIrrelevantCount ? `，并在送入 AI 前由程序排除了 ${proposal.excludedIrrelevantCount} 段标为「不相关」的原文` : ''}。请人工审核修改后再定稿。`),
       stale ? h(Notice,{key:'warn',tone:'warn'},'会议已有新编辑，请保留原稿后重新生成。') : null,
-      D({key:'compare',className:'mw-grid2'},[D({key:'before'},['当前纪要',h('pre',{key:'old',className:'mw-pre'},minutesCompareText(data)||'暂无')]),
-        D({key:'after'},['AI 建议',h('pre',{key:'new',className:'mw-pre'},minutesCompareText(proposal.data))])]),
-      ...(proposal.warnings||[]).map((w,i)=>h(Notice,{key:i,tone:'warn'},w))
+      D({ key: 'body' }, resolutionPreview(proposal.data.会议决议正文)),
+      proposal.warnings?.length ? D({ key: 'notes', style: { marginTop: 16 } }, [
+        h('strong', { key: 'title' }, '待核实'),
+        h('ul', { key: 'items' }, proposal.warnings.map((note, i) => h('li', { key: i }, note))),
+      ]) : null,
     ]) : null,
     data && meeting.minutes.sourceStamp && meeting.minutes.sourceStamp!==sourceStamp(meeting) ?
       h(Notice,{key:'changed',tone:'warn'},'会议资料有变化。请核对原文、参会名单和行动事项，按需同步基本信息或重新生成。') : null,
