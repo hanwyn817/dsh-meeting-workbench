@@ -1,3 +1,6 @@
+import { AiError } from './ai-error.js'
+import { customTarget, chatCompletion } from './custom-model.js'
+export { AiError }
 import { resolutionWarnings } from '../resolutions.js'
 import { privacyRanges, containsIrrelevant } from './privacy.js'
 import {
@@ -8,15 +11,6 @@ import {
   dateInTimeZone, formatDotDate, formatChineseDateTime, uniqueStrings,
 } from './text.js'
 import { participantLines } from './store.js'
-
-export class AiError extends Error {
-  constructor(code, message, details = undefined) {
-    super(message)
-    this.name = 'AiError'
-    this.code = code
-    this.details = details
-  }
-}
 
 function asString(value) {
   return value === undefined || value === null ? '' : String(value)
@@ -70,6 +64,7 @@ export async function listModels(ctx) {
 
 export async function resolveAiTarget(ctx, workspace) {
   const ai = workspace.settings.ai
+  if (ai.customEnabled) return customTarget(ai)
   let provider = asString(ai.provider).trim()
   let model = asString(ai.model).trim()
   let reasoningEffort = asString(ai.reasoningEffort).trim()
@@ -89,16 +84,21 @@ export async function resolveAiTarget(ctx, workspace) {
   return { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }
 }
 
-/**
- * Call the already configured, allowed DSH model service. No direct vendor HTTP
- * client and no external account is introduced by this plugin.
- */
 export async function callLlm(ctx, workspace, { system, prompt, maxTokens = 7000, signal = undefined, allowTruncated = false, selected }) {
   const target = selected ?? await resolveAiTarget(ctx, workspace)
   const llm = getService(ctx, 'llm')
-  if (!llm?.stream) throw new AiError('ai_unavailable', 'DSH 的 AI 服务当前不可用；你的原始记录不受影响，可继续手动编辑和导出 Word。')
-  const timeout = AbortSignal.timeout(maxTokens > 8000 ? 360_000 : 180_000)
+  if (!target.endpoint && !llm?.stream) throw new AiError('ai_unavailable', 'DSH 的 AI 服务当前不可用；你的原始记录不受影响，可继续手动编辑和导出 Word。')
+  const timeout = AbortSignal.timeout(allowTruncated ? 900_000 : 180_000)
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
+  if (target.endpoint) {
+    const limit = Number(workspace.settings.ai.customLimit) || undefined
+    const { text, truncated } = await chatCompletion(ctx, target, {
+      system, prompt, signal: combined, maxTokens: allowTruncated ? maxTokens : Math.min(limit || maxTokens, maxTokens),
+    })
+    if (truncated && !allowTruncated) throw new AiError('ai_truncated', '自定义模型输出超限，结果未应用。')
+    if (!truncated && !text.trim()) throw new AiError('ai_empty', '自定义模型未返回正文。')
+    return { text, truncated, target: { provider: target.provider, model: target.model } }
+  }
   let delta = ''
   let blockOnly = ''
   let sawDelta = false
@@ -295,7 +295,18 @@ export async function generateMinutes(ctx, workspace, meeting, signal = undefine
     throw new AiError('irrelevant_overlap', '会议资料中仍包含标为「不相关」的原文，请核对后再生成。')
   // Pin the model for the whole operation, even if the DSH default changes.
   const selected = await resolveAiTarget(ctx, workspace)
-  async function request(materials, instruction, maxTokens) {
+  const flash = /^deepseek-(?:v4(?:\.1)?-)?flash(?:-|$)/i.test(selected.model)
+  let info
+  if (!selected.endpoint) {
+    try { info = await getService(ctx, 'llm')?.resolveModelInfo?.(selected.provider, selected.model, signal) }
+    catch { /* Older DSH providers may not expose model metadata. */ }
+  }
+  const context = info?.context?.contextWindow || (flash && !selected.endpoint ? 1048576 : 0)
+  const ceiling = selected.endpoint ? Number(workspace.settings.ai.customLimit) || null
+    : info?.defaultMaxTokens || (flash ? 393216 : 0)
+  let budget = selected.endpoint ? ceiling : Math.min(ceiling || 16384, 131072)
+  let contextExceeded = false
+  async function request(materials, instruction) {
     if (signal?.aborted) throw new AiError('ai_timeout', 'AI 请求已取消，原文与纪要未修改。')
     const prompt = [
       '请严格依据以下业务资料，整理会议纪要草稿，并只按系统提示中的 JSON 契约输出。',
@@ -304,9 +315,22 @@ export async function generateMinutes(ctx, workspace, meeting, signal = undefine
       instruction,
       JSON.stringify(materials, null, 2),
     ].join('\n\n')
-    const { text, target, truncated } = await callLlm(ctx, workspace, {
-      system, prompt, maxTokens, signal, allowTruncated: true, selected,
-    })
+    // UTF-8 bytes give a conservative bound for byte-level tokenizers.
+    const room = context ? context - Buffer.byteLength(system + prompt) - 512 : Infinity
+    if (room <= 0) { contextExceeded = true; return null }
+    let response
+    try {
+      response = await callLlm(ctx, workspace, {
+        system, prompt, maxTokens: budget && Math.min(budget, room), signal, allowTruncated: true, selected,
+      })
+    } catch (error) {
+      if (error.code === 'ai_context' || (error.code === 'ai_failed' && /context_length_exceeded|maximum context length|上下文长度超限/i.test(error.message))) {
+        contextExceeded = true
+        return null
+      }
+      throw error
+    }
+    const { text, target, truncated } = response
     try {
       const raw = extractJsonObject(text)
       return { ...validateMinutesResult(raw, meeting, workspace, meeting.minutes?.data), target }
@@ -317,16 +341,17 @@ export async function generateMinutes(ctx, workspace, meeting, signal = undefine
     }
   }
 
-  let budget = 16384
-  let result = await request(payload, '合并重复讨论，直接输出 JSON。', 8000)
-  if (!result) {
-    try {
-      result = await request(payload, '精简背景与措辞，正文尽量控制在 3500 字内，保留各议题的结论、依据和全部关键事实。', budget)
-    } catch (error) {
-      // Some providers reject a larger output budget before generation.
-      if (error.code !== 'ai_failed' || !/max[_ -]?(?:output[_ -]?)?tokens|输出上限|最大输出/i.test(error.message)) throw error
-      budget = 8000
+  let result
+  try {
+    result = await request(payload, '合并重复讨论，直接输出 JSON。')
+    if (!result && !contextExceeded) {
+      if (!selected.endpoint) budget = Math.min(ceiling || 32768, 262144)
+      result = await request(payload, '压缩重复背景，完整保留每个议题的结论、依据、分歧和关键事实。')
     }
+  } catch (error) {
+    if (selected.endpoint || error.code !== 'ai_failed' || !/max[_ -]?(?:completion[_ -]?|output[_ -]?)?tokens|输出上限|最大输出/i.test(error.message)) throw error
+    budget = Math.min(budget, 8000)
+    result = await request(payload, '精简背景，保留所有议题的关键事实和决策依据。')
   }
   if (!result) {
     const parts = splitRecord(prepared.text.trim())
@@ -335,13 +360,13 @@ export async function generateMinutes(ctx, workspace, meeting, signal = undefine
     if (parts.length < 2) throw limit
     for (const part of parts) {
       const draft = await request({ ...payload, 原始会议记录: part },
-        '仅整理当前记录片段，正文约 1200 字以内。保留决策依据、数字和分歧，区分讨论与结论。无决议时写“本段无明确决议”。', budget)
+        '仅整理当前记录片段，合并重复内容。保留决策依据、数字和分歧，区分讨论与结论。无决议时写“本段无明确决议”。')
       if (!draft) throw limit
       summaries.push({ 会议决议正文: draft.data.会议决议正文, 待核实: draft.notes })
     }
     const { 原始会议记录, ...metadata } = payload
     result = await request({ ...metadata, 按原文顺序排列的分段摘要: summaries },
-      '将所有分段摘要合并为一份完整纪要，正文尽量控制在 3000 字内。统一编号，合并重复议题，以明确的最终决议为准，保留待核实事项。', budget)
+      '将所有分段摘要合并为一份完整纪要，统一编号，合并重复议题，以明确的最终决议为准，保留待核实事项。')
     if (!result) throw limit
   }
   const { data, notes, target } = result

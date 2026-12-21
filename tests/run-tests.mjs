@@ -923,12 +923,12 @@ await check('minutes recover from output limits without applying partial JSON', 
   }}}
   replies = [partial, complete]
   assert.deepEqual((await generateMinutes(ctx,workspace,meeting)).notes,['日期'])
-  assert.deepEqual(calls.map(c => c.maxTokens),[8000,16384])
+  assert.deepEqual(calls.map(c => c.maxTokens),[16384,32768])
   calls.length = 0
-  replies = ['', new Error('max_tokens must be <= 8192'), complete, complete, complete]
+  replies = ['', new Error('max_tokens must be <= 8192'), partial, complete, complete, complete]
   const result = await generateMinutes(ctx,workspace,meeting)
   assert.equal(result.data.会议决议正文,'第一项暂缓，第二项通过。')
-  const prompts = calls.map(c => c.messages[0].content[0].text)
+  const prompts = calls.slice(1).map(c => c.messages[0].content[0].text)
   assert.match(prompts[2], /第一项暂缓/)
   assert.doesNotMatch(prompts[2], /第二项通过/)
   assert.match(prompts[3], /第二项通过/)
@@ -947,9 +947,90 @@ await check('minutes recover from output limits without applying partial JSON', 
   })
   assert.equal(fragments.length,3)
   assert.equal(fragments.join(''),longText)
-  assert.equal(calls.at(-1).maxTokens,16384)
+  assert.equal(calls.at(-1).maxTokens,32768)
   replies = [new Error('offline')]
   await assert.rejects(generateMinutes(ctx,workspace,meeting), {code:'ai_failed'})
+})
+
+await check('Flash requests 128K, respects the DSH provider and remaining context', async () => {
+  const workspace = defaultWorkspace(os.tmpdir())
+  Object.assign(workspace.settings.ai, {provider:'deepseek', model:'deepseek-flash'})
+  const meeting = normalizeMeeting({record:{plainText:'讨论预算。'}})
+  const calls = []
+  const info = {context:{contextWindow:1048576}, defaultMaxTokens:256000}
+  const ctx = {llm:{
+    async resolveModelInfo(provider, model) { return info },
+    async *stream(req) {
+      calls.push(req)
+      yield {type:'text-delta',text:JSON.stringify({会议决议正文:'确认预算。'})}
+    },
+  }}
+  await generateMinutes(ctx, workspace, meeting)
+  assert.equal(calls[0].maxTokens,131072)
+  assert.doesNotMatch(calls[0].messages[0].content[0].text,/3500 字|3000 字/)
+  info.defaultMaxTokens = 65536
+  await generateMinutes(ctx, workspace, meeting)
+  assert.equal(calls[1].maxTokens,65536)
+  info.context.contextWindow = 32000
+  await generateMinutes(ctx, workspace, meeting)
+  assert(calls[2].maxTokens > 0 && calls[2].maxTokens < 32000)
+  assert.equal(calls.length,3)
+})
+
+await check('OpenAI settings isolate keys, bind the endpoint and support Chat Completions', async () => {
+  const workspace = defaultWorkspace(os.tmpdir())
+  const ai = workspace.settings.ai
+  Object.assign(ai,{customEnabled:true,customModel:'test',customLimit:'32000'})
+  const meeting = normalizeMeeting({record:{plainText:'讨论预算。'}})
+  let record
+  const ctx = {credentials:{
+    async modifyRecord(key, change) { record = await change() },
+    async readRecord() { return record },
+    async deleteRecord() { record = null },
+  }}
+  const handler = createApiHandler({workspace,saveWorkspace:async ws=>ws,listTemplates:()=>[]},ctx)
+  async function invoke(method, params={}) {
+    const req = Readable.from([Buffer.from(JSON.stringify({method,params}))])
+    req.method = 'POST'
+    let result
+    await handler(req,{writeHead(){},end(data){result=JSON.parse(data)}})
+    return result
+  }
+  const original = globalThis.fetch
+  const calls = []
+  try {
+    globalThis.fetch = async (url, opts) => {
+      calls.push({url, ...opts, body:JSON.parse(opts.body)})
+      return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({会议决议正文:'核对预算。'})}}]})
+    }
+    const saved = await invoke('workspace.save',{workspace,customKey:'fake-key'})
+    assert(saved.ok)
+    assert(!JSON.stringify(saved).includes('fake-key'))
+    assert.equal(record.payload.secret,'fake-key')
+    assert((await invoke('ai.testCustom')).ok)
+    assert(!JSON.stringify(calls[0].body).includes('讨论预算'))
+    const result = await generateMinutes(ctx, workspace, meeting)
+    assert.equal(result.data.会议决议正文,'核对预算。')
+    assert.equal(calls[1].url,'https://api.openai.com/v1/chat/completions')
+    assert.equal(calls[1].headers.Authorization,'Bearer fake-key')
+    assert.equal(calls[1].redirect,'error')
+    assert.equal(calls[1].body.max_completion_tokens,32000)
+    assert.equal(calls[1].body.store,false)
+    ai.customUrl = 'https://example.org/v1/'
+    await assert.rejects(generateMinutes(ctx, workspace, meeting),{code:'ai_unavailable'})
+    assert.equal(calls.length,2)
+    assert((await invoke('workspace.save',{workspace,customKey:'replacement'})).ok)
+    await generateMinutes(ctx, workspace, meeting)
+    assert.equal(calls[2].body.max_tokens,32000)
+    ai.customLimit = ''
+    await generateMinutes(ctx, workspace, meeting)
+    assert(!('max_tokens' in calls[3].body))
+    assert((await invoke('ai.clearKey')).ok)
+    assert.equal(record,null)
+    ai.customUrl = 'http://example.org'
+    assert.equal((await invoke('workspace.save',{workspace,customKey:'fake-key'})).ok,false)
+    assert.equal(record,null)
+  } finally { globalThis.fetch = original }
 })
 
 console.log('Passed test groups:',passed)

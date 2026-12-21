@@ -1,3 +1,4 @@
+import { configureCustom, clearCustom } from './custom-model.js'
 import { discoverCalendar } from './discovery.js'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -5,7 +6,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { containsPersonal } from './privacy.js'
 import { StoreError } from './store.js'
-import { AiError, listModels, prepareMeetingSource, generateMinutes, structureAction, rewriteText } from './ai.js'
+import { callLlm, AiError, listModels, prepareMeetingSource, generateMinutes, structureAction, rewriteText } from './ai.js'
 import {
   CalendarError, publicCoremailConfig, credentialStatus, readCoremailSecret, saveCoremailSecret,
   clearCoremailSecret, testCoremailConnection, fetchCoremailEvents,
@@ -225,7 +226,18 @@ export function createApiHandler(store, ctx) {
         const meeting = await store.duplicateMeeting(params.id)
         return { meeting, summary: store.listMeetings({ includeDeleted: true }).find(x => x.id === meeting.id) }
       }
+      case 'ai.testCustom': {
+        if (!store.workspace.settings.ai.customEnabled) throw new ApiError('invalid', '请先保存自定义模型。')
+        await callLlm(ctx, store.workspace, { system: 'Reply with OK.', prompt: 'Connection test', maxTokens: 1024 })
+        return { connected: true }
+      }
+      case 'ai.clearKey': return clearCustom(ctx)
       case 'workspace.save': {
+        const ai = params.workspace?.settings?.ai
+        if (ai) {
+          delete ai.apiKey
+          if (ai.customEnabled && Object.hasOwn(params, 'customKey')) await configureCustom(ctx, ai, params.customKey)
+        }
         const workspace = await store.saveWorkspace(params.workspace)
         return { workspace, templates: store.listTemplates() }
       }

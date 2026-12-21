@@ -325,10 +325,10 @@ function MeetingWorkbenchApp() {
   const refreshDataRef = useRef(null)
   refreshDataRef.current = refreshData
   const refreshDataStable = useCallback(async () => await refreshDataRef.current(), [])
-  const updateWorkspace = useCallback(async updater => {
+  const updateWorkspace = useCallback(async (updater, customKey) => {
     const current = workspaceRef.current
     const next = typeof updater === 'function' ? updater(current) : updater
-    const res = await mwApi('workspace.save', { workspace: next })
+    const res = await mwApi('workspace.save', { workspace: next, customKey })
     workspaceRef.current = res.workspace
     setWorkspace(res.workspace)
     if (res.templates) setTemplates(res.templates)

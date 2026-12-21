@@ -3702,7 +3702,7 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
       account: coremail.account || '', authType: coremail.authType, defaultRangeDays: String(coremail.defaultRangeDays || 30), secret: '',
     },
     publication: settings.defaultPublication,
-    ai: { ...ai, terminology: (ai.terminology || []).join('\n'), departmentNames: (ai.departmentNames || []).join('\n') },
+    ai: { ...ai, apiKey: '', terminology: (ai.terminology || []).join('\n'), departmentNames: (ai.departmentNames || []).join('\n') },
     data: { exportDir: settings.exportDir || '' },
   }
   const draft = drafts[section] || saved[section]
@@ -3761,10 +3761,13 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
       if (section === 'ai' && Object.keys(defaults?.rewritePrompts || {}).some(k => !draft.rewritePrompts?.[k]?.trim()))
         throw new Error('会议决议编辑提示词不能为空，请填写内容或恢复默认。')
       const lines = text => text.split('\n').map(x => x.trim()).filter(Boolean)
+      const { apiKey, ...preferences } = draft
+      const custom = section === 'ai' && draft.customEnabled
+      if (custom && !draft.customModel.trim()) throw new Error('请填写模型 ID。')
       const patch = section === 'publication' ? { defaultPublication: draft } : section === 'data' ?
         { exportDir: draft.exportDir.trim() } :
-        { ai: { ...draft, terminology: lines(draft.terminology), departmentNames: lines(draft.departmentNames) } }
-      await updateWorkspace(ws => ({ ...ws, settings: { ...ws.settings, ...patch } }))
+        { ai: { ...preferences, terminology: lines(draft.terminology), departmentNames: lines(draft.departmentNames) } }
+      await updateWorkspace(ws => ({ ...ws, settings: { ...ws.settings, ...patch } }), custom ? apiKey : undefined)
       discard()
       return '已保存修改'
     })
@@ -3858,10 +3861,12 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
     const key = m => m.provider && m.model ? m.provider + '||' + m.model : ''
     const efforts = current?.reasoningEfforts || []
     const modelSelect = h(Field, { label: '纪要整理模型' },
-      h('select', { className: 'mw-select', value: key(draft), onChange: e => {
+      h('select', { className: 'mw-select', value: draft.customEnabled ? 'custom' : key(draft), onChange: e => {
+        if (e.target.value === 'custom') return edit({ customEnabled: true })
         const m = list.find(item => key(item) === e.target.value)
-        edit({ provider: m?.provider || '', model: m?.model || '', reasoningEffort: m?.defaultReasoningEffort || '' })
+        edit({ customEnabled: false, apiKey: '', provider: m?.provider || '', model: m?.model || '', reasoningEffort: m?.defaultReasoningEffort || '' })
       } }, h('option', { value: '' }, '沿用 DSH 默认模型'),
+      h('option', { value: 'custom' }, '自定义 · OpenAI / 兼容接口'),
       !current && key(draft) && h('option', { value: key(draft) }, draft.model + '（当前设置）'),
       list.map(m => h('option', { key: key(m), value: key(m) }, (m.providerName || m.provider) + ' / ' + (m.name || m.model)))))
     const modes = { polish: '润色', concise: '精简', formal: '正式公文表述', custom: '自定义要求' }
@@ -3882,10 +3887,25 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
     }
     const reset = () => ask('恢复默认提示词？', '这会替换当前编辑的提示词，保存修改后生效。', '恢复默认', () => edit({ prompt: defaults.aiPrompt }))
     return h(React.Fragment, null,
-      group('模型', '仅使用 DSH 中已配置的模型。', null,
-        grid(modelSelect, select('reasoningEffort', '推理强度', [['','模型默认'],
+      group('模型', '用于纪要、行动事项和文字修改。', null,
+        grid(modelSelect, !draft.customEnabled && select('reasoningEffort', '推理强度', [['','模型默认'],
           ...Array.from(new Set([...efforts, draft.reasoningEffort].filter(Boolean)), e => [e,e])], null, !efforts.length && !draft.reasoningEffort)),
-        !!models?.failures?.length && h(Notice, { tone: 'warn' }, models.failures.map(f => (f.name || f.id) + ' · ' + f.message).join('\n'))),
+        draft.customEnabled && h(React.Fragment, null,
+          field('customUrl', 'Base URL', 'https://api.openai.com/v1', { type: 'url', autoComplete: 'off' }),
+          grid(field('customModel', '模型 ID', '例如 gpt-4.1'),
+            field('customLimit', '纪要输出上限（Tokens）', '留空使用服务默认值', { type: 'number', min: 1, step: 1 })),
+          field('apiKey', 'API Key', '首次使用或更换地址时必填，其余情况留空保留', { type: 'password', autoComplete: 'new-password' }),
+          h('p', null, '仅支持 HTTPS Chat Completions，自动追加 /chat/completions。密钥保存在 DSH 凭据库，保存新密钥会替换旧密钥。'),
+          h(Notice, { tone: 'warn' }, '使用 AI 时，会议资料会直接发送到上方地址。请确认服务可信且获准处理这些资料。')),
+        ai.customEnabled && !dirty && button('测试已保存模型', () => run('probe', async () => {
+          await mwApi('ai.testCustom')
+          return '模型连接成功'
+        }), '', 'probe'),
+        ai.customModel && !dirty && button('删除已保存的 API Key', () => ask('删除自定义模型密钥？', '删除后需重新填写才能使用自定义模型。', '删除', () => run('clearKey', async () => {
+          await mwApi('ai.clearKey')
+          return '密钥已删除'
+        }), true), 'ghost', 'clearKey'),
+        !draft.customEnabled && !!models?.failures?.length && h(Notice, { tone: 'warn' }, models.failures.map(f => (f.name || f.id) + ' · ' + f.message).join('\n'))),
       group('写作规范', null, null,
         field('style', '行文风格', '描述纪要的语气和行文要求', { rows: 3 }),
         grid(field('terminology', '专业术语与产品名称', '每行一个，生成时保留原名', { rows: 3 }),
@@ -4399,10 +4419,10 @@ function MeetingWorkbenchApp() {
   const refreshDataRef = useRef(null)
   refreshDataRef.current = refreshData
   const refreshDataStable = useCallback(async () => await refreshDataRef.current(), [])
-  const updateWorkspace = useCallback(async updater => {
+  const updateWorkspace = useCallback(async (updater, customKey) => {
     const current = workspaceRef.current
     const next = typeof updater === 'function' ? updater(current) : updater
-    const res = await mwApi('workspace.save', { workspace: next })
+    const res = await mwApi('workspace.save', { workspace: next, customKey })
     workspaceRef.current = res.workspace
     setWorkspace(res.workspace)
     if (res.templates) setTemplates(res.templates)
