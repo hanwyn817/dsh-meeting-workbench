@@ -8,6 +8,7 @@ const ICON_PATHS = {
   marker: ['m6 14 10-11 5 5-11 10-4-4ZM7 16l-3 3h5M13 20h8'],
   clear: ['M4 5h14M11 5 7 19M14 14l6 6M20 14l-6 6'],
   expand: ['M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5'],
+  shrink: ['M4 9h5V4M15 4v5h5M20 15h-5v5M9 20v-5H4'],
   panel: ['M3 5h18v14H3zM14 5v14'],
   chevronUp: ['m5 15 7-7 7 7'],
 

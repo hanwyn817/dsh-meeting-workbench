@@ -644,6 +644,19 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
 .mw-detail .mw-item-head .mw-badge { white-space: normal; }
 .mw-drawer-mask { position: absolute; inset: 0; z-index: 3; border: none; background: rgba(0,0,0,.18); }
 .mw-body-edit { container: resolution / inline-size; }
+.mw-root:has(.mw-body-focus) > .mw-topbar,
+.mw-detail:has(.mw-body-focus) > :is(.mw-record-head,.mw-detail-tabs),
+.mw-minutes:has(.mw-body-focus) :is(.mw-minutes-bar,.mw-source,.mw-drawer-mask,.mw-sections),
+.mw-draft-scroll:has(.mw-body-focus) > [data-section]:not([data-section=res]) { display: none; }
+.mw-draft .mw-draft-scroll:has(.mw-body-focus) {
+  flex: 1; padding: 0 max(12px, (100% - 1040px) / 2);
+}
+.mw-draft .mw-draft-scroll > [data-section=res]:has(.mw-body-focus) {
+  height: 100%; padding: 12px 0; border: 0;
+}
+.mw-body-focus { display: flex; flex-direction: column; height: 100%; }
+.mw-body-focus > .mw-body-paper { flex: 1; overflow: auto; overscroll-behavior: contain; }
+.mw-body-focus .mw-body-prose[contenteditable] { min-height: 100%; font-size: 16px; }
 .mw-body-heading { margin-bottom: 12px; font-size: 15px; gap: 10px; }
 .mw-body-tools, .mw-body-group { display: flex; align-items: center; gap: 2px; }
 .mw-body-tools {
@@ -1157,6 +1170,7 @@ const ICON_PATHS = {
   marker: ['m6 14 10-11 5 5-11 10-4-4ZM7 16l-3 3h5M13 20h8'],
   clear: ['M4 5h14M11 5 7 19M14 14l6 6M20 14l-6 6'],
   expand: ['M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5'],
+  shrink: ['M4 9h5V4M15 4v5h5M20 15h-5v5M9 20v-5H4'],
   panel: ['M3 5h18v14H3zM14 5v14'],
   chevronUp: ['m5 15 7-7 7 7'],
 
@@ -2800,6 +2814,43 @@ function ResolutionEditor({body, onChange, onRewrite, notify}) {
   const editor = useRef(null)
   const previous = useRef(null)
   const [active, setActive] = useState({})
+  const [focused, setFocused] = useState(false)
+  const savedScroll = useRef(null)
+
+  function toggleFocus() {
+    if (!focused) savedScroll.current = editor.current.closest('.mw-draft-scroll').scrollTop
+    setFocused(!focused)
+  }
+
+  useEffect(() => {
+    if (!focused) return
+    function exitOnEscape(event) {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+      if (event.target.closest?.('[role="dialog"]')) return
+      setFocused(false)
+    }
+    document.addEventListener('keydown', exitOnEscape)
+    return () => document.removeEventListener('keydown', exitOnEscape)
+  }, [focused])
+
+  useLayoutEffect(() => {
+    if (savedScroll.current === null) return
+    const paper = editor.current.parentElement
+    const scroller = focused ? paper : paper.closest('.mw-draft-scroll')
+    if (!focused) {
+      scroller.scrollTop = savedScroll.current
+      savedScroll.current = null
+    }
+    editor.current.focus({ preventScroll: true })
+    const range = selection()
+    if (!range) return
+    const caret = range.getBoundingClientRect()
+    const viewport = scroller.getBoundingClientRect()
+    const top = viewport.top + (focused ? 0 : paper.previousElementSibling.offsetHeight)
+    if (caret.height && (caret.bottom < top || caret.top > viewport.bottom)) {
+      scroller.scrollTop += caret.top - (top + viewport.bottom) / 2
+    }
+  }, [focused])
   const count = useMemo(() => resolutionBlocks(body).reduce(
     (sum, block) => sum + block.plain.replace(/\s/g, '').length, 0), [body])
 
@@ -2902,10 +2953,15 @@ function ResolutionEditor({body, onChange, onRewrite, notify}) {
       onMouseDown: event => event.preventDefault(), onClick: () => rewrite(selected),
     }, selected ? (active.selected ? '润色选中 ' + active.selected + ' 字' : '润色选中内容') : '润色全文')
   }
-  return D({className:'mw-body-edit'},
+  return D({ className: focused ? 'mw-body-edit mw-body-focus' : 'mw-body-edit' },
     D({ className: 'mw-body-heading mw-row' },
       h('strong', null, '会议决议'),
-      Span({ className: 'mw-xs mw-muted' }, count + ' 字')),
+      Span({ className: 'mw-xs mw-muted mw-grow' }, count + ' 字'),
+      Btn({
+        type: 'button', className: 'mw-toolbtn', 'aria-expanded': focused,
+        title: focused ? '退出专注编辑（Esc）' : '放大会议决议编辑框',
+        onMouseDown: event => event.preventDefault(), onClick: toggleFocus,
+      }, h(Icon, {name: focused ? 'shrink' : 'expand'}), focused ? '退出专注编辑' : '专注编辑')),
     D({ className: 'mw-body-tools', role: 'group', 'aria-label': '会议决议编辑工具' },
       D({ className: 'mw-body-group' },
         ...['正文', '一级标题', '二级标题', '三级标题'].map((label, index) => {

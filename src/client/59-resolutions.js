@@ -91,6 +91,43 @@ function ResolutionEditor({body, onChange, onRewrite, notify}) {
   const editor = useRef(null)
   const previous = useRef(null)
   const [active, setActive] = useState({})
+  const [focused, setFocused] = useState(false)
+  const savedScroll = useRef(null)
+
+  function toggleFocus() {
+    if (!focused) savedScroll.current = editor.current.closest('.mw-draft-scroll').scrollTop
+    setFocused(!focused)
+  }
+
+  useEffect(() => {
+    if (!focused) return
+    function exitOnEscape(event) {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+      if (event.target.closest?.('[role="dialog"]')) return
+      setFocused(false)
+    }
+    document.addEventListener('keydown', exitOnEscape)
+    return () => document.removeEventListener('keydown', exitOnEscape)
+  }, [focused])
+
+  useLayoutEffect(() => {
+    if (savedScroll.current === null) return
+    const paper = editor.current.parentElement
+    const scroller = focused ? paper : paper.closest('.mw-draft-scroll')
+    if (!focused) {
+      scroller.scrollTop = savedScroll.current
+      savedScroll.current = null
+    }
+    editor.current.focus({ preventScroll: true })
+    const range = selection()
+    if (!range) return
+    const caret = range.getBoundingClientRect()
+    const viewport = scroller.getBoundingClientRect()
+    const top = viewport.top + (focused ? 0 : paper.previousElementSibling.offsetHeight)
+    if (caret.height && (caret.bottom < top || caret.top > viewport.bottom)) {
+      scroller.scrollTop += caret.top - (top + viewport.bottom) / 2
+    }
+  }, [focused])
   const count = useMemo(() => resolutionBlocks(body).reduce(
     (sum, block) => sum + block.plain.replace(/\s/g, '').length, 0), [body])
 
@@ -193,10 +230,15 @@ function ResolutionEditor({body, onChange, onRewrite, notify}) {
       onMouseDown: event => event.preventDefault(), onClick: () => rewrite(selected),
     }, selected ? (active.selected ? '润色选中 ' + active.selected + ' 字' : '润色选中内容') : '润色全文')
   }
-  return D({className:'mw-body-edit'},
+  return D({ className: focused ? 'mw-body-edit mw-body-focus' : 'mw-body-edit' },
     D({ className: 'mw-body-heading mw-row' },
       h('strong', null, '会议决议'),
-      Span({ className: 'mw-xs mw-muted' }, count + ' 字')),
+      Span({ className: 'mw-xs mw-muted mw-grow' }, count + ' 字'),
+      Btn({
+        type: 'button', className: 'mw-toolbtn', 'aria-expanded': focused,
+        title: focused ? '退出专注编辑（Esc）' : '放大会议决议编辑框',
+        onMouseDown: event => event.preventDefault(), onClick: toggleFocus,
+      }, h(Icon, {name: focused ? 'shrink' : 'expand'}), focused ? '退出专注编辑' : '专注编辑')),
     D({ className: 'mw-body-tools', role: 'group', 'aria-label': '会议决议编辑工具' },
       D({ className: 'mw-body-group' },
         ...['正文', '一级标题', '二级标题', '三级标题'].map((label, index) => {

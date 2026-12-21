@@ -70,6 +70,19 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
 .mw-detail .mw-item-head .mw-badge { white-space: normal; }
 .mw-drawer-mask { position: absolute; inset: 0; z-index: 3; border: none; background: rgba(0,0,0,.18); }
 .mw-body-edit { container: resolution / inline-size; }
+.mw-root:has(.mw-body-focus) > .mw-topbar,
+.mw-detail:has(.mw-body-focus) > :is(.mw-record-head,.mw-detail-tabs),
+.mw-minutes:has(.mw-body-focus) :is(.mw-minutes-bar,.mw-source,.mw-drawer-mask,.mw-sections),
+.mw-draft-scroll:has(.mw-body-focus) > [data-section]:not([data-section=res]) { display: none; }
+.mw-draft .mw-draft-scroll:has(.mw-body-focus) {
+  flex: 1; padding: 0 max(12px, (100% - 1040px) / 2);
+}
+.mw-draft .mw-draft-scroll > [data-section=res]:has(.mw-body-focus) {
+  height: 100%; padding: 12px 0; border: 0;
+}
+.mw-body-focus { display: flex; flex-direction: column; height: 100%; }
+.mw-body-focus > .mw-body-paper { flex: 1; overflow: auto; overscroll-behavior: contain; }
+.mw-body-focus .mw-body-prose[contenteditable] { min-height: 100%; font-size: 16px; }
 .mw-body-heading { margin-bottom: 12px; font-size: 15px; gap: 10px; }
 .mw-body-tools, .mw-body-group { display: flex; align-items: center; gap: 2px; }
 .mw-body-tools {
