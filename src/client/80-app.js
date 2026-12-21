@@ -2,11 +2,11 @@ function recoveryComparable(m) {
   if (!m) return ''
   return JSON.stringify({
     title: m.title, date: m.date, startTime: m.startTime, endTime: m.endTime,
-    location: m.location, theme: m.theme, remarks: m.remarks, status: m.status,
+    location: m.location, theme: m.theme, remarks: m.remarks, status: m.status === 'finalized' ? 'completed' : m.status,
     participantText: m.participantText || '', materials: m.materials,
     record: { html: m.record?.html || '', plainText: m.record?.plainText || '' },
     annotations: m.annotations || [], actionItems: m.actionItems || [], followUps: m.followUps || [],
-    minutes: { data: m.minutes?.data || null, finalizedAt: m.minutes?.finalizedAt || null },
+    minutes: { data: m.minutes?.data || null },
   })
 }
 
@@ -196,10 +196,6 @@ function MeetingWorkbenchApp() {
             // New typing happened while the request was in flight. Keep the new
             // content and only lift the server-assigned revision.
             const current = { ...activeRef.current, revision: res.meeting.revision }
-            if (snapshot.minutes.finalizedAt && res.meeting.minutes.finalizedAt) {
-              const frozen = res.meeting.minutes.versions.find(v=>v.at===snapshot.minutes.finalizedAt && v.kind==='final')
-              if (frozen) current.minutes = {...current.minutes,versions:current.minutes.versions.map(v=>v.id===frozen.id?frozen:v)}
-            }
             activeRef.current = current
             setActive(current)
             session.commit(res.meeting, false)
@@ -243,18 +239,8 @@ function MeetingWorkbenchApp() {
   const mutateActive = useCallback((recipe, options = {}) => {
     const current = activeRef.current
     if (!current) return
-    let next = typeof recipe === 'function' ? recipe(current) : recipe
+    const next = typeof recipe === 'function' ? recipe(current) : recipe
     if (!next || next === current) return
-    if (next.status==='finalized' && !next.minutes.finalizedAt) {
-      notify('请在正式会议纪要中点击“确认定稿”，以保存完整版本。')
-      next = {...next,status:current.status==='finalized'?'draft':current.status}
-    }
-    if (current.minutes.finalizedAt && next.minutes.finalizedAt === current.minutes.finalizedAt &&
-      ((next.status!==current.status && next.status!=='archived' && next.status!=='finalized') ||
-       current.actionItems !== next.actionItems || current.minutes.data !== next.minutes.data ||
-       ['title','date','startTime','endTime','location','theme','participantText'].some(k=>current[k]!==next[k]))) {
-      next = {...next,status:next.status==='archived'?'archived':'draft',minutes:{...next.minutes,finalizedAt:null,templateId:''}}
-    }
     activeRef.current = next
     setActive(next)
     if (options.save === false) return
@@ -517,7 +503,7 @@ function MeetingWorkbenchApp() {
     try {
       const got = await mwApi('meeting.get', { id: summary.id })
       const m = got.meeting; const now = nowIso()
-      if (m.status === 'archived') { m.status = m.archivedFrom || 'finalized'; m.archivedAt = null; m.archivedFrom = null; m.updatedAt = now }
+      if (m.status === 'archived') { m.status = m.archivedFrom || (m.minutes.data ? 'draft' : 'to-organize'); m.archivedAt = null; m.archivedFrom = null; m.updatedAt = now }
       else { m.archivedFrom = m.status; m.status = 'archived'; m.archivedAt = now; m.updatedAt = now }
       const res = await mwApi('meeting.save', { meeting: m, expectedRevision: m.revision })
       upsertSummary(res.summary); if (res.followUps) setFollowUps(res.followUps)
@@ -597,10 +583,10 @@ function MeetingWorkbenchApp() {
       restored.minutes.versions.push({ ...snapshot, id: uid('minutes-version'), ...archiveFields(current, workspace) })
     drafts.current.restoring(recovery)
     restored.exports = current.exports
-    if (restored.minutes.finalizedAt !== current.minutes.finalizedAt) {
-      restored.minutes.finalizedAt = null
-      if (restored.status==='finalized') restored.status='draft'
-    }
+    if (restored.status === 'finalized') restored.status = 'completed'
+    if (restored.archivedFrom === 'finalized') restored.archivedFrom = 'completed'
+    delete restored.minutes.finalizedAt
+    delete restored.minutes.templateId
     restored.followUps = (restored.followUps || []).map(f => simpleFollowUp(f, current.id))
     restored.id = current.id
     restored.revision = current.revision

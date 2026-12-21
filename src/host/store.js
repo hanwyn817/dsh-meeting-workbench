@@ -242,6 +242,8 @@ export function normalizeMeeting(raw, dataDir) {
   const html = sanitizeRecordHtml(recordIn.html)
   const plainText = asString(recordIn.plainText) || htmlToPlainText(html)
   const minutesIn = isObject(input.minutes) ? input.minutes : {}
+  const status = input.status === 'finalized' ? 'completed' : input.status
+  const archivedFrom = input.archivedFrom === 'finalized' ? 'completed' : input.archivedFrom
   const out = {
     ...base,
     id: base.id,
@@ -253,8 +255,8 @@ export function normalizeMeeting(raw, dataDir) {
     theme: asString(input.theme),
     participantText: asString(input.participantText) || legacyParticipantText(input.participants),
     remarks: asString(input.remarks),
-    status: STATUSES.includes(input.status) ? input.status : 'upcoming',
-    archivedFrom: STATUSES.includes(input.archivedFrom) ? input.archivedFrom : null,
+    status: STATUSES.includes(status) ? status : 'upcoming',
+    archivedFrom: STATUSES.includes(archivedFrom) ? archivedFrom : null,
     archivedAt: input.archivedAt ? asString(input.archivedAt) : null,
     deletedAt: input.deletedAt ? asString(input.deletedAt) : null,
     createdAt: asString(input.createdAt) || base.createdAt,
@@ -276,11 +278,9 @@ export function normalizeMeeting(raw, dataDir) {
     minutes: {
       data: normalizeMinutesData(minutesIn.data),
       sourceStamp: asString(minutesIn.sourceStamp),
-      templateId: asString(minutesIn.templateId),
       updatedAt: minutesIn.updatedAt ? asString(minutesIn.updatedAt) : null,
       generatedAt: minutesIn.generatedAt ? asString(minutesIn.generatedAt) : null,
       generatedBy: isObject(minutesIn.generatedBy) ? minutesIn.generatedBy : null,
-      finalizedAt: minutesIn.finalizedAt ? asString(minutesIn.finalizedAt) : null,
       versions: (Array.isArray(minutesIn.versions) ? minutesIn.versions : []).map(v => normalizeVersion(v, true)),
       warnings: Array.isArray(minutesIn.warnings) ? minutesIn.warnings.map(String) : [],
     },
@@ -368,7 +368,6 @@ export function meetingSummary(meeting) {
     followCompleted: meeting.followUps.length - followPending,
     hasMinutes: !!meeting.minutes.data,
     minutesUpdatedAt: meeting.minutes.updatedAt,
-    finalizedAt: meeting.minutes.finalizedAt,
     searchText: meetingSearchText(meeting),
   }
 }
@@ -455,6 +454,16 @@ export class MeetingStore {
         if (!loaded.warning && file === meeting.id + '.json') {
           const raw = loaded.value
           let changed = false
+          for (const key of ['status', 'archivedFrom']) {
+            if (raw[key] !== 'finalized') continue
+            raw[key] = meeting[key]
+            changed = true
+          }
+          if (isObject(raw.minutes) && ('finalizedAt' in raw.minutes || 'templateId' in raw.minutes)) {
+            delete raw.minutes.finalizedAt
+            delete raw.minutes.templateId
+            changed = true
+          }
           if (Array.isArray(raw.followUps)) {
             const clean = meeting.followUps.map(item => ({ ...item, meetingId: meeting.id }))
             if (JSON.stringify(raw.followUps) !== JSON.stringify(clean)) {
@@ -588,7 +597,6 @@ export class MeetingStore {
 
   templateBuffer(id) {
     if (id === BUILTIN_TEMPLATE_ID) {
-      // Keep the builtin ID and template hash stable for previously finalized minutes.
       return fs.readFile(path.join(this.dataDir, 'builtin.local.dotx')).catch(error => {
         if (error.code !== 'ENOENT') throw error
         return fs.readFile(BUILTIN_TEMPLATE_PATH)
@@ -622,7 +630,6 @@ export class MeetingStore {
         createdAt: now,
         updatedAt: now,
         revision: 1,
-        status: STATUSES.includes(input.status) ? input.status : 'upcoming',
         record: { ...(input.record || {}), versions: [] },
         annotations: [],
         actionItems: [],
@@ -666,32 +673,11 @@ export class MeetingStore {
       }
       // Action items are kept in the list order supplied by the UI.
       meeting.actionItems.sort((a, b) => a.order - b.order)
-      const changed = JSON.stringify([existing.minutes.data, existing.actionItems]) !== JSON.stringify([meeting.minutes.data, meeting.actionItems]) ||
-        ['title','date','startTime','endTime','location','theme','participantText'].some(k=>meeting[k]!==existing[k])
-      // Never replace an archived final snapshot with a stale copy from a client.
+      // Preserve legacy final versions when saving current edits or restoring a draft.
       const finals = new Map(existing.minutes.versions.filter(v=>v.kind==='final').map(v=>[v.id,v]))
       meeting.minutes.versions = meeting.minutes.versions.map(v => finals.get(v.id) || v)
       const retained = new Set(meeting.minutes.versions.map(v=>v.id))
       for (const [key,v] of finals) if (!retained.has(key)) meeting.minutes.versions.push(v)
-      if (meeting.minutes.finalizedAt && meeting.minutes.finalizedAt !== existing.minutes.finalizedAt) {
-        const snapshot = meeting.minutes.versions.findLast(v => v.kind === 'final' && v.at === meeting.minutes.finalizedAt)
-        if (!snapshot || !meeting.minutes.data) throw new StoreError('missing_version','请重新确认定稿。')
-        const check = this.precheck(meeting)
-        if (check.errors.length) throw new StoreError('precheck_failed',check.errors.map(e => e.message).join(' '))
-        const { 行动事项, ...formal } = this.buildExportData({...meeting, minutes:{...meeting.minutes,finalizedAt:null}})
-        const templateId = this.workspace.settings.templateId
-        const report = inspectTemplate(await this.templateBuffer(templateId))
-        if (!report.valid) throw new StoreError('template_unusable','模板字段不完整，请重新选择模板。')
-        snapshot.templateId = templateId
-        snapshot.templateHash = report.sha256
-        snapshot.data = structuredClone(formal)
-        snapshot.actions = structuredClone(meeting.actionItems)
-        meeting.minutes.data = formal
-        meeting.minutes.templateId = templateId
-      } else if (changed && existing.minutes.finalizedAt) {
-        meeting.minutes.finalizedAt = null
-        if (meeting.status === 'finalized') meeting.status = 'draft'
-      }
       await this.writeMeeting(meeting)
       this.meetings.set(id, meeting)
       await this.snapshots.saved(existing, meeting, editor).catch(e => this.snapshots.warn(e))
@@ -861,8 +847,6 @@ export class MeetingStore {
       if (id === BUILTIN_TEMPLATE_ID) throw new StoreError('builtin', '内置默认模板不可删除')
       const index = this.workspace.templates.findIndex(t => t.id === id)
       if (index < 0) throw new StoreError('template_missing', '模板不存在')
-      if ([...this.meetings.values()].some(m => m.minutes.versions.some(v => v.kind==='final' && v.templateId===id)))
-        throw new StoreError('template_in_use','此模板关联已定稿的纪要，请保留以便日后复现。')
       const [removed] = this.workspace.templates.splice(index, 1)
       if (this.workspace.settings.templateId === id) this.workspace.settings.templateId = BUILTIN_TEMPLATE_ID
       await this.writeWorkspace()
@@ -892,10 +876,6 @@ export class MeetingStore {
   buildExportData(meeting, workspace = this.workspace) {
     const data = meeting.minutes.data || {}
     const defaults = workspace.settings.defaultPublication
-    const final = meeting.minutes.finalizedAt && meeting.minutes.versions.findLast(v => v.kind === 'final' && v.at === meeting.minutes.finalizedAt)
-    if (final?.templateHash && final.actions) return { ...final.data, 行动事项: final.actions.map(a => ({
-      事项:a.desc, 计划:a.plan, 标准:a.standard, 期限:a.deadline, 姓名:a.owner, 部门:a.department,
-    })) }
     return {
       会议名称: asString(data.会议名称) || meeting.title,
       会议时间: asString(data.会议时间) || formatChineseDateTime(meeting),
@@ -927,10 +907,6 @@ export class MeetingStore {
     if (!meeting.startTime) warnings.push({ code: 'time_missing', message: '会议开始时间尚未填写。' })
     if (!meeting.location && !data?.会议地点) warnings.push({ code: 'location_missing', message: '会议地点尚未填写。' })
     if (!participantLines(meeting).length) warnings.push({ code: 'attendees_missing', message: '尚未填写参会人员，正式纪要的参会人员可能为空。' })
-    if (data && !meeting.minutes.finalizedAt) warnings.push({
-      code: 'minutes_not_finalized',
-      message: '正式纪要尚未确认定稿（或定稿后已进入修订草稿），请确认内容后重新定稿。',
-    })
     if (meeting.minutes.warnings?.length) warnings.push({code:'review', message:'请核对 AI 提示：'+meeting.minutes.warnings.join('；')})
     const missingActions = meeting.actionItems.map((a, i) => ({
       index: i, missing: ACTION_FIELDS.filter(([key]) => !asString(a[key]).trim()).map(([, label]) => label),
@@ -967,8 +943,7 @@ export class MeetingStore {
         throw new StoreError('conflict','会议内容已变化，请重新检查后导出。')
       const pre = this.precheck(meeting)
       if (pre.errors.length) throw new StoreError('precheck_failed', pre.errors.map(e => e.message).join(' '), pre)
-      const frozen = meeting.minutes.finalizedAt && meeting.minutes.versions.findLast(v => v.kind === 'final' && v.at === meeting.minutes.finalizedAt)
-      const templateId = frozen?.templateId || this.workspace.settings.templateId
+      const templateId = this.workspace.settings.templateId
       let template
       try { template = await this.templateBuffer(templateId) } catch (error) {
         throw new StoreError('template_unusable', '当前 Word 模板不可用，请在设置中恢复默认模板。')
@@ -978,7 +953,6 @@ export class MeetingStore {
         throw new StoreError('template_unusable', `Word 模板损坏：${error instanceof Error ? error.message : String(error)}`)
       }
       if (!report.valid) throw new StoreError('template_unusable', `Word 模板缺少必要字段：${report.missing.join('、')}`)
-      if (frozen?.templateHash && frozen.templateHash !== report.sha256) throw new StoreError('template_changed','定稿模板已变化，请恢复原模板或重新定稿。')
       const data = this.buildExportData(meeting)
       // Last line of defence: serialise only the whitelisted export JSON and
       // assert that no personal follow-up object can reach the document builder.

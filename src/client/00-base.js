@@ -36,10 +36,10 @@ const STATUS_META = {
   recording: { label: '记录中', tone: 'blue' },
   'to-organize': { label: '待整理', tone: 'yellow' },
   draft: { label: '纪要草稿', tone: 'orange' },
-  finalized: { label: '已定稿', tone: 'green' },
+  completed: { label: '已完成', tone: 'green' },
   archived: { label: '已归档', tone: 'gray' },
 }
-const STATUS_ORDER = ['upcoming', 'recording', 'to-organize', 'draft', 'finalized', 'archived']
+const STATUS_ORDER = ['upcoming', 'recording', 'to-organize', 'draft', 'completed', 'archived']
 const ANN_META = {
   action: { label: '行动事项', short: '行动', tone: 'blue', key: '1' },
   followup: { label: '需跟进事项', short: '跟进', tone: 'orange', key: '2' },

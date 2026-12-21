@@ -4,13 +4,13 @@ export const PLUGIN_ID = 'meeting-workbench'
 export const DATA_SCHEMA_VERSION = 2
 export const RECORD_SCHEMA_VERSION = 1
 
-export const STATUSES = ['upcoming', 'recording', 'to-organize', 'draft', 'finalized', 'archived']
+export const STATUSES = ['upcoming', 'recording', 'to-organize', 'draft', 'completed', 'archived']
 export const STATUS_LABELS = {
   upcoming: '待召开',
   recording: '记录中',
   'to-organize': '待整理',
   draft: '纪要草稿',
-  finalized: '已定稿',
+  completed: '已完成',
   archived: '已归档',
 }
 
@@ -220,7 +220,6 @@ export function defaultMeeting(input = {}) {
       updatedAt: null,
       generatedAt: null,
       generatedBy: null,
-      finalizedAt: null,
       versions: [],
       warnings: [],
     },

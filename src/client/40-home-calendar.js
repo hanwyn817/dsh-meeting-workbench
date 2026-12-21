@@ -24,8 +24,12 @@ function HomeView({ meetings, followUps, onOpenMeeting, onGo, onNewMeeting, onCo
   const agenda = days.get(day) || []
   const upcoming = live.filter(m => m.date > today)
   const currentTime = localDateTimeStr().slice(11)
-  const pending = live.filter(m => m.date && m.date <= today && m.status !== 'finalized' &&
-    (m.date < today || m.status !== 'upcoming' || (m.endTime && m.endTime <= currentTime))).reverse()
+  const pending = live.filter(m => {
+    if (!m.date || m.date > today || m.hasMinutes || m.status === 'completed') return false
+    if (m.date < today) return true
+    if (m.endTime) return m.endTime <= currentTime
+    return m.status === 'to-organize' || m.status === 'draft'
+  }).reverse()
   const tasks = followUps.filter(f => !f.completed)
   function rows(list, showDate = true) {
     return list.map(m => h(MeetingInlineRow, {
@@ -298,7 +302,7 @@ function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestor
           h('td', { key: 'a' }, D({ className: 'mw-row mw-row-wrap', style: { gap: 4 } }, status === 'trash' ? [
             h(Button, { key: 'r', size: 'sm', tone: 'primary', onClick: () => onRestore(m.id) }, '恢复'),
           ] : [
-            h(Button, { key: 'o', size: 'sm', onClick: () => onOpenMeeting(m.id) }, m.status === 'finalized' || m.status === 'archived' ? '查看' : '打开'),
+            h(Button, { key: 'o', size: 'sm', onClick: () => onOpenMeeting(m.id) }, m.status === 'archived' ? '查看' : '打开'),
             h(Button, { key: 'dup', size: 'sm', title: '只复制基本信息和参会人员文本，不复制记录、纪要、行动事项及个人跟进', onClick: () => onDuplicate(m.id) }, '复制'),
             h(Button, { key: 'ar', size: 'sm', onClick: () => onArchive(m) }, m.status === 'archived' ? '取消归档' : '归档'),
             h(Button, { key: 'del', size: 'sm', tone: 'danger', onClick: () => onDelete(m) }, '删除'),

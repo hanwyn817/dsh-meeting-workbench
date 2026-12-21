@@ -101,10 +101,10 @@ const STATUS_META = {
   recording: { label: '记录中', tone: 'blue' },
   'to-organize': { label: '待整理', tone: 'yellow' },
   draft: { label: '纪要草稿', tone: 'orange' },
-  finalized: { label: '已定稿', tone: 'green' },
+  completed: { label: '已完成', tone: 'green' },
   archived: { label: '已归档', tone: 'gray' },
 }
-const STATUS_ORDER = ['upcoming', 'recording', 'to-organize', 'draft', 'finalized', 'archived']
+const STATUS_ORDER = ['upcoming', 'recording', 'to-organize', 'draft', 'completed', 'archived']
 const ANN_META = {
   action: { label: '行动事项', short: '行动', tone: 'blue', key: '1' },
   followup: { label: '需跟进事项', short: '跟进', tone: 'orange', key: '2' },
@@ -841,7 +841,7 @@ const MW_CALENDAR_STYLE = MW_ITEM_STYLE + `
   background: color-mix(in srgb, var(--event-color) 9%, transparent); color: var(--dsw-alias-label-primary);
 }
 .mw-cal-event:is([data-status=draft],[data-status=to-organize]) { --event-color: var(--dsw-alias-state-warn-primary); }
-.mw-cal-event[data-status=finalized] { --event-color: var(--dsw-alias-state-success-primary); }
+.mw-cal-event[data-status=completed] { --event-color: var(--dsw-alias-state-success-primary); }
 .mw-cal-event[data-status=archived] { --event-color: var(--cal-muted); color: var(--cal-muted); }
 .mw-cal-event::before { content: ''; width: 2px; height: 12px; border-radius: 2px; flex: none; background: var(--event-color); }
 .mw-root .mw-cal-event:hover { background: color-mix(in srgb, var(--event-color) 18%, transparent); }
@@ -1482,7 +1482,7 @@ function sourceStamp(m) {
 }
 function archiveFields(m, workspace) {
   return {data:cloneMinutesData(m.minutes.data), actions:cloneMinutesData(m.actionItems),
-    templateId:m.minutes.templateId || workspace.settings.templateId}
+    templateId:workspace.settings.templateId}
 }
 
 
@@ -1794,8 +1794,12 @@ function HomeView({ meetings, followUps, onOpenMeeting, onGo, onNewMeeting, onCo
   const agenda = days.get(day) || []
   const upcoming = live.filter(m => m.date > today)
   const currentTime = localDateTimeStr().slice(11)
-  const pending = live.filter(m => m.date && m.date <= today && m.status !== 'finalized' &&
-    (m.date < today || m.status !== 'upcoming' || (m.endTime && m.endTime <= currentTime))).reverse()
+  const pending = live.filter(m => {
+    if (!m.date || m.date > today || m.hasMinutes || m.status === 'completed') return false
+    if (m.date < today) return true
+    if (m.endTime) return m.endTime <= currentTime
+    return m.status === 'to-organize' || m.status === 'draft'
+  }).reverse()
   const tasks = followUps.filter(f => !f.completed)
   function rows(list, showDate = true) {
     return list.map(m => h(MeetingInlineRow, {
@@ -2068,7 +2072,7 @@ function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestor
           h('td', { key: 'a' }, D({ className: 'mw-row mw-row-wrap', style: { gap: 4 } }, status === 'trash' ? [
             h(Button, { key: 'r', size: 'sm', tone: 'primary', onClick: () => onRestore(m.id) }, '恢复'),
           ] : [
-            h(Button, { key: 'o', size: 'sm', onClick: () => onOpenMeeting(m.id) }, m.status === 'finalized' || m.status === 'archived' ? '查看' : '打开'),
+            h(Button, { key: 'o', size: 'sm', onClick: () => onOpenMeeting(m.id) }, m.status === 'archived' ? '查看' : '打开'),
             h(Button, { key: 'dup', size: 'sm', title: '只复制基本信息和参会人员文本，不复制记录、纪要、行动事项及个人跟进', onClick: () => onDuplicate(m.id) }, '复制'),
             h(Button, { key: 'ar', size: 'sm', onClick: () => onArchive(m) }, m.status === 'archived' ? '取消归档' : '归档'),
             h(Button, { key: 'del', size: 'sm', tone: 'danger', onClick: () => onDelete(m) }, '删除'),
@@ -2099,8 +2103,8 @@ function restoreSnapshotSection(current, saved, section) {
     }
     return {...current, annotations, record:{...current.record, ...saved.record, updatedAt}}
   }
-  return {...current, status:current.status === 'archived' ? 'archived' : 'draft',
-    minutes:{...current.minutes, ...saved.minutes, updatedAt, finalizedAt:null, templateId:''}}
+  return {...current, status:['completed', 'archived'].includes(current.status) ? current.status : 'draft',
+    minutes:{...current.minutes, ...saved.minutes, updatedAt}}
 }
 
 function SnapshotHistory({meeting, section, onBack, onClose, onCheckpoint, updateMeeting, notify}) {
@@ -2973,9 +2977,9 @@ function MinutesVersionModal({ onCheckpoint, onSnapshots, meeting, workspace, up
     const now = nowIso()
     updateMeeting(m => ({
       ...m, actionItems:selected.actions ? cloneMinutesData(selected.actions) : m.actionItems,
-      status: m.status === 'archived' ? m.status : 'draft',
+      status: ['completed', 'archived'].includes(m.status) ? m.status : 'draft',
       minutes: {
-        ...m.minutes, templateId:selected.templateId || '', sourceStamp:'', data: cloneMinutesData(selected.data), updatedAt: now, finalizedAt: null,
+        ...m.minutes, sourceStamp:'', data: cloneMinutesData(selected.data), updatedAt: now,
         versions: [...m.minutes.versions, {
           id: uid('minutes-version'), at: now, kind: 'restore', label: '恢复版本前自动保存',
           ...archiveFields(m,workspace),
@@ -3001,7 +3005,7 @@ function MinutesVersionModal({ onCheckpoint, onSnapshots, meeting, workspace, up
     D({ key: 'body', className: 'mw-grid2', style: { gridTemplateColumns: 'minmax(220px,.66fr) minmax(0,1.34fr)' } }, [
       D({ key: 'list', className: 'mw-panel', style: { maxHeight: 460, overflow: 'auto' } }, versions.length ? [...versions].reverse().map(v => D({ key: v.id, className: 'mw-list-row', style: { cursor: 'pointer', background: selectedId === v.id ? 'var(--dsw-alias-bg-layer-2)' : undefined }, onClick: () => setSelectedId(v.id) }, [
         h(Icon, { key: 'i', name: 'clock', size: 13 }),
-        D({ key: 'm', className: 'mw-list-main' }, [D({ key: 't', className: 'mw-list-sub', style: { color: 'var(--dsw-alias-label-primary)' } }, fmtDateTime(v.at)), D({ key: 's', className: 'mw-list-sub' }, `${v.kind === 'final' ? '已定稿' : v.kind === 'ai' ? 'AI 生成' : v.kind === 'restore' ? '恢复前自动保存' : '草稿'}${v.label ? ' · ' + v.label : ''}`)]),
+        D({ key: 'm', className: 'mw-list-main' }, [D({ key: 't', className: 'mw-list-sub', style: { color: 'var(--dsw-alias-label-primary)' } }, fmtDateTime(v.at)), D({ key: 's', className: 'mw-list-sub' }, `${v.kind === 'final' ? '曾定稿' : v.kind === 'ai' ? 'AI 生成' : v.kind === 'restore' ? '恢复前自动保存' : '草稿'}${v.kind !== 'final' && v.label ? ' · ' + v.label : ''}`)]),
       ])) : h('div', { key: 'e', className: 'mw-empty-inline', style: { padding: 16 } }, '尚无纪要版本。')),
       D({ key: 'preview', style: { maxHeight: 460, overflow: 'auto' } }, selected ? D({ className: 'mw-grid2' }, [
         D({ key: 'old', className: 'mw-panel mw-panel-pad' }, [h('div', { key: 't', className: 'mw-xs mw-muted', style: { marginBottom: 5 } }, '选中版本'), h('pre', { key: 'p', className: 'mw-pre' }, minutesCompareText(selected.data,selected.actions))]),
@@ -3174,8 +3178,6 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
   const [previewOpen, setPreviewOpen] = useState(false)
   const [rewrite, setRewrite] = useState(null)
   const data = meeting.minutes.data
-  const revisedAfterFinal = !!data && !meeting.minutes.finalizedAt && (meeting.minutes.versions || []).some(v => v.kind === 'final')
-  const final = !!meeting.minutes.finalizedAt
 
   function editData(recipe) {
     updateMeeting(m => {
@@ -3184,8 +3186,7 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
       const result = recipe(next) || next
       return {
         ...m,
-        status: m.status === 'finalized' ? 'draft' : m.status,
-        minutes: { ...m.minutes, data: result, updatedAt: nowIso(), finalizedAt: null, templateId:'' },
+        minutes: { ...m.minutes, data: result, updatedAt: nowIso() },
       }
     })
   }
@@ -3193,7 +3194,7 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
   function initManual() {
     focusNext.current = '[data-section=base] input'
     updateMeeting(m => ({
-      ...m, status: m.status === 'archived' ? m.status : 'draft',
+      ...m, status: ['completed', 'archived'].includes(m.status) ? m.status : 'draft',
       minutes: { ...m.minutes, data: defaultMinutesData(m, workspace), sourceStamp:sourceStamp(m), updatedAt: nowIso(), warnings: [] },
     }))
   }
@@ -3234,9 +3235,9 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
       if (m.id !== proposal.meetingId || m.revision !== proposal.revision || proposal.stamp!==sourceStamp(m) || proposal.before!==JSON.stringify(m.minutes.data)) return m
       const versions = [...m.minutes.versions]
       if (m.minutes.data) versions.push({id:uid('minutes-version'),at,kind:'manual',label:'采用 AI 建议前',...archiveFields(m,workspace)})
-      return {...m,status:m.status==='archived'?'archived':'draft',minutes:{...m.minutes,versions,
+      return {...m,status:['completed', 'archived'].includes(m.status) ? m.status : 'draft',minutes:{...m.minutes,versions,
         data:{...proposal.data, ...m.minutes.data, 会议主题:m.theme ?? '', 会议决议正文:proposal.data.会议决议正文},
-        finalizedAt:null,templateId:'',updatedAt:at,sourceStamp:sourceStamp(m),
+        updatedAt:at,sourceStamp:sourceStamp(m),
         generatedAt:at,generatedBy:proposal.model,warnings:proposal.warnings || []}}
     })
     setProposal(null)
@@ -3245,23 +3246,6 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
     const now = nowIso()
     updateMeeting(m => ({ ...m, minutes: { ...m.minutes, versions: [...m.minutes.versions, { id: uid('minutes-version'), at: now, kind: 'manual', label: '手动保存版本', ...archiveFields(m,workspace) }] } }))
     notify?.('已保存纪要版本。')
-  }
-  async function finalize() {
-    if (!data) return
-    if (meeting.minutes.sourceStamp && meeting.minutes.sourceStamp!==sourceStamp(meeting) && !window.confirm('原始资料有变更。已核对会议时间、参会人员、决议和行动事项？')) return
-    if (!window.confirm('确认定稿？\n定稿后会保存一个正式纪要版本；之后仍可继续编辑并创建新的修订版本。')) return
-    try {
-      await onFlush?.()
-      const check = await mwApi('export.precheck',{id:meeting.id})
-      if (!check.ok) return notify?.(check.errors.map(e=>e.message).join(' '),'error')
-    } catch (e) {return notify?.(errorMessage(e),'error')}
-    const now = nowIso()
-    updateMeeting(m => m.id!==meeting.id ? m : ({
-      ...m, status: m.status === 'archived' ? m.status : 'finalized',
-      minutes: { ...m.minutes, sourceStamp:sourceStamp(m), finalizedAt: now, updatedAt: now, versions: [...m.minutes.versions, { id: uid('minutes-version'), at: now, kind: 'final', label: '确认定稿', ...archiveFields(m,workspace) }] },
-    }))
-    try {await onFlush?.()} catch(e) {return notify?.(errorMessage(e),'error')}
-    notify?.('已确认定稿。你仍可在历史版本中查看或恢复，也可修订后重新定稿。')
   }
   async function applyRewrite(text) {
     if (rewrite.meetingId !== meeting.id || rewrite.body !== data?.会议决议正文)
@@ -3286,8 +3270,7 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
         h(IconButton, { icon: 'clock', title: '历史版本与对比', onClick: () => setHistoryOpen(true) }),
         Span({ className: 'mw-toolsep' }),
         h(Button, { size: 'sm', tone: 'ghost', onClick: () => setPreviewOpen(true) }, h(Icon, { name: 'eye' }), '预览'),
-        h(Button, { size: 'sm', tone: final ? 'ghost' : 'primary', onClick: finalize, disabled: !!busy }, final ? '重新定稿' : '确认定稿'),
-        h(Button, { size: 'sm', tone: final ? 'primary' : '', onClick: () => setExportOpen(true), disabled: !!busy },
+        h(Button, { size: 'sm', tone: 'primary', onClick: () => setExportOpen(true), disabled: !!busy },
           h(Icon, { name: 'download' }), '导出 Word'))),
     busy === 'ai' ? h(Notice, { key: 'busy', style: { marginBottom: 8 } }, [h('span', { key: 's', className: 'mw-spinner', style: { marginRight: 6 } }), 'AI 正在整理纪要与核查结构；原始会议记录、已有草稿备份和所有个人事项不受影响。']) : null,
     error ? h(Notice, { key: 'error', tone: 'error', style: { marginBottom: 8 } }, [h('div', { key: 'm' }, error), h(Button, { key: 'r', size: 'sm', onClick: annotationError ? onReviewAnnotations : generate, style: { marginTop: 5 }, disabled: busy === 'ai' }, annotationError ? '核对标注' : '重试 AI 生成')]) : null,
@@ -3303,9 +3286,6 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
     ]) : null,
     data && meeting.minutes.sourceStamp && meeting.minutes.sourceStamp!==sourceStamp(meeting) ?
       h(Notice,{key:'changed',tone:'warn'},'会议资料有变化。请核对原文、参会名单和行动事项，按需同步基本信息或重新生成。') : null,
-    revisedAfterFinal ? h(Notice, { key: 'revised', tone: 'warn', style: { marginBottom: 8 } }, [
-      h('div', { key: 'm' }, '已定稿的纪要已被修改为修订草稿；原定稿仍保存在历史版本中。修改完成后请重新“确认定稿”，否则导出前会提醒尚未定稿。'),
-    ]) : null,
     D({ key: 'grid', className: 'mw-minutes-layout' }, [
       sourceOpen && narrow && Btn({ key: 'mask', className: 'mw-drawer-mask', 'aria-label': '关闭原始记录', onClick: () => setSourceChoice(false) }),
       sourceOpen && D({ key: 'left', className: 'mw-source mw-scroll' }, [
@@ -3333,7 +3313,6 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
         D({ key: 'base', 'data-section': 'base', tabIndex: -1 }, [
           D({ key: 'top', className: 'mw-row mw-row-wrap mw-doc-heading' },
             h('strong', null, '基本信息'),
-            h(Badge, { tone: final ? 'green' : 'gray' }, final ? '已定稿' : revisedAfterFinal ? '修订稿' : '草稿'),
             Span({ className: 'mw-grow mw-small mw-muted mw-ellipsis', title: meeting.minutes.generatedBy?.model },
               [fmtDateTime(meeting.minutes.updatedAt), meeting.minutes.generatedBy?.model].filter(Boolean).join(' · ')),
           h(Button, { key: 'sync', size: 'sm', onClick: syncBasics, title: '把会议信息中的名称、时间、地点、主题和实际参会人员同步过来' }, '同步会议信息')),
@@ -4069,7 +4048,7 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
     { id: 'info', label: '会议信息' }, { id: 'record', label: '会议记录' },
     { id: 'actions', label: '行动事项', badge: meeting.actionItems.length },
     { id: 'followups', label: '需跟进事项', badge: meeting.followUps.filter(f => !f.completed).length },
-    { id: 'minutes', label: '正式会议纪要', badge: meeting.minutes.data ? (meeting.minutes.finalizedAt ? '已定稿' : '草稿') : undefined },
+    { id: 'minutes', label: '正式会议纪要', badge: meeting.minutes.data ? '已有纪要' : undefined },
   ]
   function setTitle(value) { updateMeeting(m => ({ ...m, title: value })) }
   function setStatus(value) {
@@ -4127,11 +4106,11 @@ function recoveryComparable(m) {
   if (!m) return ''
   return JSON.stringify({
     title: m.title, date: m.date, startTime: m.startTime, endTime: m.endTime,
-    location: m.location, theme: m.theme, remarks: m.remarks, status: m.status,
+    location: m.location, theme: m.theme, remarks: m.remarks, status: m.status === 'finalized' ? 'completed' : m.status,
     participantText: m.participantText || '', materials: m.materials,
     record: { html: m.record?.html || '', plainText: m.record?.plainText || '' },
     annotations: m.annotations || [], actionItems: m.actionItems || [], followUps: m.followUps || [],
-    minutes: { data: m.minutes?.data || null, finalizedAt: m.minutes?.finalizedAt || null },
+    minutes: { data: m.minutes?.data || null },
   })
 }
 
@@ -4321,10 +4300,6 @@ function MeetingWorkbenchApp() {
             // New typing happened while the request was in flight. Keep the new
             // content and only lift the server-assigned revision.
             const current = { ...activeRef.current, revision: res.meeting.revision }
-            if (snapshot.minutes.finalizedAt && res.meeting.minutes.finalizedAt) {
-              const frozen = res.meeting.minutes.versions.find(v=>v.at===snapshot.minutes.finalizedAt && v.kind==='final')
-              if (frozen) current.minutes = {...current.minutes,versions:current.minutes.versions.map(v=>v.id===frozen.id?frozen:v)}
-            }
             activeRef.current = current
             setActive(current)
             session.commit(res.meeting, false)
@@ -4368,18 +4343,8 @@ function MeetingWorkbenchApp() {
   const mutateActive = useCallback((recipe, options = {}) => {
     const current = activeRef.current
     if (!current) return
-    let next = typeof recipe === 'function' ? recipe(current) : recipe
+    const next = typeof recipe === 'function' ? recipe(current) : recipe
     if (!next || next === current) return
-    if (next.status==='finalized' && !next.minutes.finalizedAt) {
-      notify('请在正式会议纪要中点击“确认定稿”，以保存完整版本。')
-      next = {...next,status:current.status==='finalized'?'draft':current.status}
-    }
-    if (current.minutes.finalizedAt && next.minutes.finalizedAt === current.minutes.finalizedAt &&
-      ((next.status!==current.status && next.status!=='archived' && next.status!=='finalized') ||
-       current.actionItems !== next.actionItems || current.minutes.data !== next.minutes.data ||
-       ['title','date','startTime','endTime','location','theme','participantText'].some(k=>current[k]!==next[k]))) {
-      next = {...next,status:next.status==='archived'?'archived':'draft',minutes:{...next.minutes,finalizedAt:null,templateId:''}}
-    }
     activeRef.current = next
     setActive(next)
     if (options.save === false) return
@@ -4642,7 +4607,7 @@ function MeetingWorkbenchApp() {
     try {
       const got = await mwApi('meeting.get', { id: summary.id })
       const m = got.meeting; const now = nowIso()
-      if (m.status === 'archived') { m.status = m.archivedFrom || 'finalized'; m.archivedAt = null; m.archivedFrom = null; m.updatedAt = now }
+      if (m.status === 'archived') { m.status = m.archivedFrom || (m.minutes.data ? 'draft' : 'to-organize'); m.archivedAt = null; m.archivedFrom = null; m.updatedAt = now }
       else { m.archivedFrom = m.status; m.status = 'archived'; m.archivedAt = now; m.updatedAt = now }
       const res = await mwApi('meeting.save', { meeting: m, expectedRevision: m.revision })
       upsertSummary(res.summary); if (res.followUps) setFollowUps(res.followUps)
@@ -4722,10 +4687,10 @@ function MeetingWorkbenchApp() {
       restored.minutes.versions.push({ ...snapshot, id: uid('minutes-version'), ...archiveFields(current, workspace) })
     drafts.current.restoring(recovery)
     restored.exports = current.exports
-    if (restored.minutes.finalizedAt !== current.minutes.finalizedAt) {
-      restored.minutes.finalizedAt = null
-      if (restored.status==='finalized') restored.status='draft'
-    }
+    if (restored.status === 'finalized') restored.status = 'completed'
+    if (restored.archivedFrom === 'finalized') restored.archivedFrom = 'completed'
+    delete restored.minutes.finalizedAt
+    delete restored.minutes.templateId
     restored.followUps = (restored.followUps || []).map(f => simpleFollowUp(f, current.id))
     restored.id = current.id
     restored.revision = current.revision

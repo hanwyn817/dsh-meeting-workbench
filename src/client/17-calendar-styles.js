@@ -53,7 +53,7 @@ const MW_CALENDAR_STYLE = MW_ITEM_STYLE + `
   background: color-mix(in srgb, var(--event-color) 9%, transparent); color: var(--dsw-alias-label-primary);
 }
 .mw-cal-event:is([data-status=draft],[data-status=to-organize]) { --event-color: var(--dsw-alias-state-warn-primary); }
-.mw-cal-event[data-status=finalized] { --event-color: var(--dsw-alias-state-success-primary); }
+.mw-cal-event[data-status=completed] { --event-color: var(--dsw-alias-state-success-primary); }
 .mw-cal-event[data-status=archived] { --event-color: var(--cal-muted); color: var(--cal-muted); }
 .mw-cal-event::before { content: ''; width: 2px; height: 12px; border-radius: 2px; flex: none; background: var(--event-color); }
 .mw-root .mw-cal-event:hover { background: color-mix(in srgb, var(--event-color) 18%, transparent); }

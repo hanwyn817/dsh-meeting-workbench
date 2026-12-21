@@ -27,5 +27,5 @@ function sourceStamp(m) {
 }
 function archiveFields(m, workspace) {
   return {data:cloneMinutesData(m.minutes.data), actions:cloneMinutesData(m.actionItems),
-    templateId:m.minutes.templateId || workspace.settings.templateId}
+    templateId:workspace.settings.templateId}
 }

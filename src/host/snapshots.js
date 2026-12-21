@@ -10,9 +10,9 @@ const digest = text => createHash('sha256').update(text).digest('hex')
 
 function contents(m) {
   const { html, plainText } = m.record
-  const { data, sourceStamp, templateId, generatedAt, generatedBy, warnings } = m.minutes
+  const { data, sourceStamp, generatedAt, generatedBy, warnings } = m.minutes
   return { id: m.id, record: { html, plainText }, annotations: m.annotations,
-    minutes: { data, sourceStamp, templateId, generatedAt, generatedBy, warnings } }
+    minutes: { data, sourceStamp, generatedAt, generatedBy, warnings } }
 }
 
 // Input is newest first. Keep only one timed copy per bucket, with separate limits
@@ -66,6 +66,7 @@ export class Snapshots {
     const value = JSON.parse(raw)
     if (value.id !== id) throw new Error('快照与会议不匹配')
     value.record.html = sanitizeRecordHtml(value.record.html)
+    delete value.minutes?.templateId
     return value
   }
 

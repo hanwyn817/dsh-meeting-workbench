@@ -157,11 +157,17 @@ await check('store persistence, conflict control, duplicate, delete/restore and 
       minutes: { ...store.getMeeting(m.id).minutes, data: sample },
     }, store.getMeeting(m.id).revision)
     const exported = await store.exportWord(m.id, { dir: path.join(dir, 'out') })
+    assert.equal(exported.meeting.status, 'draft')
     assert.ok(exported.record.bytes > 100000)
     const xml = readZip(await fs.readFile(exported.path)).entries.get('word/document.xml').toString('utf8')
     assert.ok(!xml.includes('私人跟进不应导出'))
     assert.ok(!xml.includes('私人资料'))
     assert.ok(xml.includes('项目进度协调会会议纪要'))
+    const afterExport = exported.fullMeeting
+    const completed = await store.saveMeeting({ ...afterExport, status: 'completed' }, afterExport.revision)
+    assert.equal(completed.status, 'completed')
+    assert.deepEqual(completed.minutes, afterExport.minutes)
+    assert.deepEqual(completed.exports, afterExport.exports)
     const manifest = JSON.parse(await fs.readFile(path.join(dir, 'workspace.json'), 'utf8'))
     assert.equal(manifest.schemaVersion, 2)
     assert.equal(DEFAULT_AI_PROMPT.length > 100, true)
@@ -434,47 +440,73 @@ await check('draft blank lines survive normalization and disappear in Word',()=>
   assert.equal(file.bytes,file.buffer.length)
 })
 
-await check('final snapshots, durable annotations, stale export refusal and export of reviewed content',async()=>{
-  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'mw-snapshot-'))
+await check('legacy final versions survive migration and Word uses current minutes and template', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mw-legacy-final-'))
   try {
-    let store=new MeetingStore(null,{dataDir:dir}); await store.init()
-    let m=await store.createMeeting({title:'例会'})
-    const data=sampleFillData(),at=new Date().toISOString()
-    m=await store.saveMeeting({...m,status:'finalized',actionItems:[{desc:'需求调研',owner:'小林'}],
-      minutes:{data,finalizedAt:at,versions:[{kind:'final',at,data}]}},m.revision)
-    const snapshot=m.minutes.versions[0]
-    assert.equal(snapshot.templateHash.length,64)
-    assert.equal(snapshot.actions[0].owner,'小林')
-    const prior=m.revision
-    m=await store.saveMeeting({...m,actionItems:[{...m.actionItems[0],owner:'小安'}]},prior)
-    assert.equal(m.status,'draft')
-    assert.equal(m.minutes.finalizedAt,null)
-    await assert.rejects(store.exportWord(m.id,{expectedRevision:prior}),{code:'conflict'})
-    store=new MeetingStore(null,{dataDir:dir});await store.init()
-    m=store.getMeeting(m.id)
-    assert.equal(m.minutes.versions[0].actions[0].owner,'小林')
-    assert.equal(store.buildExportData(m).行动事项[0].姓名,'小安')
-    m=await store.saveMeeting({...m,followUps:[{title:'联系财务核实'}],
-      minutes:{...m.minutes,data:{...data,会议决议正文:'联系财务核实。'}}},m.revision)
+    let store = new MeetingStore(null, { dataDir: dir })
+    await store.init()
+    const legacy = await store.createMeeting({ title: '例会' })
+    const archived = await store.createMeeting({ title: '已归档会议' })
+    const originalBody = '# 试用安排\n开展试点。'
+    const data = { ...sampleFillData(), 会议决议正文: originalBody }
+    const at = new Date().toISOString()
+    const actions = [{ desc: '需求调研', owner: '原责任人' }]
+    const legacyVersion = {
+      id: 'legacy-final', at, kind: 'final', label: '确认定稿', data, actions,
+      templateId: 'builtin', templateHash: 'legacy-template-hash',
+    }
+    const meetingFile = path.join(store.meetingsDir, legacy.id + '.json')
+    await fs.writeFile(meetingFile, JSON.stringify({
+      ...legacy, status: 'finalized', actionItems: actions,
+      minutes: { data, finalizedAt: at, templateId: 'builtin', versions: [legacyVersion] },
+    }))
+    await fs.writeFile(path.join(store.meetingsDir, archived.id + '.json'), JSON.stringify({
+      ...archived, status: 'archived', archivedFrom: 'finalized', archivedAt: at,
+    }))
+
+    store = new MeetingStore(null, { dataDir: dir })
+    await store.init()
+    let m = store.getMeeting(legacy.id)
+    const snapshot = m.minutes.versions[0]
+    assert.equal(m.status, 'completed')
+    assert.equal(m.minutes.data.会议决议正文, originalBody)
+    assert(!('finalizedAt' in m.minutes))
+    const migrated = JSON.parse(await fs.readFile(meetingFile, 'utf8'))
+    assert.equal(migrated.status, 'completed')
+    assert(!('finalizedAt' in migrated.minutes))
+    assert.deepEqual(migrated.minutes.versions, [legacyVersion])
+    assert.equal(store.getMeeting(archived.id).status, 'archived')
+    assert.equal(store.getMeeting(archived.id).archivedFrom, 'completed')
+
+    const { template: activeTemplate } = await store.uploadTemplate({
+      name: '当前模板', base64: template.toString('base64'),
+    })
+    const prior = m.revision
     m = await store.saveMeeting({
-      ...m, annotations: [{ id: 'irrelevant-mark', type: 'irrelevant', quote: '联系财务核实' }],
-    }, m.revision)
-    assert.equal(m.annotations[0].type, 'irrelevant')
+      ...m, actionItems: [{ ...m.actionItems[0], owner: '现责任人' }],
+      followUps: [{ title: '联系财务核实' }],
+      minutes: { ...m.minutes, data: { ...data, 会议决议正文: '## 试用安排\n开展\n试点。' }, versions: [] },
+      annotations: [{ id: 'irrelevant-mark', type: 'irrelevant', quote: '联系财务核实' }],
+    }, prior)
+    assert.equal(m.status, 'completed')
+    assert.deepEqual(m.minutes.versions, [snapshot])
+    await assert.rejects(store.exportWord(m.id, { expectedRevision: prior }), { code: 'conflict' })
+
     const reopened = new MeetingStore(null, { dataDir: dir })
     await reopened.init()
     assert.deepEqual(reopened.getMeeting(m.id).annotations, m.annotations)
-    assert.equal(reopened.precheck(m).ok, true)
-    const finalizedAt = new Date(Date.parse(at) + 1000).toISOString()
-    m = await reopened.saveMeeting({
-      ...m, status: 'finalized', minutes: {
-        ...m.minutes, finalizedAt,
-        versions: [...m.minutes.versions, { kind: 'final', at: finalizedAt, data: m.minutes.data }],
-      },
-    }, m.revision)
+    assert.deepEqual(reopened.getMeeting(m.id).minutes.versions, [snapshot])
     const result = await reopened.exportWord(m.id, { expectedRevision: m.revision })
+    assert.equal(result.meeting.status, 'completed')
+    assert.equal(result.record.templateId, activeTemplate.id)
+    assert(!result.precheck.warnings.some(w => w.code === 'minutes_not_finalized'))
     const doc = readZip(await fs.readFile(result.path)).entries.get('word/document.xml').toString()
-    assert.match(doc, /联系财务核实/)
-  } finally {await fs.rm(dir,{recursive:true,force:true})}
+    assert.match(doc, /w:val="MWH2"/)
+    assert.doesNotMatch(doc, /w:val="MWH1"/)
+    assert.match(doc, /开展<\/w:t><\/w:r><\/w:p><w:p>[\s\S]*?试点。/)
+    assert.match(doc, /现责任人/)
+    assert.doesNotMatch(doc, /原责任人|联系财务核实/)
+  } finally { await fs.rm(dir, { recursive: true, force: true }) }
 })
 
 await check('AI is preview-only; concurrent writes cannot overwrite or accept stale minutes',async()=>{
@@ -916,7 +948,7 @@ await check('snapshots are independent, revision checked, deduplicated and safe 
 await check('snapshot restoration isolates sections and keeps newer exclusion marks for review', async () => {
   const source=await fs.readFile(path.join(root,'src/client/49-snapshots.js'),'utf8')
   const restore=vm.runInNewContext(source+'\nrestoreSnapshotSection',{nowIso:()=> 'now'})
-  const current=normalizeMeeting({record:{plainText:'新记录'},minutes:{data:{会议决议正文:'新纪要'},finalizedAt:'t'},
+  const current=normalizeMeeting({record:{plainText:'新记录'},minutes:{data:{会议决议正文:'新纪要'}},
     actionItems:[{desc:'保留'}],annotations:[{type:'irrelevant',quote:'新记录'}]})
   const saved={record:{plainText:'旧记录',html:''},minutes:{data:{会议决议正文:'旧纪要'}},annotations:[]}
   const record=restore(current,saved,'record')
@@ -925,7 +957,6 @@ await check('snapshot restoration isolates sections and keeps newer exclusion ma
   assert.equal(record.minutes,current.minutes)
   const minutes=restore(current,saved,'minutes')
   assert.equal(minutes.minutes.data.会议决议正文,'旧纪要')
-  assert.equal(minutes.minutes.finalizedAt,null)
   assert.equal(minutes.record,current.record)
   assert.equal(minutes.actionItems,current.actionItems)
   assert.equal(minutes.followUps,current.followUps)

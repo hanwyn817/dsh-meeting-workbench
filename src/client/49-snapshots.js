@@ -16,8 +16,8 @@ function restoreSnapshotSection(current, saved, section) {
     }
     return {...current, annotations, record:{...current.record, ...saved.record, updatedAt}}
   }
-  return {...current, status:current.status === 'archived' ? 'archived' : 'draft',
-    minutes:{...current.minutes, ...saved.minutes, updatedAt, finalizedAt:null, templateId:''}}
+  return {...current, status:['completed', 'archived'].includes(current.status) ? current.status : 'draft',
+    minutes:{...current.minutes, ...saved.minutes, updatedAt}}
 }
 
 function SnapshotHistory({meeting, section, onBack, onClose, onCheckpoint, updateMeeting, notify}) {
