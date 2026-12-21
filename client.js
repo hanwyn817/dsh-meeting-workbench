@@ -441,15 +441,16 @@ const MW_BASE_STYLE = `
 .mw-rail-item .m { display: block; font-size: 10px; color: var(--dsw-alias-label-secondary); margin-top: 2px; }
 .mw-center { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--dsw-alias-bg-base); }
 .mw-editor-wrap { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.mw-editor { flex: 1 1 auto; min-height: 160px; overflow: auto; padding: 18px 24px 80px; outline: none; font-size: 14px; line-height: 1.85; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mw-editor { flex: 1 1 auto; min-height: 160px; overflow: auto; padding: 18px 24px 80px; outline: none; }
+:is(.mw-editor, .mw-source-content) { font-size: 14px; line-height: 1.85; white-space: pre-wrap; overflow-wrap: anywhere; }
 .mw-editor:empty::before { content: attr(data-placeholder); color: var(--dsw-alias-state-idle-primary); pointer-events: none; }
-.mw-editor h1 { font-size: 21px; line-height: 1.4; margin: 14px 0 7px; }
-.mw-editor h2 { font-size: 18px; line-height: 1.4; margin: 13px 0 6px; }
-.mw-editor h3 { font-size: 15px; line-height: 1.4; margin: 12px 0 5px; }
-.mw-editor p { margin: 0 0 6px; }
-.mw-editor ul, .mw-editor ol { padding-left: 25px; margin: 5px 0 9px; }
-.mw-editor li { margin: 2px 0; }
-.mw-editor blockquote { margin: 8px 0; padding: 4px 12px; border-left: 3px solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-secondary); }
+:is(.mw-editor, .mw-source-content) h1 { font-size: 21px; line-height: 1.4; margin: 14px 0 7px; }
+:is(.mw-editor, .mw-source-content) h2 { font-size: 18px; line-height: 1.4; margin: 13px 0 6px; }
+:is(.mw-editor, .mw-source-content) h3 { font-size: 15px; line-height: 1.4; margin: 12px 0 5px; }
+:is(.mw-editor, .mw-source-content) p { margin: 0 0 6px; }
+:is(.mw-editor, .mw-source-content) :is(ul, ol) { padding-left: 25px; margin: 5px 0 9px; }
+:is(.mw-editor, .mw-source-content) li { margin: 2px 0; }
+:is(.mw-editor, .mw-source-content) blockquote { margin: 8px 0; padding: 4px 12px; border-left: 3px solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-secondary); }
 .mw-selection-bar { position: fixed; z-index: 80; display: flex; align-items: center; gap: 2px; padding: 4px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-overlay); box-shadow: 0 5px 20px rgba(0,0,0,.18); flex-wrap: wrap; max-width: 430px; }
 .mw-annbtn { border: 0; border-radius: 5px; padding: 4px 7px; font-size: 11px; background: transparent; color: var(--dsw-alias-label-primary); white-space: nowrap; }
 .mw-annbtn:hover { background: var(--dsw-alias-bg-layer-2); }
@@ -2839,6 +2840,54 @@ function ResolutionEditor({body, onChange, onRewrite, notify}) {
 
 
 /* ---- 60-minutes.js ---- */
+const RECORD_PREVIEW_TAGS = new Set([
+  'div', 'p', 'br', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote',
+  'ol', 'ul', 'li', 'span', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'mark',
+])
+
+function recordPreviewContent(html) {
+  if (!html) return null
+  const template = document.createElement('template')
+  template.innerHTML = html
+  let hasText = false
+
+  function renderNode(node, key) {
+    if (node.nodeType === 3) {
+      if (node.textContent.trim()) hasText = true
+      return node.textContent
+    }
+    if (node.nodeType !== 1 || node.namespaceURI !== 'http://www.w3.org/1999/xhtml') return null
+    const tag = node.localName
+    if (['script', 'style', 'iframe', 'object'].includes(tag)) return null
+    if (tag === 'br') return h('br', { key })
+
+    const children = Array.from(node.childNodes, renderNode)
+    if (!RECORD_PREVIEW_TAGS.has(tag) && tag !== 'font') return h(Fragment, { key }, children)
+
+    // Copy only formatting properties. The parsed markup itself stays inert.
+    const style = {
+      color: node.style.color || (tag === 'font' ? node.getAttribute('color') || '' : ''),
+      backgroundColor: node.style.backgroundColor,
+      fontWeight: node.style.fontWeight,
+      fontStyle: node.style.fontStyle,
+      textDecorationLine: node.style.textDecorationLine,
+    }
+    const start = tag === 'ol' && /^-?\d+$/.test(node.getAttribute('start')) ? Number(node.getAttribute('start')) : undefined
+    return h(tag === 'font' ? 'span' : tag, { key, style, start }, children)
+  }
+
+  const content = Array.from(template.content.childNodes, renderNode)
+  return hasText ? content : null
+}
+
+function RecordSourcePreview({ record }) {
+  const content = useMemo(() => recordPreviewContent(record.html), [record.html])
+  if (content || record.plainText?.trim()) {
+    return h('div', { className: 'mw-source-content' }, content || record.plainText)
+  }
+  return h('div', { className: 'mw-empty-inline' }, '原始会议记录为空。可以返回“会议记录”开始记录。')
+}
+
 function formatChineseMeetingTime(meeting) {
   const date = meeting.date || ''
   if (!date) return meeting.startTime || ''
@@ -3266,7 +3315,7 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
           h(Button, { size: 'sm', tone: 'ghost', onClick: () => onSwitchTab('record') }, h(Icon, { name: 'edit' }), '编辑'),
           h(IconButton, { icon: 'close', title: '收起原始记录', onClick: () => setSourceChoice(false) })),
         D({ key: 'meta', className: 'mw-xs mw-muted', style: { marginBottom: 8 } }, `${meeting.record.plainText ? meeting.record.plainText.length : 0} 字 · ${(meeting.annotations || []).length} 条标注 · ${actionSummary}`),
-        meeting.record.plainText ? h('pre', { key: 't', className: 'mw-pre', style: { whiteSpace: 'pre-wrap', fontSize: 14, lineHeight: 1.85 } }, meeting.record.plainText) : h('div', { key: 'e', className: 'mw-empty-inline' }, '原始会议记录为空。可以返回“会议记录”开始记录。'),
+        h(RecordSourcePreview, { key: 't', record: meeting.record }),
         D({ key: 'ann', className: 'mw-section' }, [
           D({ key: 'at', className: 'mw-section-title' }, '不相关标注'),
           ...(meeting.annotations || []).filter(a => a.type === 'irrelevant').map(a => D({ key: a.id, className: 'mw-row', style: { alignItems: 'flex-start', marginTop: 3 } }, [

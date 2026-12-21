@@ -1,3 +1,51 @@
+const RECORD_PREVIEW_TAGS = new Set([
+  'div', 'p', 'br', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote',
+  'ol', 'ul', 'li', 'span', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'mark',
+])
+
+function recordPreviewContent(html) {
+  if (!html) return null
+  const template = document.createElement('template')
+  template.innerHTML = html
+  let hasText = false
+
+  function renderNode(node, key) {
+    if (node.nodeType === 3) {
+      if (node.textContent.trim()) hasText = true
+      return node.textContent
+    }
+    if (node.nodeType !== 1 || node.namespaceURI !== 'http://www.w3.org/1999/xhtml') return null
+    const tag = node.localName
+    if (['script', 'style', 'iframe', 'object'].includes(tag)) return null
+    if (tag === 'br') return h('br', { key })
+
+    const children = Array.from(node.childNodes, renderNode)
+    if (!RECORD_PREVIEW_TAGS.has(tag) && tag !== 'font') return h(Fragment, { key }, children)
+
+    // Copy only formatting properties. The parsed markup itself stays inert.
+    const style = {
+      color: node.style.color || (tag === 'font' ? node.getAttribute('color') || '' : ''),
+      backgroundColor: node.style.backgroundColor,
+      fontWeight: node.style.fontWeight,
+      fontStyle: node.style.fontStyle,
+      textDecorationLine: node.style.textDecorationLine,
+    }
+    const start = tag === 'ol' && /^-?\d+$/.test(node.getAttribute('start')) ? Number(node.getAttribute('start')) : undefined
+    return h(tag === 'font' ? 'span' : tag, { key, style, start }, children)
+  }
+
+  const content = Array.from(template.content.childNodes, renderNode)
+  return hasText ? content : null
+}
+
+function RecordSourcePreview({ record }) {
+  const content = useMemo(() => recordPreviewContent(record.html), [record.html])
+  if (content || record.plainText?.trim()) {
+    return h('div', { className: 'mw-source-content' }, content || record.plainText)
+  }
+  return h('div', { className: 'mw-empty-inline' }, '原始会议记录为空。可以返回“会议记录”开始记录。')
+}
+
 function formatChineseMeetingTime(meeting) {
   const date = meeting.date || ''
   if (!date) return meeting.startTime || ''
@@ -425,7 +473,7 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
           h(Button, { size: 'sm', tone: 'ghost', onClick: () => onSwitchTab('record') }, h(Icon, { name: 'edit' }), '编辑'),
           h(IconButton, { icon: 'close', title: '收起原始记录', onClick: () => setSourceChoice(false) })),
         D({ key: 'meta', className: 'mw-xs mw-muted', style: { marginBottom: 8 } }, `${meeting.record.plainText ? meeting.record.plainText.length : 0} 字 · ${(meeting.annotations || []).length} 条标注 · ${actionSummary}`),
-        meeting.record.plainText ? h('pre', { key: 't', className: 'mw-pre', style: { whiteSpace: 'pre-wrap', fontSize: 14, lineHeight: 1.85 } }, meeting.record.plainText) : h('div', { key: 'e', className: 'mw-empty-inline' }, '原始会议记录为空。可以返回“会议记录”开始记录。'),
+        h(RecordSourcePreview, { key: 't', record: meeting.record }),
         D({ key: 'ann', className: 'mw-section' }, [
           D({ key: 'at', className: 'mw-section-title' }, '不相关标注'),
           ...(meeting.annotations || []).filter(a => a.type === 'irrelevant').map(a => D({ key: a.id, className: 'mw-row', style: { alignItems: 'flex-start', marginTop: 3 } }, [
