@@ -19,24 +19,14 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
     updateMeeting(m => ({ ...m, status: value, ...(value === 'archived' ? { archivedAt: m.archivedAt || nowIso(), archivedFrom: m.status === 'archived' ? m.archivedFrom : m.status } : {}) }))
   }
   return D({ className: 'mw-root mw-detail' }, [
-    D({ key: 'head', className: 'mw-record-head' }, [
-      D({ key: 'r1', className: 'mw-record-title-row' }, [
+    D({ key: 'head', className: 'mw-record-head' },
+      D({ className: 'mw-record-title-row' }, [
         h(IconButton, { key: 'back', icon: 'back', title: fromCalendar ? '返回会议日历' : '返回会议管理', onClick: onBack }),
         h('input', { key: 'title', className: 'mw-record-title', value: meeting.title || '', placeholder: '未命名会议', 'aria-label': '会议名称', onChange: e => setTitle(e.target.value) }),
         h('select', { key: 'status', className: 'mw-select', style: { width: 112, minHeight: 28 }, value: meeting.status, onChange: e => setStatus(e.target.value), title: '会议状态' }, STATUS_ORDER.map(s => h('option', { key: s, value: s }, STATUS_META[s].label))),
         h(SaveIndicator, { key: 'sv', state: saveState, lastSavedAt, error: saveError }),
         h(Button, { key: 'save', size: 'sm', onClick: onSaveNow, disabled: saveState === 'saving' }, '立即保存'),
-      ]),
-      D({ key: 'r2', className: 'mw-record-meta' }, [
-        h(Icon, { key: 'c', name: 'calendar', size: 12 }),
-        h('span', { key: 'd' }, fmtDateCN(meeting.date, true) || '日期待定'),
-        h('span', { key: 't' }, fmtTimeLabel(meeting)),
-        meeting.location ? h('span', { key: 'l' }, '· ' + meeting.location) : null,
-        h('span', { key: 'sp', className: 'mw-grow' }),
-        h('span', { key: 'a' }, `${meeting.actionItems.length} 条行动事项`),
-        h('span', { key: 'f' }, `${meeting.followUps.filter(x => !x.completed).length} 条待跟进`),
-      ]),
-    ]),
+      ])),
     h(Tabs, { key: 'tabs', value: tab, onChange: next => { setShowAnnotations(false); onSetTab(next) }, items: tabs, className: 'mw-detail-tabs', style: { margin: 0 } }),
     saveState === 'error' ? h(Notice, { key: 'saveerr', tone: 'error', style: { margin: '8px 14px 0', flex: '0 0 auto' } }, [
       h('div', { key: 'm' }, saveError || '保存失败，内容仍在当前页面和本机草稿中。'),

@@ -25,7 +25,6 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
 .mw-detail .mw-toolbtn:focus-visible { outline-offset: -2px; }
 .mw-detail .mw-record-head { border: none; padding: 12px 18px 4px; }
 .mw-detail .mw-record-title { font-size: 18px; font-weight: 600; }
-.mw-detail .mw-record-meta { margin: 2px 0 0 43px; font-size: 12px; }
 .mw-detail .mw-save-state { color: var(--muted); font-size: 12px; }
 .mw-detail-tabs { padding: 0 16px; flex: none; border-color: var(--line); }
 .mw-detail-tabs .mw-tab { font-size: 13px; padding: 9px 12px; white-space: nowrap; }
@@ -120,7 +119,7 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
   .mw-record-body > .mw-side { position: absolute; inset: 0 0 0 auto; z-index: 4; }
   .mw-detail-tabs { flex-wrap: nowrap; overflow: auto; padding-inline: 5px; scrollbar-width: thin; }
   .mw-detail-tabs .mw-tab { padding: 8px; }
-  .mw-detail .mw-record-meta, .mw-focus-head .mw-muted { display: none; }
+  .mw-focus-head .mw-muted { display: none; }
   .mw-detail .mw-record-head { padding: 6px 10px 2px; }
   .mw-detail .mw-record-title-row { gap: 6px; }
   .mw-detail .mw-record-title { flex-basis: 135px; font-size: 16px; }

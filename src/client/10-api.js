@@ -175,7 +175,6 @@ const MW_BASE_STYLE = `
 .mw-record-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .mw-record-title { border: 1px solid transparent; background: transparent; font-size: 20px; font-weight: 650; padding: 2px 5px; border-radius: 5px; min-width: 120px; flex: 1 1 260px; }
 .mw-record-title:hover, .mw-record-title:focus { border-color: var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-base); outline: none; }
-.mw-record-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 3px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
 .mw-save-state { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 11px; }
 .mw-save-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-state-success-primary); }
 .mw-save-state.error .mw-save-dot { background: var(--dsw-alias-state-error-primary); }
