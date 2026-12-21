@@ -294,11 +294,15 @@ function normalizeWorkspaceShape(raw, dataDir) {
   const defaults = defaultWorkspace(dataDir)
   const value = withDefaults(defaults, raw)
   value.schemaVersion = DATA_SCHEMA_VERSION
+  for (const key of ['style', 'terminology', 'departmentNames', 'styleReference', 'useHistoricalStyle']) {
+    delete value.settings.ai[key]
+  }
   if (typeof value.settings.ai.prompt === 'string') {
-    value.settings.ai.prompt = upgradeMinutesPrompt(value.settings.ai.prompt)
+    const prompt = value.settings.ai.prompt
       .replace('原始会议记录、人工标注和已确认', '原始会议记录和已确认')
       .replace(/个人跟进事项(?:、个人内部备注、待确认且尚未确认的文本|对应的原文)已被程序隔离/g,
         '标为「不相关」的原文已被程序隔离')
+    value.settings.ai.prompt = upgradeMinutesPrompt(prompt)
   }
   delete value.categories
   value.persons = (Array.isArray(value.persons) ? value.persons : []).map(normalizePersonRef).filter(p => p.name)

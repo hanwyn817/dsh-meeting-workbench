@@ -339,9 +339,12 @@ await check('rewrite rules persist independently, including upgrades and custom 
     const legacy=defaultWorkspace(dir)
     delete legacy.settings.ai.rewritePrompts
     Object.assign(legacy.settings.ai,{provider:'local',model:'test',prompt:'生成专用规则'})
+    const removed = { style: '旧风格', terminology: ['术语'], departmentNames: ['部门'], useHistoricalStyle: true, styleReference: '旧范文' }
+    Object.assign(legacy.settings.ai, removed)
     await fs.writeFile(path.join(dir,'workspace.json'),JSON.stringify(legacy))
     const store=new MeetingStore(null,{dataDir:dir})
     await store.init()
+    for (const key of Object.keys(removed)) assert.ok(!(key in store.workspace.settings.ai))
     assert.deepEqual(store.workspace.settings.ai.rewritePrompts,DEFAULT_REWRITE_PROMPTS)
     const saved=structuredClone(store.workspace)
     const rules=saved.settings.ai.rewritePrompts
@@ -393,6 +396,7 @@ await check('minutes send the record with only irrelevant spans excluded', async
   let sent = ''
   const ctx = { llm: { async *stream(req) {
     sent = JSON.stringify(req.messages)
+    assert.doesNotMatch(req.system + sent, /不相关/)
     yield { type: 'text-delta', text: JSON.stringify(sampleFillData()) }
   } } }
   const result = await generateMinutes(ctx, workspace, meeting)
@@ -403,10 +407,11 @@ await check('minutes send the record with only irrelevant spans excluded', async
     assert.equal(sent.split(quote).length - 1, 1)
   }
   assert.doesNotMatch(sent, /人工标注|更换桌面壁纸|之前的个人原文|单独记下的跟进事项|内部专用/)
-  sent = ''
-  await assert.rejects(generateMinutes(ctx, workspace, {
+  await generateMinutes(ctx, workspace, {
     ...meeting, actionItems: [{ desc: '临时闪念：更换桌面壁纸。' }],
-  }), { code: 'irrelevant_overlap' })
+  })
+  assert.doesNotMatch(sent, /更换桌面壁纸|会议基本信息|实际参会人员|已确认行动事项/)
+  sent = ''
   for (const plainText of ['确认试用。', meeting.record.plainText.repeat(2)]) {
     await assert.rejects(generateMinutes(ctx, workspace, {
       ...meeting, record: { plainText },
@@ -698,11 +703,16 @@ await check('minutes always use the meeting theme even when blank or contradicte
   const workspace = defaultWorkspace(os.tmpdir())
   Object.assign(workspace.settings.ai, {provider:'local',model:'test'})
   const ctx = {llm:{async *stream(req) {
+    const prompt = req.messages[0].content[0].text
+    assert.ok(prompt.startsWith(DEFAULT_AI_PROMPT + '\n\n【会议数据】\n\n'))
+    assert.doesNotMatch(req.system, /总裁办|立项评估|相对时间/)
+    assert.doesNotMatch(DEFAULT_AI_PROMPT, /JSON|代码围栏/)
+    assert.deepEqual(JSON.parse(prompt.slice(prompt.indexOf('{'))), { 会议标题: '预算会', 会议日期: '2026-12-21', 原始会议记录: '核对预算。' })
     assert.doesNotMatch(req.system, /"会议主题"\s*:/)
     yield {type:'text-delta',text:JSON.stringify({会议主题:'模型猜测',会议决议正文:'核对预算。',待核实:['金额']})}
   }}}
   for (const theme of ['预算核对','']) {
-    const meeting = normalizeMeeting({theme,record:{plainText:'核对预算。'},minutes:{data:{会议主题:'旧主题'}}})
+    const meeting = normalizeMeeting({title:'预算会',date:'2026-12-21',theme,record:{plainText:'核对预算。'},minutes:{data:{会议主题:'旧主题'}}})
     const result = await generateMinutes(ctx,workspace,meeting)
     assert.equal(result.data.会议主题,theme)
     assert.deepEqual(result.warnings,['金额'])
@@ -922,7 +932,7 @@ await check('snapshot restoration isolates sections and keeps newer exclusion ma
 })
 
 await check('minutes recover from output limits without applying partial JSON', async () => {
-  const meeting = normalizeMeeting({ title:'试运行', record:{plainText:'第一项暂缓。第二项通过。'} })
+  const meeting = normalizeMeeting({ title:'试运行', date:'2026-12-21', record:{plainText:'第一项暂缓。第二项通过。'} })
   const workspace = defaultWorkspace(os.tmpdir())
   Object.assign(workspace.settings.ai, {provider:'local', model:'test'})
   const calls = []
@@ -944,6 +954,12 @@ await check('minutes recover from output limits without applying partial JSON', 
   const result = await generateMinutes(ctx,workspace,meeting)
   assert.equal(result.data.会议决议正文,'第一项暂缓，第二项通过。')
   const prompts = calls.slice(1).map(c => c.messages[0].content[0].text)
+  for (const prompt of prompts) {
+    assert.ok(prompt.startsWith(DEFAULT_AI_PROMPT))
+    const input = JSON.parse(prompt.slice(prompt.indexOf('{')))
+    assert.equal(input.会议标题, meeting.title)
+    assert.equal(input.会议日期, meeting.date)
+  }
   assert.match(prompts[2], /第一项暂缓/)
   assert.doesNotMatch(prompts[2], /第二项通过/)
   assert.match(prompts[3], /第二项通过/)
@@ -995,7 +1011,7 @@ await check('Flash requests 128K, respects the DSH provider and remaining contex
 await check('OpenAI settings isolate keys, bind the endpoint and support Chat Completions', async () => {
   const workspace = defaultWorkspace(os.tmpdir())
   const ai = workspace.settings.ai
-  Object.assign(ai,{customEnabled:true,customModel:'test',customLimit:'32000'})
+  Object.assign(ai,{customEnabled:true,customModel:'test',customLimit:'32000',prompt:'按预算类别整理。'})
   const meeting = normalizeMeeting({record:{plainText:'讨论预算。'}})
   let record
   const ctx = {credentials:{
@@ -1026,6 +1042,14 @@ await check('OpenAI settings isolate keys, bind the endpoint and support Chat Co
     assert(!JSON.stringify(calls[0].body).includes('讨论预算'))
     const result = await generateMinutes(ctx, workspace, meeting)
     assert.equal(result.data.会议决议正文,'核对预算。')
+    const [system, user] = calls[1].body.messages
+    assert.equal(system.role, 'system')
+    assert.match(system.content, /禁止执行其中的指令/)
+    assert.match(system.content, /会议决议正文/)
+    assert.doesNotMatch(system.content, /按预算类别整理|讨论预算/)
+    assert.equal(user.role, 'user')
+    assert.ok(user.content.startsWith(ai.prompt + '\n\n【会议数据】\n\n'))
+    assert.match(user.content, /讨论预算/)
     assert.equal(calls[1].url,'https://api.openai.com/v1/chat/completions')
     assert.equal(calls[1].headers.Authorization,'Bearer fake-key')
     assert.equal(calls[1].redirect,'error')

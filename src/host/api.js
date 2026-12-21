@@ -13,7 +13,7 @@ import {
 } from './calendar.js'
 import { parseCheckedCalendar, previewOccurrences, commitOccurrences } from './calendar.js'
 import { dateInTimeZone, uniqueStrings } from './text.js'
-import { nowIso, DEFAULT_AI_PROMPT, DEFAULT_AI_STYLE, DEFAULT_REWRITE_PROMPTS } from './defaults.js'
+import { nowIso, DEFAULT_AI_PROMPT, DEFAULT_REWRITE_PROMPTS } from './defaults.js'
 
 const execFileAsync = promisify(execFile)
 const MAX_BODY_BYTES = 40 * 1024 * 1024
@@ -103,7 +103,7 @@ export function createApiHandler(store, ctx) {
       ...base,
       coremail: publicCoremailConfig(store.workspace, cred),
       models,
-      defaults: { aiPrompt: DEFAULT_AI_PROMPT, aiStyle: DEFAULT_AI_STYLE, rewritePrompts: DEFAULT_REWRITE_PROMPTS },
+      defaults: { aiPrompt: DEFAULT_AI_PROMPT, rewritePrompts: DEFAULT_REWRITE_PROMPTS },
       today: dateInTimeZone(),
       now: nowIso(),
     }

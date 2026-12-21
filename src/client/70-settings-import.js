@@ -31,7 +31,7 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
       account: coremail.account || '', authType: coremail.authType, defaultRangeDays: String(coremail.defaultRangeDays || 30), secret: '',
     },
     publication: settings.defaultPublication,
-    ai: { ...ai, apiKey: '', terminology: (ai.terminology || []).join('\n'), departmentNames: (ai.departmentNames || []).join('\n') },
+    ai: { ...ai, apiKey: '' },
     data: { exportDir: settings.exportDir || '' },
   }
   const draft = drafts[section] || saved[section]
@@ -89,13 +89,12 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
     return run('save', async () => {
       if (section === 'ai' && Object.keys(defaults?.rewritePrompts || {}).some(k => !draft.rewritePrompts?.[k]?.trim()))
         throw new Error('会议决议编辑提示词不能为空，请填写内容或恢复默认。')
-      const lines = text => text.split('\n').map(x => x.trim()).filter(Boolean)
       const { apiKey, ...preferences } = draft
       const custom = section === 'ai' && draft.customEnabled
       if (custom && !draft.customModel.trim()) throw new Error('请填写模型 ID。')
       const patch = section === 'publication' ? { defaultPublication: draft } : section === 'data' ?
         { exportDir: draft.exportDir.trim() } :
-        { ai: { ...preferences, terminology: lines(draft.terminology), departmentNames: lines(draft.departmentNames) } }
+        { ai: preferences }
       await updateWorkspace(ws => ({ ...ws, settings: { ...ws.settings, ...patch } }), custom ? apiKey : undefined)
       discard()
       return '已保存修改'
@@ -235,17 +234,10 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
           return '密钥已删除'
         }), true), 'ghost', 'clearKey'),
         !draft.customEnabled && !!models?.failures?.length && h(Notice, { tone: 'warn' }, models.failures.map(f => (f.name || f.id) + ' · ' + f.message).join('\n'))),
-      group('写作规范', null, null,
-        field('style', '行文风格', '描述纪要的语气和行文要求', { rows: 3 }),
-        grid(field('terminology', '专业术语与产品名称', '每行一个，生成时保留原名', { rows: 3 }),
-          field('departmentNames', '部门名称', '每行一个，使用正式名称', { rows: 3 })),
-        Lbl({ className: 'mw-pref-line' }, Inp({ type: 'checkbox', checked: draft.useHistoricalStyle,
-          onChange: e => edit({ useHistoricalStyle: e.target.checked }) }), '授权使用历史纪要片段作为写作风格参考'),
-        draft.useHistoricalStyle && field('styleReference', '历史纪要片段', '仅参考格式与表达，不引入历史会议事实', { rows: 4 })),
       h('details', { className: 'mw-pref-advanced' }, h('summary', null, '生成会议纪要提示词'),
-        group('纪要整理规则', '输出格式和字段校验由工作台处理。',
+        group('纪要整理规则', '提示词将与会议标题、会议日期和过滤后的原始记录一起发送。系统自动指定输出格式。',
           button('恢复默认提示词', reset, '', '', !defaults?.aiPrompt || draft.prompt === defaults.aiPrompt),
-          h('textarea', { className: 'mw-textarea', 'aria-label': '系统提示词', rows: 12, value: draft.prompt, onChange: e => edit({ prompt: e.target.value }) }))),
+          h('textarea', { className: 'mw-textarea', 'aria-label': '生成会议纪要提示词', rows: 12, value: draft.prompt, onChange: e => edit({ prompt: e.target.value }) }))),
       h('details', { className: 'mw-pref-advanced' }, h('summary', null, '会议决议编辑提示词'),
         group('全文与选区润色', '全文和选区共用以下规则。每次只使用通用规则和当前模式的提示词。工作台自动附加返回格式。', null,
           ruleEditor('common', '通用规则', 5),
