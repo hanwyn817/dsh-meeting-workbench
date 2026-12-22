@@ -303,7 +303,30 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
   const width = usePanelWidth(shell)
   const narrow = width < 900
   const [sourceChoice, setSourceChoice] = useState(null)
-  const sourceOpen = sourceChoice ?? !narrow
+  const [focused, setFocused] = useState(false)
+  const [focusSource, setFocusSource] = useState(false)
+  const [sourceWidth, setSourceWidth] = useState(360)
+  const sourceOpen = focused ? focusSource : sourceChoice ?? !narrow
+  const setSourceOpen = focused ? setFocusSource : setSourceChoice
+  const drawer = focused ? width < 600 : narrow
+  const split = focused && sourceOpen && !drawer
+  const maxWidth = Math.max(220, width - 360)
+  const paneWidth = Math.min(sourceWidth, maxWidth)
+  function resizeSource(value) {
+    setSourceWidth(Math.max(220, Math.min(value, maxWidth)))
+  }
+  useEffect(() => {
+    if (!focused) return
+    function exitOnEscape(event) {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+      if (event.target.closest?.('[role="dialog"]')) return
+      if (drawer && sourceOpen) setFocusSource(false)
+      else setFocused(false)
+    }
+    document.addEventListener('keydown', exitOnEscape)
+    return () => document.removeEventListener('keydown', exitOnEscape)
+  }, [focused, drawer, sourceOpen])
+
   const [section, setSection] = useState('base')
   const focusNext = useRef(null)
   useEffect(() => { setSourceChoice(null) }, [narrow])
@@ -413,7 +436,7 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
   }
   const actionSummary = `${(meeting.actionItems || []).length} 条行动事项`
   return D({ ref: shell, className: 'mw-minutes', onKeyDown: e => {
-    if (e.key === 'Escape' && narrow && sourceOpen) setSourceChoice(false)
+    if (!focused && e.key === 'Escape' && drawer && sourceOpen) setSourceChoice(false)
   } }, [
     D({ key: 'head', className: 'mw-minutes-bar' },
       Btn({ type: 'button', className: 'mw-toolbtn', 'aria-pressed': sourceOpen,
@@ -443,11 +466,12 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
     data && meeting.minutes.sourceStamp && meeting.minutes.sourceStamp!==sourceStamp(meeting) ?
       h(Notice,{key:'changed',tone:'warn'},'会议资料有变化。请核对原文、参会名单和行动事项，按需同步基本信息或重新生成。') : null,
     D({ key: 'grid', className: 'mw-minutes-layout' }, [
-      sourceOpen && narrow && Btn({ key: 'mask', className: 'mw-drawer-mask', 'aria-label': '关闭原始记录', onClick: () => setSourceChoice(false) }),
-      sourceOpen && D({ key: 'left', className: 'mw-source mw-scroll' }, [
+      sourceOpen && drawer && Btn({ key: 'mask', className: 'mw-drawer-mask', 'aria-label': '关闭原始记录', onClick: () => setSourceOpen(false) }),
+      sourceOpen && D({ key: 'left', className: 'mw-source mw-scroll' + (split ? ' mw-source-split' : ''),
+        style: split ? { width: paneWidth } : undefined }, [
         D({ key: 'h', className: 'mw-row mw-source-title' }, h('strong', null, '原始会议记录'), Span({ className: 'mw-grow' }),
           h(Button, { size: 'sm', tone: 'ghost', onClick: () => onSwitchTab('record') }, h(Icon, { name: 'edit' }), '编辑'),
-          h(IconButton, { icon: 'close', title: '收起原始记录', onClick: () => setSourceChoice(false) })),
+          h(IconButton, { icon: 'close', title: '收起原始记录', onClick: () => setSourceOpen(false) })),
         D({ key: 'meta', className: 'mw-xs mw-muted', style: { marginBottom: 8 } }, `${meeting.record.plainText ? meeting.record.plainText.length : 0} 字 · ${(meeting.annotations || []).length} 条标注 · ${actionSummary}`),
         h(RecordSourcePreview, { key: 't', record: meeting.record }),
         D({ key: 'ann', className: 'mw-section' }, [
@@ -460,6 +484,25 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
         ]),
         D({ key: 'priv', className: 'mw-xs mw-muted', style: { marginTop: 12, lineHeight: 1.7, paddingTop: 8, borderTop: '1px solid var(--dsw-alias-border-l1)' } }, '生成纪要时会排除「不相关」的原文。若这类标注无法唯一定位，请在会议记录中核对。'),
       ]),
+      split && D({
+        key: 'divider', className: 'mw-resizer mw-source-divider', role: 'separator', tabIndex: 0,
+        'aria-label': '调整原始记录宽度', 'aria-orientation': 'vertical',
+        'aria-valuemin': 220, 'aria-valuemax': maxWidth, 'aria-valuenow': paneWidth,
+        onPointerDown: e => {
+          if (e.button !== 0) return
+          e.preventDefault()
+          e.currentTarget.setPointerCapture(e.pointerId)
+        },
+        onPointerMove: e => {
+          if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+          resizeSource(e.clientX - shell.current.getBoundingClientRect().left - 4)
+        },
+        onKeyDown: e => {
+          if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return
+          e.preventDefault()
+          resizeSource(paneWidth + (e.key === 'ArrowLeft' ? -20 : 20))
+        },
+      }),
       D({ key: 'right', className: 'mw-draft' },
         data && D({ className: 'mw-sections', role: 'navigation', 'aria-label': '纪要章节' },
           ...[['base', '基本信息'], ['res', '会议决议'], ['pub', '发布信息'], ['act', '行动事项']].map(([id, label]) =>
@@ -484,6 +527,7 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
         ]),
         D({ key: 'res', 'data-section': 'res', tabIndex: -1 }, [
           h(ResolutionEditor, {key:meeting.id, body:resolutionBody(data), notify,
+            focused, setFocused, sourceOpen, toggleSource: () => setFocusSource(open => !open),
             onChange:value=>setField('会议决议正文',value),
             onRewrite:part=>setRewrite({...part,meetingId:meeting.id})}),
         ]),

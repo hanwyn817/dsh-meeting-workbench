@@ -87,28 +87,16 @@ function selectedResolution(root, range) {
   return {before,text,after}
 }
 
-function ResolutionEditor({body, onChange, onRewrite, notify}) {
+function ResolutionEditor({body, onChange, onRewrite, notify, focused, setFocused, sourceOpen, toggleSource}) {
   const editor = useRef(null)
   const previous = useRef(null)
   const [active, setActive] = useState({})
-  const [focused, setFocused] = useState(false)
   const savedScroll = useRef(null)
 
   function toggleFocus() {
     if (!focused) savedScroll.current = editor.current.closest('.mw-draft-scroll').scrollTop
     setFocused(!focused)
   }
-
-  useEffect(() => {
-    if (!focused) return
-    function exitOnEscape(event) {
-      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
-      if (event.target.closest?.('[role="dialog"]')) return
-      setFocused(false)
-    }
-    document.addEventListener('keydown', exitOnEscape)
-    return () => document.removeEventListener('keydown', exitOnEscape)
-  }, [focused])
 
   useLayoutEffect(() => {
     if (savedScroll.current === null) return
@@ -234,11 +222,10 @@ function ResolutionEditor({body, onChange, onRewrite, notify}) {
     D({ className: 'mw-body-heading mw-row' },
       h('strong', null, '会议决议'),
       Span({ className: 'mw-xs mw-muted mw-grow' }, count + ' 字'),
-      Btn({
-        type: 'button', className: 'mw-toolbtn', 'aria-expanded': focused,
-        title: focused ? '退出专注编辑（Esc）' : '放大会议决议编辑框',
-        onMouseDown: event => event.preventDefault(), onClick: toggleFocus,
-      }, h(Icon, {name: focused ? 'shrink' : 'expand'}), focused ? '退出专注编辑' : '专注编辑')),
+      focused && Btn({
+        type: 'button', className: 'mw-toolbtn', 'aria-pressed': sourceOpen,
+        onMouseDown: event => event.preventDefault(), onClick: toggleSource,
+      }, h(Icon, {name: 'panel'}), '原始记录')),
     D({ className: 'mw-body-tools', role: 'group', 'aria-label': '会议决议编辑工具' },
       D({ className: 'mw-body-group' },
         ...['正文', '一级标题', '二级标题', '三级标题'].map((label, index) => {
@@ -253,9 +240,15 @@ function ResolutionEditor({body, onChange, onRewrite, notify}) {
         Span({className:'mw-toolsep'}),
         tool('撤销', h(Icon, {name:'undo'}), () => format('undo')),
         tool('重做', h(Icon, {name:'redo'}), () => format('redo'))),
-      D({ className: 'mw-body-group mw-body-ai' },
-        h(Icon, {name:'sparkles', size:16}), 'AI',
-        polish(true), polish(false))),
+      D({ className: 'mw-body-group mw-body-actions' },
+        Btn({
+          type: 'button', className: 'mw-toolbtn', 'aria-expanded': focused,
+          title: focused ? '退出专注编辑（Esc）' : '放大会议决议编辑框',
+          onMouseDown: event => event.preventDefault(), onClick: toggleFocus,
+        }, h(Icon, {name: focused ? 'shrink' : 'expand'}), focused ? '退出专注编辑' : '专注编辑'),
+        D({ className: 'mw-body-group mw-body-ai' },
+          h(Icon, {name:'sparkles', size:16}), 'AI',
+          polish(true), polish(false)))),
     D({className:'mw-body-paper'},
       !count && !body && Span({className:'mw-body-placeholder', 'aria-hidden':true}, '在这里输入或粘贴会议决议…'),
       D({
