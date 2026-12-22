@@ -90,7 +90,7 @@ function buildRecordPreview(editor, preview, marks) {
   return missing
 }
 
-function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate, notify, tools, footer }) {
+function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate, notify, tools, footer, zoom }) {
   const [previewId, setPreviewId] = useState(null)
   const previewing = previewId !== null && previewId === meeting.id
   const previewRef = useRef(null)
@@ -164,6 +164,8 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
     // Keep the browser selection when the editor is active.
   }, [meeting.id, meeting.record.html, meeting.record.plainText, editorRef])
 
+  useEditorCaret(meeting.id + '.record.caret', editorRef)
+  useReadingPosition(meeting.id + '.record', editorRef, !previewing)
   useLayoutEffect(() => {
     if (!previewing) return
     const preview = previewRef.current
@@ -287,7 +289,7 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
     }
     else { const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range) }
     const rect = range.getBoundingClientRect()
-    el.scrollTop += rect.top - el.getBoundingClientRect().top - el.clientHeight / 2
+    el.scrollTop += (rect.top - el.getBoundingClientRect().top) / (zoom / 100) - el.clientHeight / 2
   }
   function doReplace() {
     const el = editorRef.current
@@ -364,14 +366,14 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
       h(IconButton, { icon: 'close', title: '关闭查找', onClick: closeSearch })),
     h('div', {
       key: 'editor', ref: editorRef, className: 'mw-editor', contentEditable: true, suppressContentEditableWarning: true,
-      hidden: previewing,
+      hidden: previewing, style: { zoom: zoom / 100 },
       role: 'textbox', 'aria-multiline': 'true', 'aria-label': '原始会议记录',
       'data-placeholder': '开始记录…选中文字可标记行动、跟进、重点或不相关。',
       onInput: emit, onPaste, onKeyDown,
     }),
     previewing && D({ key: 'preview', ref: previewRef, className: 'mw-editor', tabIndex: 0,
       role: 'textbox', 'aria-readonly': true, 'aria-label': '筛选后的会议记录',
-      'data-placeholder': '没有可复制的内容', style: { userSelect: 'text' },
+      'data-placeholder': '没有可复制的内容', style: { userSelect: 'text', zoom: zoom / 100 },
       onKeyDown: e => {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
           e.preventDefault()
@@ -398,7 +400,8 @@ function RecordWorkspace({ onCheckpoint, meeting, workspace, showAnnotations, up
   const sideOpen = sideChoice ?? width >= 980
   const [rightWidth, setRightWidth] = useState(() => { try { return Number(localStorage.getItem('mw.rightWidth')) || 360 } catch { return 360 } })
   const [drag, setDrag] = useState(null)
-  const [focusMode, setFocusMode] = useState(false)
+  const [focusMode, setFocusMode] = useViewSetting(meeting.id + '.record.focus', false)
+  const [zoom, setZoom] = useViewSetting('zoom.record', 100)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [previewVersion, setPreviewVersion] = useState(null)
   useEffect(() => { try { localStorage.setItem('mw.rightWidth', String(rightWidth)) } catch {} }, [rightWidth])
@@ -499,9 +502,10 @@ function RecordWorkspace({ onCheckpoint, meeting, workspace, showAnnotations, up
   const footer = D({ className: 'mw-editor-footer' },
     Span(null, charCount + ' 字'), Span({ className: 'mw-shortcuts' }, 'Alt / ⌥ + 1 行动 · 2 跟进 · 3 重点'),
     Span({ className: 'mw-grow' }),
+    h(ViewZoom, { label: '会议记录', value: zoom, onChange: setZoom }),
     h(Button, { size: 'sm', tone: 'ghost', onClick: () => onSwitchTab('minutes') }, '整理纪要', h(Icon, { name: 'chevronRight' })))
   const center = D({ key: 'center', className: 'mw-center' },
-    h(RichEditor, { meeting, updateMeeting, editorRef, annotations: meeting.annotations, onAnnotate: annotate, notify, tools, footer }))
+    h(RichEditor, { meeting, updateMeeting, editorRef, annotations: meeting.annotations, onAnnotate: annotate, notify, tools, footer, zoom }))
   const panelWidth = narrow ? Math.min(width, 380) : Math.max(260, Math.min(rightWidth, width - 500))
   const side = sideOpen && !focusMode ? [
     narrow ? Btn({ key: 'mask', className: 'mw-drawer-mask', 'aria-label': '关闭事项面板', onClick: () => setSideOpen(false) }) :

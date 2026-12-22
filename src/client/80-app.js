@@ -68,6 +68,7 @@ function readSavedNavigation() {
 
 function saveNavigation(view) {
   try {
+    if (view.page === 'meeting') writeViewSetting(view.id + '.tab', view.tab)
     const safe = { ...view }
     delete safe.initialIcs
     delete safe.nonce
@@ -360,7 +361,9 @@ function MeetingWorkbenchApp() {
       dirtyRef.current = false
       saveBlockedRef.current = false
       setSaveState('saved'); setLastSavedAt(meeting.updatedAt)
-      const defaultTab = tab || (meeting.minutes?.data ? 'minutes' : (meeting.record?.plainText ? 'record' : (meeting.status === 'recording' || meeting.status === 'to-organize' ? 'record' : 'info')))
+      const last = readViewSetting(id + '.tab', null)
+      const restored = ['info', 'record', 'minutes', 'actions', 'followups'].includes(last) && last
+      const defaultTab = tab || restored || options.fallbackTab || (meeting.minutes?.data ? 'minutes' : (meeting.record?.plainText ? 'record' : (meeting.status === 'recording' || meeting.status === 'to-organize' ? 'record' : 'info')))
       setView({ page: 'meeting', id, tab: defaultTab, fromCalendar: calendarOrigin() })
       drafts.current = recoverySession(meeting)
       setRecovery(drafts.current.find())

@@ -1,51 +1,3 @@
-const RECORD_PREVIEW_TAGS = new Set([
-  'div', 'p', 'br', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote',
-  'ol', 'ul', 'li', 'span', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'mark',
-])
-
-function recordPreviewContent(html) {
-  if (!html) return null
-  const template = document.createElement('template')
-  template.innerHTML = html
-  let hasText = false
-
-  function renderNode(node, key) {
-    if (node.nodeType === 3) {
-      if (node.textContent.trim()) hasText = true
-      return node.textContent
-    }
-    if (node.nodeType !== 1 || node.namespaceURI !== 'http://www.w3.org/1999/xhtml') return null
-    const tag = node.localName
-    if (['script', 'style', 'iframe', 'object'].includes(tag)) return null
-    if (tag === 'br') return h('br', { key })
-
-    const children = Array.from(node.childNodes, renderNode)
-    if (!RECORD_PREVIEW_TAGS.has(tag) && tag !== 'font') return h(Fragment, { key }, children)
-
-    // Copy only formatting properties. The parsed markup itself stays inert.
-    const style = {
-      color: node.style.color || (tag === 'font' ? node.getAttribute('color') || '' : ''),
-      backgroundColor: node.style.backgroundColor,
-      fontWeight: node.style.fontWeight,
-      fontStyle: node.style.fontStyle,
-      textDecorationLine: node.style.textDecorationLine,
-    }
-    const start = tag === 'ol' && /^-?\d+$/.test(node.getAttribute('start')) ? Number(node.getAttribute('start')) : undefined
-    return h(tag === 'font' ? 'span' : tag, { key, style, start }, children)
-  }
-
-  const content = Array.from(template.content.childNodes, renderNode)
-  return hasText ? content : null
-}
-
-function RecordSourcePreview({ record }) {
-  const content = useMemo(() => recordPreviewContent(record.html), [record.html])
-  if (content || record.plainText?.trim()) {
-    return h('div', { className: 'mw-source-content' }, content || record.plainText)
-  }
-  return h('div', { className: 'mw-empty-inline' }, '原始会议记录为空。可以返回“会议记录”开始记录。')
-}
-
 function formatChineseMeetingTime(meeting) {
   const date = meeting.date || ''
   if (!date) return meeting.startTime || ''
@@ -292,10 +244,12 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
   const draft = useRef(null)
   const width = usePanelWidth(shell)
   const narrow = width < 900
-  const [sourceChoice, setSourceChoice] = useState(null)
-  const [focused, setFocused] = useState(false)
-  const [focusSource, setFocusSource] = useState(false)
-  const [sourceWidth, setSourceWidth] = useState(360)
+  const [sourceChoice, setSourceChoice] = useViewSetting(meeting.id + '.sourceOpen', null)
+  const [focusChoice, setFocused] = useViewSetting(meeting.id + '.minutes.focus', false)
+  const focused = focusChoice && !!meeting.minutes.data
+  const [focusSource, setFocusSource] = useViewSetting(meeting.id + '.focusSource', false)
+  const [sourceWidth, setSourceWidth] = useViewSetting('sourceWidth', 360)
+  useReadingPosition(meeting.id + '.draft', draft, !focused)
   const sourceOpen = focused ? focusSource : sourceChoice ?? !narrow
   const setSourceOpen = focused ? setFocusSource : setSourceChoice
   const drawer = focused ? width < 600 : narrow
@@ -319,7 +273,6 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
 
   const [section, setSection] = useState('base')
   const focusNext = useRef(null)
-  useEffect(() => { setSourceChoice(null) }, [narrow])
   useLayoutEffect(() => {
     if (!focusNext.current) return
     draft.current.querySelector(focusNext.current)?.focus()
@@ -424,7 +377,6 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
     notify?.('已应用 AI 修改建议到当前纪要草稿。')
     return true
   }
-  const actionSummary = `${(meeting.actionItems || []).length} 条行动事项`
   return D({ ref: shell, className: 'mw-minutes', onKeyDown: e => {
     if (!focused && e.key === 'Escape' && drawer && sourceOpen) setSourceChoice(false)
   } }, [
@@ -455,23 +407,8 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
     ]) : null,
     D({ key: 'grid', className: 'mw-minutes-layout' }, [
       sourceOpen && drawer && Btn({ key: 'mask', className: 'mw-drawer-mask', 'aria-label': '关闭原始记录', onClick: () => setSourceOpen(false) }),
-      sourceOpen && D({ key: 'left', className: 'mw-source mw-scroll' + (split ? ' mw-source-split' : ''),
-        style: split ? { width: paneWidth } : undefined }, [
-        D({ key: 'h', className: 'mw-row mw-source-title' }, h('strong', null, '原始会议记录'), Span({ className: 'mw-grow' }),
-          h(Button, { size: 'sm', tone: 'ghost', onClick: () => onSwitchTab('record') }, h(Icon, { name: 'edit' }), '编辑'),
-          h(IconButton, { icon: 'close', title: '收起原始记录', onClick: () => setSourceOpen(false) })),
-        D({ key: 'meta', className: 'mw-xs mw-muted', style: { marginBottom: 8 } }, `${meeting.record.plainText ? meeting.record.plainText.length : 0} 字 · ${(meeting.annotations || []).length} 条标注 · ${actionSummary}`),
-        h(RecordSourcePreview, { key: 't', record: meeting.record }),
-        D({ key: 'ann', className: 'mw-section' }, [
-          D({ key: 'at', className: 'mw-section-title' }, '不相关标注'),
-          ...(meeting.annotations || []).filter(a => a.type === 'irrelevant').map(a => D({ key: a.id, className: 'mw-row', style: { alignItems: 'flex-start', marginTop: 3 } }, [
-            h(Badge, { key: 'b', tone: ANN_META[a.type]?.tone || 'gray' }, ANN_META[a.type]?.short || a.type),
-            h('span', { key: 'q', className: 'mw-small', style: { whiteSpace: 'normal' } }, clipText(a.quote, 100)),
-          ])),
-          !meeting.annotations.some(a => a.type === 'irrelevant') ? h('div', { key: 'e', className: 'mw-empty-inline' }, '当前没有「不相关」标注。') : null,
-        ]),
-        D({ key: 'priv', className: 'mw-xs mw-muted', style: { marginTop: 12, lineHeight: 1.7, paddingTop: 8, borderTop: '1px solid var(--dsw-alias-border-l1)' } }, '生成纪要时会排除「不相关」的原文。若这类标注无法唯一定位，请在会议记录中核对。'),
-      ]),
+      h(SourcePanel, { key: 'left', meeting, open: sourceOpen, paneWidth: split ? paneWidth : undefined,
+        close: () => setSourceOpen(false), edit: () => onSwitchTab('record') }),
       split && D({
         key: 'divider', className: 'mw-resizer mw-source-divider', role: 'separator', tabIndex: 0,
         'aria-label': '调整原始记录宽度', 'aria-orientation': 'vertical',
@@ -514,7 +451,7 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
           h(Field, { key: 'people', label: '参会人员', hint: '每行一个分组，按填写顺序输出。', style: { marginTop: 12 } }, h('textarea', { className: 'mw-textarea', rows: 4, value: (data.参会人员 || []).join('\n'), onChange: e => setField('参会人员', e.target.value.split(/\n/)) })),
         ]),
         D({ key: 'res', 'data-section': 'res', tabIndex: -1 }, [
-          h(ResolutionEditor, {key:meeting.id, body:resolutionBody(data), notify,
+          h(ResolutionEditor, {key:meeting.id, meetingId:meeting.id, body:resolutionBody(data), notify,
             focused, setFocused, sourceOpen, toggleSource: () => setFocusSource(open => !open),
             onChange:value=>setField('会议决议正文',value),
             onRewrite:part=>setRewrite({...part,meetingId:meeting.id})}),

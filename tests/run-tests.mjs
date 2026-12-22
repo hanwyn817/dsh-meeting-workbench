@@ -1103,4 +1103,35 @@ await check('OpenAI settings isolate keys, bind the endpoint and support Chat Co
   } finally { globalThis.fetch = original }
 })
 
+await check('source search treats punctuation literally, spans inline formatting and respects paragraphs', async () => {
+  const source = await fs.readFile(path.join(root, 'src/client/58-source.js'), 'utf8')
+  const document = {
+    createTreeWalker(nodes) {
+      const it = nodes[Symbol.iterator]()
+      return { nextNode: () => it.next().value }
+    },
+    createElement: () => ({}),
+    createDocumentFragment: () => ({ append() {} }),
+  }
+  const highlight = vm.runInNewContext(source + '\nmarkSourceMatches', { document, NodeFilter: { SHOW_TEXT: 4 } })
+  function node(data, block = 1) {
+    return { data, length: data.length, parentElement: { closest: () => block }, replaceWith() {} }
+  }
+  const hits = highlight([node('A+B a+b 预'), node('算 A+'), node('B'), node('A+'), node('B', 2)], 'a+b')
+  assert.equal(hits.length, 3)
+  assert.equal(hits[2].length, 2)
+  assert.equal(hits[2].map(mark => mark.textContent).join(''), 'A+B')
+  assert.equal(highlight([node('预'), node('算')], '预算').length, 1)
+  assert.equal(highlight([node('无匹配')], '').length, 0)
+})
+
+await check('meeting management orders by date and then time with missing values last', async () => {
+  const base = await fs.readFile(path.join(root, 'src/client/00-base.js'), 'utf8')
+  const page = await fs.readFile(path.join(root, 'src/client/40-home-calendar.js'), 'utf8')
+  const list = vm.runInNewContext(base + '\n' + page + '\nfilterMeetingList', { require: () => ({}) })
+  const date = '2026-12-22'
+  const meetings = [{}, { date }, { date, startTime: '14:00' }, { date: '2026-12-21', startTime: '17:00' }, { date, startTime: '09:00' }]
+  assert.deepEqual(list(meetings, '', 'active', '', ''), [meetings[3], meetings[4], meetings[2], meetings[1], meetings[0]])
+})
+
 console.log('Passed test groups:',passed)

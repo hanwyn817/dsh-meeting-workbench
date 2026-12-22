@@ -34,7 +34,7 @@ function HomeView({ meetings, followUps, onOpenMeeting, onGo, onNewMeeting, onCo
   function rows(list, showDate = true) {
     return list.map(m => h(MeetingInlineRow, {
       key: m.id, meeting: m, showDate,
-      onOpen: id => onOpenMeeting(id, m.status === 'upcoming' && m.date > today ? 'info' : m.hasMinutes ? 'minutes' : 'record'),
+      onOpen: id => onOpenMeeting(id, undefined, { fallbackTab: m.status === 'upcoming' && m.date > today ? 'info' : m.hasMinutes ? 'minutes' : 'record' }),
     }))
   }
   function heading(icon, title, count, action) {
@@ -237,6 +237,23 @@ function CalendarView({ meetings, selectedDay, onSelectDay, onOpenMeeting, onNew
           D({ className: 'mw-cal-empty' }, h(Icon, { name: 'calendar', size: 24 }), '当天暂无会议'))))
 }
 
+function filterMeetingList(meetings, query, status, from, to) {
+  const q = query.trim().toLowerCase()
+  return meetings.filter(m => {
+    if (status === 'trash') { if (!m.deletedAt) return false }
+    else {
+      if (m.deletedAt) return false
+      if (status === 'active') { if (m.status === 'archived') return false }
+      else if (status === 'archived') { if (m.status !== 'archived') return false }
+      else if (m.status !== status) return false
+    }
+    if (from && (!m.date || m.date < from)) return false
+    if (to && (!m.date || m.date > to)) return false
+    if (q && !`${m.title || ''}\n${m.searchText || ''}\n${m.location || ''}`.toLowerCase().includes(q)) return false
+    return true
+  }).sort(compareMeetingStart)
+}
+
 function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestore, onArchive, onNewMeeting, onGo, notify }) {
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('active')
@@ -244,22 +261,8 @@ function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestor
   const [to, setTo] = useState('')
   const hasFilters = query || from || to || status !== 'active'
   function resetFilters() { setQuery(''); setFrom(''); setTo(''); setStatus('active') }
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return meetings.filter(m => {
-      if (status === 'trash') { if (!m.deletedAt) return false }
-      else {
-        if (m.deletedAt) return false
-        if (status === 'active') { if (m.status === 'archived') return false }
-        else if (status === 'archived') { if (m.status !== 'archived') return false }
-        else if (m.status !== status) return false
-      }
-      if (from && (!m.date || m.date < from)) return false
-      if (to && (!m.date || m.date > to)) return false
-      if (q && !`${m.title || ''}\n${m.searchText || ''}\n${m.location || ''}`.toLowerCase().includes(q)) return false
-      return true
-    }).sort((a, b) => compareMeetingStart(b, a))
-  }, [meetings, query, status, from, to])
+  const filtered = useMemo(() => filterMeetingList(meetings, query, status, from, to),
+    [meetings, query, status, from, to])
 
   return D({ className: 'mw-page mw-scroll' }, [
     D({ key: 'head', className: 'mw-page-head' }, [

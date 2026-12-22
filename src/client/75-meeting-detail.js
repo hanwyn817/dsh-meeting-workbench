@@ -8,6 +8,8 @@ function SaveIndicator({ state, lastSavedAt, error }) {
 
 function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeeting, onOpenMeeting, fromCalendar, onBack, onSaveNow, onFlush, onCheckpoint, saveState, lastSavedAt, saveError, onReloadActive, recovery, onRestoreRecovery, onDiscardRecovery, onApplySaved, notify, onGo, updateWorkspace }) {
   const [showAnnotations, setShowAnnotations] = useState(false)
+  const page = useRef(null)
+  useReadingPosition(meeting.id + '.page.' + tab, page)
   const tabs = [
     { id: 'info', label: '会议信息' }, { id: 'record', label: '会议记录' },
     { id: 'actions', label: '行动事项', badge: meeting.actionItems.length },
@@ -44,14 +46,14 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
     ]) : null,
     h('div', { key: 'body', style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, [
       tab === 'record' ? h(RecordWorkspace, { onCheckpoint, key: 'record', meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab: onSetTab, notify, onFlush }) : null,
-      tab === 'info' ? h('div', { key: 'info', className: 'mw-page mw-scroll' }, [
+      tab === 'info' ? h('div', { key: 'info', ref: page, className: 'mw-page mw-scroll' }, [
         h(MeetingInfoForm, { key: 'form', meeting, updateMeeting, workspace, updateWorkspace, summaries: meetings, notify }),
       ]) : null,
-      tab === 'actions' ? h('div', { key: 'actions', className: 'mw-page mw-scroll mw-actions-page' }, [
+      tab === 'actions' ? h('div', { key: 'actions', ref: page, className: 'mw-page mw-scroll mw-actions-page' }, [
         D({ key: 'h', className: 'mw-page-head' }, [D({ key: 'l' }, [h('h1', { key: 't', className: 'mw-page-title' }, '行动事项'), h('p', { key: 's', className: 'mw-page-sub' }, '按清单顺序写入正式纪要。个人待办请在「我的跟进」中管理。')])]),
         h(ActionItemsEditor, { key: 'ed', standalone: true, meeting, updateMeeting, workspace, onLocate: undefined, notify, onFlush }),
       ]) : null,
-      tab === 'followups' ? h('div', { key: 'followups', className: 'mw-page mw-scroll' }, [
+      tab === 'followups' ? h('div', { key: 'followups', ref: page, className: 'mw-page mw-scroll' }, [
         h(MeetingFollowUpsTab, { key: 'fl', meeting, workspace, updateMeeting, notify, onGoFollowups: () => onGo('followups') }),
       ]) : null,
       tab === 'minutes' ? h(MinutesTab, {

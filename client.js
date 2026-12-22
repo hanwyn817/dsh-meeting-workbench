@@ -657,7 +657,7 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
 .mw-body-focus { display: flex; flex-direction: column; height: 100%; }
 .mw-body-focus > .mw-body-paper { flex: 1; overflow: auto; overscroll-behavior: contain; }
 .mw-body-focus .mw-body-prose[contenteditable] { min-height: 100%; font-size: 16px; }
-.mw-body-heading { margin-bottom: 12px; font-size: 15px; gap: 10px; }
+.mw-body-heading { flex-wrap: wrap; margin-bottom: 12px; font-size: 15px; gap: 10px; }
 .mw-body-tools, .mw-body-group { display: flex; align-items: center; gap: 2px; }
 .mw-body-tools {
   position: sticky; top: 0; z-index: 1; flex-wrap: wrap; gap: 6px;
@@ -710,7 +710,16 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
   content: ""; position: absolute; left: 2px; top: calc(50% - 20px);
   width: 4px; height: 40px; border-radius: 2px; background: var(--muted);
 }
-.mw-source-title { position: sticky; top: 0; background: inherit; padding: 14px 0 8px; }
+.mw-source-title { position: sticky; top: 0; z-index: 1; background: var(--dsw-alias-bg-layer-1, Canvas); padding: 8px 0; }
+.mw-source-search { gap: 2px; margin: 5px 0; }
+.mw-source-search .mw-input { flex: 1; min-width: 0; width: 0; padding: 4px 6px; }
+.mw-source-search .mw-xs { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mw-source-content .mw-match { background: #ffe28b; color: #322300; }
+.mw-source-content .mw-match.mw-current { background: #e77924; color: #181000; }
+.mw-zoom { display: inline-flex; align-items: center; flex: none; font-variant-numeric: tabular-nums; }
+.mw-detail .mw-zoom .mw-toolbtn { padding: 0 3px; min-width: 24px; font-size: 16px; }
+.mw-detail .mw-zoom .mw-toolbtn:nth-child(2) { min-width: 42px; font-size: 12px; }
+.mw-editor-footer { flex-wrap: wrap; }
 .mw-draft { container: draft / inline-size; }
 .mw-sections { margin: 12px auto 4px; width: min(410px, 96%); }
 .mw-draft-scroll { position: relative; padding: 0 max(22px, (100% - 840px) / 2) 32px; }
@@ -1537,6 +1546,106 @@ function archiveFields(m, workspace) {
 }
 
 
+/* ---- 33-reading.js ---- */
+// View preferences stay on this device. Never store meeting text or search terms here.
+function readViewSetting(key, fallback) {
+  try { return JSON.parse(localStorage.getItem('mw.view.' + key)) ?? fallback }
+  catch { return fallback }
+}
+
+function writeViewSetting(key, value) {
+  try { localStorage.setItem('mw.view.' + key, JSON.stringify(value)) } catch {}
+}
+
+// MeetingDetail is keyed by meeting ID, so settings are loaded once on each visit.
+function useViewSetting(key, fallback) {
+  const [value, setValue] = useState(() => readViewSetting(key, fallback))
+  useLayoutEffect(() => { writeViewSetting(key, value) }, [key, value])
+  return [value, setValue]
+}
+
+function ViewZoom({ label, value, onChange }) {
+  function button(text, title, next) {
+    return Btn({ type: 'button', className: 'mw-toolbtn', title, 'aria-label': label + title,
+      disabled: next < 60 || next > 200, onMouseDown: e => e.preventDefault(),
+      onClick: () => onChange(next) }, text)
+  }
+  return Span({ className: 'mw-zoom', role: 'group', 'aria-label': label + '缩放' },
+    button('−', '缩小', value - 10), button(value + '%', '恢复 100%', 100), button('+', '放大', value + 10))
+}
+
+function useReadingPosition(key, ref, enabled = true) {
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!enabled || !el) return
+    const saved = readViewSetting(key, 0)
+    // The host measures its pane after mounting, which can reflow a long document.
+    el.scrollTop = saved
+    const frame = el.scrollTop < saved - 1 ? requestAnimationFrame(() => { el.scrollTop = saved }) : 0
+    let timer, last = saved
+    function save() {
+      clearTimeout(timer)
+      writeViewSetting(key, last)
+    }
+    function schedule() {
+      clearTimeout(timer)
+      if (el.getClientRects().length) last = el.scrollTop
+      timer = setTimeout(save, 150)
+    }
+    el.addEventListener('scroll', schedule)
+    window.addEventListener('pagehide', save)
+    return () => {
+      cancelAnimationFrame(frame)
+      save()
+      el.removeEventListener('scroll', schedule)
+      window.removeEventListener('pagehide', save)
+    }
+  }, [key, ref, enabled])
+}
+
+// A DOM path distinguishes empty paragraphs and line breaks with identical text offsets.
+function useEditorCaret(key, ref) {
+  useLayoutEffect(() => {
+    const root = ref.current
+    const saved = readViewSetting(key, null)
+    if (Array.isArray(saved?.path) && saved.length === root.textContent.length) {
+      let node = root
+      for (const index of saved.path) node = node?.childNodes[index]
+      if (node && Number.isInteger(saved.offset) && saved.offset >= 0 && saved.offset <= (node.nodeType === 3 ? node.length : node.childNodes.length)) {
+        root.focus({ preventScroll: true })
+        window.getSelection().collapse(node, saved.offset)
+      }
+    }
+    let timer
+    function remember() {
+      const sel = window.getSelection()
+      let node = sel?.focusNode
+      if (!node || !root.contains(node)) return
+      const path = []
+      while (node !== root) {
+        path.unshift(Array.prototype.indexOf.call(node.parentNode.childNodes, node))
+        node = node.parentNode
+      }
+      writeViewSetting(key, { path, offset: sel.focusOffset, length: root.textContent.length })
+    }
+    function schedule() {
+      clearTimeout(timer)
+      timer = setTimeout(remember, 150)
+    }
+    document.addEventListener('selectionchange', schedule)
+    root.addEventListener('focusout', remember)
+    window.addEventListener('pagehide', remember)
+    return () => {
+      clearTimeout(timer)
+      remember()
+      document.removeEventListener('selectionchange', schedule)
+      root.removeEventListener('focusout', remember)
+      window.removeEventListener('pagehide', remember)
+    }
+  }, [key, ref])
+}
+
+
 /* ---- 35-items.js ---- */
 function actionMissing(a) {
   return ACTION_FIELD_KEYS.filter(k => !String(a[k] || '').trim()).map(k => ACTION_FIELD_LABELS[k])
@@ -1855,7 +1964,7 @@ function HomeView({ meetings, followUps, onOpenMeeting, onGo, onNewMeeting, onCo
   function rows(list, showDate = true) {
     return list.map(m => h(MeetingInlineRow, {
       key: m.id, meeting: m, showDate,
-      onOpen: id => onOpenMeeting(id, m.status === 'upcoming' && m.date > today ? 'info' : m.hasMinutes ? 'minutes' : 'record'),
+      onOpen: id => onOpenMeeting(id, undefined, { fallbackTab: m.status === 'upcoming' && m.date > today ? 'info' : m.hasMinutes ? 'minutes' : 'record' }),
     }))
   }
   function heading(icon, title, count, action) {
@@ -2058,6 +2167,23 @@ function CalendarView({ meetings, selectedDay, onSelectDay, onOpenMeeting, onNew
           D({ className: 'mw-cal-empty' }, h(Icon, { name: 'calendar', size: 24 }), '当天暂无会议'))))
 }
 
+function filterMeetingList(meetings, query, status, from, to) {
+  const q = query.trim().toLowerCase()
+  return meetings.filter(m => {
+    if (status === 'trash') { if (!m.deletedAt) return false }
+    else {
+      if (m.deletedAt) return false
+      if (status === 'active') { if (m.status === 'archived') return false }
+      else if (status === 'archived') { if (m.status !== 'archived') return false }
+      else if (m.status !== status) return false
+    }
+    if (from && (!m.date || m.date < from)) return false
+    if (to && (!m.date || m.date > to)) return false
+    if (q && !`${m.title || ''}\n${m.searchText || ''}\n${m.location || ''}`.toLowerCase().includes(q)) return false
+    return true
+  }).sort(compareMeetingStart)
+}
+
 function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestore, onArchive, onNewMeeting, onGo, notify }) {
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('active')
@@ -2065,22 +2191,8 @@ function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestor
   const [to, setTo] = useState('')
   const hasFilters = query || from || to || status !== 'active'
   function resetFilters() { setQuery(''); setFrom(''); setTo(''); setStatus('active') }
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return meetings.filter(m => {
-      if (status === 'trash') { if (!m.deletedAt) return false }
-      else {
-        if (m.deletedAt) return false
-        if (status === 'active') { if (m.status === 'archived') return false }
-        else if (status === 'archived') { if (m.status !== 'archived') return false }
-        else if (m.status !== status) return false
-      }
-      if (from && (!m.date || m.date < from)) return false
-      if (to && (!m.date || m.date > to)) return false
-      if (q && !`${m.title || ''}\n${m.searchText || ''}\n${m.location || ''}`.toLowerCase().includes(q)) return false
-      return true
-    }).sort((a, b) => compareMeetingStart(b, a))
-  }, [meetings, query, status, from, to])
+  const filtered = useMemo(() => filterMeetingList(meetings, query, status, from, to),
+    [meetings, query, status, from, to])
 
   return D({ className: 'mw-page mw-scroll' }, [
     D({ key: 'head', className: 'mw-page-head' }, [
@@ -2318,7 +2430,7 @@ function buildRecordPreview(editor, preview, marks) {
   return missing
 }
 
-function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate, notify, tools, footer }) {
+function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate, notify, tools, footer, zoom }) {
   const [previewId, setPreviewId] = useState(null)
   const previewing = previewId !== null && previewId === meeting.id
   const previewRef = useRef(null)
@@ -2392,6 +2504,8 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
     // Keep the browser selection when the editor is active.
   }, [meeting.id, meeting.record.html, meeting.record.plainText, editorRef])
 
+  useEditorCaret(meeting.id + '.record.caret', editorRef)
+  useReadingPosition(meeting.id + '.record', editorRef, !previewing)
   useLayoutEffect(() => {
     if (!previewing) return
     const preview = previewRef.current
@@ -2515,7 +2629,7 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
     }
     else { const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range) }
     const rect = range.getBoundingClientRect()
-    el.scrollTop += rect.top - el.getBoundingClientRect().top - el.clientHeight / 2
+    el.scrollTop += (rect.top - el.getBoundingClientRect().top) / (zoom / 100) - el.clientHeight / 2
   }
   function doReplace() {
     const el = editorRef.current
@@ -2592,14 +2706,14 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
       h(IconButton, { icon: 'close', title: '关闭查找', onClick: closeSearch })),
     h('div', {
       key: 'editor', ref: editorRef, className: 'mw-editor', contentEditable: true, suppressContentEditableWarning: true,
-      hidden: previewing,
+      hidden: previewing, style: { zoom: zoom / 100 },
       role: 'textbox', 'aria-multiline': 'true', 'aria-label': '原始会议记录',
       'data-placeholder': '开始记录…选中文字可标记行动、跟进、重点或不相关。',
       onInput: emit, onPaste, onKeyDown,
     }),
     previewing && D({ key: 'preview', ref: previewRef, className: 'mw-editor', tabIndex: 0,
       role: 'textbox', 'aria-readonly': true, 'aria-label': '筛选后的会议记录',
-      'data-placeholder': '没有可复制的内容', style: { userSelect: 'text' },
+      'data-placeholder': '没有可复制的内容', style: { userSelect: 'text', zoom: zoom / 100 },
       onKeyDown: e => {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
           e.preventDefault()
@@ -2626,7 +2740,8 @@ function RecordWorkspace({ onCheckpoint, meeting, workspace, showAnnotations, up
   const sideOpen = sideChoice ?? width >= 980
   const [rightWidth, setRightWidth] = useState(() => { try { return Number(localStorage.getItem('mw.rightWidth')) || 360 } catch { return 360 } })
   const [drag, setDrag] = useState(null)
-  const [focusMode, setFocusMode] = useState(false)
+  const [focusMode, setFocusMode] = useViewSetting(meeting.id + '.record.focus', false)
+  const [zoom, setZoom] = useViewSetting('zoom.record', 100)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [previewVersion, setPreviewVersion] = useState(null)
   useEffect(() => { try { localStorage.setItem('mw.rightWidth', String(rightWidth)) } catch {} }, [rightWidth])
@@ -2727,9 +2842,10 @@ function RecordWorkspace({ onCheckpoint, meeting, workspace, showAnnotations, up
   const footer = D({ className: 'mw-editor-footer' },
     Span(null, charCount + ' 字'), Span({ className: 'mw-shortcuts' }, 'Alt / ⌥ + 1 行动 · 2 跟进 · 3 重点'),
     Span({ className: 'mw-grow' }),
+    h(ViewZoom, { label: '会议记录', value: zoom, onChange: setZoom }),
     h(Button, { size: 'sm', tone: 'ghost', onClick: () => onSwitchTab('minutes') }, '整理纪要', h(Icon, { name: 'chevronRight' })))
   const center = D({ key: 'center', className: 'mw-center' },
-    h(RichEditor, { meeting, updateMeeting, editorRef, annotations: meeting.annotations, onAnnotate: annotate, notify, tools, footer }))
+    h(RichEditor, { meeting, updateMeeting, editorRef, annotations: meeting.annotations, onAnnotate: annotate, notify, tools, footer, zoom }))
   const panelWidth = narrow ? Math.min(width, 380) : Math.max(260, Math.min(rightWidth, width - 500))
   const side = sideOpen && !focusMode ? [
     narrow ? Btn({ key: 'mask', className: 'mw-drawer-mask', 'aria-label': '关闭事项面板', onClick: () => setSideOpen(false) }) :
@@ -2794,6 +2910,170 @@ function RecordWorkspace({ onCheckpoint, meeting, workspace, showAnnotations, up
     D({ key: 'body', className: 'mw-record-body', style: { gridTemplateColumns: gridCols } }, [center, ...side]),
     historyModal,
   ])
+}
+
+
+/* ---- 58-source.js ---- */
+const RECORD_PREVIEW_TAGS = new Set([
+  'div', 'p', 'br', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote',
+  'ol', 'ul', 'li', 'span', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'mark',
+])
+
+function recordPreviewContent(html) {
+  if (!html) return null
+  const template = document.createElement('template')
+  template.innerHTML = html
+  let hasText = false
+
+  function renderNode(node, key) {
+    if (node.nodeType === 3) {
+      if (node.textContent.trim()) hasText = true
+      return node.textContent
+    }
+    if (node.nodeType !== 1 || node.namespaceURI !== 'http://www.w3.org/1999/xhtml') return null
+    const tag = node.localName
+    if (['script', 'style', 'iframe', 'object'].includes(tag)) return null
+    if (tag === 'br') return h('br', { key })
+
+    const children = Array.from(node.childNodes, renderNode)
+    if (!RECORD_PREVIEW_TAGS.has(tag) && tag !== 'font') return h(Fragment, { key }, children)
+
+    // Copy only formatting properties. The parsed markup itself stays inert.
+    const style = {
+      color: node.style.color || (tag === 'font' ? node.getAttribute('color') || '' : ''),
+      backgroundColor: node.style.backgroundColor,
+      fontWeight: node.style.fontWeight,
+      fontStyle: node.style.fontStyle,
+      textDecorationLine: node.style.textDecorationLine,
+    }
+    const start = tag === 'ol' && /^-?\d+$/.test(node.getAttribute('start')) ? Number(node.getAttribute('start')) : undefined
+    return h(tag === 'font' ? 'span' : tag, { key, style, start }, children)
+  }
+
+  const content = Array.from(template.content.childNodes, renderNode)
+  return hasText ? content : null
+}
+
+// Work on a disposable copy of the sanitized preview. A hit can span inline styles.
+function markSourceMatches(root, query) {
+  if (!query) return []
+  const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')
+  const hits = []
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  const nodes = []
+  let text = '', previousBlock
+  for (let node; (node = walker.nextNode());) {
+    const block = node.parentElement.closest('p,div,li,blockquote,h1,h2,h3,h4,h5,h6')
+    if (previousBlock !== block || node.previousSibling?.nodeName === 'BR') text += '\n'
+    previousBlock = block
+    nodes.push({ node, start: text.length })
+    text += node.data
+  }
+  // Record offsets before changing the DOM, then split each affected node just once.
+  let index = 0
+  for (const match of text.matchAll(pattern)) {
+    const end = match.index + match[0].length
+    const parts = []
+    while (index < nodes.length && nodes[index].start < end) {
+      const entry = nodes[index]
+      const left = Math.max(0, match.index - entry.start)
+      const right = Math.min(entry.node.length, end - entry.start)
+      if (right > left) {
+        const mark = document.createElement('mark')
+        mark.className = 'mw-match'
+        mark.textContent = entry.node.data.slice(left, right)
+        parts.push(mark)
+        entry.output ??= document.createDocumentFragment()
+        entry.output.append(entry.node.data.slice(entry.offset || 0, left), mark)
+        entry.offset = right
+      }
+      if (right < entry.node.length) break
+      index++
+    }
+    if (parts.length) hits.push(parts)
+  }
+  for (const { node, output, offset } of nodes) {
+    if (output) node.replaceWith(output, node.data.slice(offset))
+  }
+  return hits
+}
+
+function SourcePanel({ meeting, open, paneWidth, close, edit }) {
+  const { id, record, annotations } = meeting
+  const [zoom, setZoom] = useViewSetting('zoom.source', 100)
+  const [filtered, setFiltered] = useViewSetting(id + '.filtered', false)
+  const [query, setQuery] = useState('')
+  const [current, setCurrent] = useState(0)
+  const [total, setTotal] = useState(0)
+  const [missing, setMissing] = useState(0)
+  const original = useRef(null)
+  const content = useRef(null)
+  const panel = useRef(null)
+  const hits = useRef([])
+  const preview = useMemo(() => recordPreviewContent(record.html), [record.html])
+  const irrelevant = annotations.filter(a => a.type === 'irrelevant')
+  const marks = JSON.stringify(irrelevant.map(({ quote, start, orphaned }) => ({ quote, start, orphaned })))
+  const clean = useRef(null)
+  const keyword = query.trim()
+  useLayoutEffect(() => {
+    clean.current = document.createElement('div')
+    setMissing(buildRecordPreview(original.current, clean.current, filtered ? JSON.parse(marks) : []))
+  }, [filtered, marks, record.html, record.plainText])
+  useLayoutEffect(() => {
+    const el = content.current
+    const copy = clean.current.cloneNode(true)
+    hits.current = markSourceMatches(copy, keyword)
+    if (!copy.textContent.trim()) copy.textContent = filtered ? '没有可显示的内容' : '原始会议记录为空'
+    el.replaceChildren(...copy.childNodes)
+    setTotal(hits.current.length)
+    setCurrent(0)
+  }, [keyword, filtered, marks, record.html, record.plainText])
+  useReadingPosition(id + '.source.' + filtered, panel, open)
+  useLayoutEffect(() => {
+    const parts = hits.current[current]
+    if (!parts) return
+    for (const mark of parts) mark.classList.add('mw-current')
+    centerMatch(parts[0])
+    return () => parts.forEach(mark => mark.classList.remove('mw-current'))
+  }, [current, total, keyword, filtered, marks, record.html, record.plainText])
+  function centerMatch(mark) {
+    const box = panel.current
+    const top = box.firstElementChild.getBoundingClientRect().bottom
+    box.scrollTop += mark.getBoundingClientRect().top - (top + box.getBoundingClientRect().bottom) / 2
+  }
+  function jump(step) {
+    if (total === 1) centerMatch(hits.current[0][0])
+    else if (total) setCurrent(i => (i + total + step) % total)
+  }
+  return D({ ref: panel, className: 'mw-source mw-scroll' + (paneWidth ? ' mw-source-split' : ''),
+    style: { width: paneWidth, display: open ? undefined : 'none' } },
+    D({ className: 'mw-source-title' },
+      D({ className: 'mw-row' }, h('strong', { className: 'mw-grow' }, '原始记录'),
+        h(IconButton, { icon: 'edit', title: '编辑原始记录', onClick: edit }),
+        h(IconButton, { icon: 'close', title: '收起原始记录', onClick: close })),
+      D({ className: 'mw-row mw-source-search' },
+        Inp({ type: 'search', className: 'mw-input', placeholder: '搜索原文', 'aria-label': '搜索原文',
+          value: query, onChange: e => setQuery(e.target.value), onKeyDown: e => {
+            if (e.nativeEvent.isComposing) return
+            if (e.key === 'Enter') { e.preventDefault(); jump(e.shiftKey ? -1 : 1) }
+            if (e.key === 'Escape' && query) { e.preventDefault(); e.stopPropagation(); setQuery('') }
+          } }),
+        keyword && Span({ className: 'mw-xs', role: 'status' }, total ? (current + 1) + '/' + total : '0/0'),
+        h(IconButton, { icon: 'chevronUp', title: '上一处', disabled: !total, onClick: () => jump(-1) }),
+        h(IconButton, { icon: 'chevronDown', title: '下一处', disabled: !total, onClick: () => jump(1) })),
+      D({ className: 'mw-row mw-row-wrap' },
+        Btn({ type: 'button', className: 'mw-toolbtn', 'aria-pressed': filtered,
+          title: filtered ? '显示全部内容' : '隐藏不相关内容', onClick: () => setFiltered(v => !v) },
+          h(Icon, { name: filtered ? 'eye' : 'eyeOff' }), filtered ? '显示全部' : '隐藏不相关'),
+        Span({ className: 'mw-grow' }), h(ViewZoom, { label: '原始记录', value: zoom, onChange: setZoom })),
+      missing > 0 && Span({ className: 'mw-xs' }, missing + ' 处不相关标注无法定位')),
+    D({ className: 'mw-xs mw-muted' }, (record.plainText || '').length + ' 字 · ' + annotations.length + ' 条标注 · ' + meeting.actionItems.length + ' 条行动事项'),
+    D({ ref: original, hidden: true }, preview || record.plainText),
+    D({ ref: content, className: 'mw-source-content', style: { zoom: zoom / 100 } }),
+    !filtered && irrelevant.length > 0 && D({ className: 'mw-section' },
+      D({ className: 'mw-section-title' }, '不相关标注'),
+      ...irrelevant.map(a => D({ key: a.id, className: 'mw-small' }, clipText(a.quote, 100))),
+      D({ className: 'mw-xs mw-muted' }, '生成纪要时会排除「不相关」的原文。若这类标注无法唯一定位，请在会议记录中核对。')))
 }
 
 
@@ -2887,8 +3167,10 @@ function selectedResolution(root, range) {
   return {before,text,after}
 }
 
-function ResolutionEditor({body, onChange, onRewrite, notify, focused, setFocused, sourceOpen, toggleSource}) {
+function ResolutionEditor({meetingId, body, onChange, onRewrite, notify, focused, setFocused, sourceOpen, toggleSource}) {
   const editor = useRef(null)
+  const paperRef = useRef(null)
+  const [zoom, setZoom] = useViewSetting('zoom.resolution', 100)
   const previous = useRef(null)
   const [active, setActive] = useState({})
   const savedScroll = useRef(null)
@@ -2955,6 +3237,8 @@ function ResolutionEditor({body, onChange, onRewrite, notify, focused, setFocuse
     if (previous.current !== body) renderResolutionEditor(editor.current, body)
     previous.current = body
   }, [body])
+  useEditorCaret(meetingId + '.resolution.caret', editor)
+  useReadingPosition(meetingId + '.resolution', paperRef, focused)
   function sync() {
     const value = readResolutionEditor(editor.current)
     if (previous.current === value) return
@@ -3022,6 +3306,7 @@ function ResolutionEditor({body, onChange, onRewrite, notify, focused, setFocuse
     D({ className: 'mw-body-heading mw-row' },
       h('strong', null, '会议决议'),
       Span({ className: 'mw-xs mw-muted mw-grow' }, count + ' 字'),
+      h(ViewZoom, { label: '会议决议', value: zoom, onChange: setZoom }),
       focused && Btn({
         type: 'button', className: 'mw-toolbtn', 'aria-pressed': sourceOpen,
         onMouseDown: event => event.preventDefault(), onClick: toggleSource,
@@ -3049,10 +3334,10 @@ function ResolutionEditor({body, onChange, onRewrite, notify, focused, setFocuse
         D({ className: 'mw-body-group mw-body-ai' },
           h(Icon, {name:'sparkles', size:16}), 'AI',
           polish(true), polish(false)))),
-    D({className:'mw-body-paper'},
-      !count && !body && Span({className:'mw-body-placeholder', 'aria-hidden':true}, '在这里输入或粘贴会议决议…'),
+    D({ref:paperRef, className:'mw-body-paper'},
+      !count && !body && Span({className:'mw-body-placeholder', style:{zoom:zoom / 100}, 'aria-hidden':true}, '在这里输入或粘贴会议决议…'),
       D({
-        ref: editor, className: 'mw-body-prose', role: 'textbox',
+        ref: editor, className: 'mw-body-prose', style: { zoom: zoom / 100 }, role: 'textbox',
         'aria-label': '会议决议正文', 'aria-multiline': true,
         contentEditable: true, suppressContentEditableWarning: true, onInput: sync,
         onDrop: event => event.preventDefault(),
@@ -3065,54 +3350,6 @@ function ResolutionEditor({body, onChange, onRewrite, notify, focused, setFocuse
 
 
 /* ---- 60-minutes.js ---- */
-const RECORD_PREVIEW_TAGS = new Set([
-  'div', 'p', 'br', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote',
-  'ol', 'ul', 'li', 'span', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'mark',
-])
-
-function recordPreviewContent(html) {
-  if (!html) return null
-  const template = document.createElement('template')
-  template.innerHTML = html
-  let hasText = false
-
-  function renderNode(node, key) {
-    if (node.nodeType === 3) {
-      if (node.textContent.trim()) hasText = true
-      return node.textContent
-    }
-    if (node.nodeType !== 1 || node.namespaceURI !== 'http://www.w3.org/1999/xhtml') return null
-    const tag = node.localName
-    if (['script', 'style', 'iframe', 'object'].includes(tag)) return null
-    if (tag === 'br') return h('br', { key })
-
-    const children = Array.from(node.childNodes, renderNode)
-    if (!RECORD_PREVIEW_TAGS.has(tag) && tag !== 'font') return h(Fragment, { key }, children)
-
-    // Copy only formatting properties. The parsed markup itself stays inert.
-    const style = {
-      color: node.style.color || (tag === 'font' ? node.getAttribute('color') || '' : ''),
-      backgroundColor: node.style.backgroundColor,
-      fontWeight: node.style.fontWeight,
-      fontStyle: node.style.fontStyle,
-      textDecorationLine: node.style.textDecorationLine,
-    }
-    const start = tag === 'ol' && /^-?\d+$/.test(node.getAttribute('start')) ? Number(node.getAttribute('start')) : undefined
-    return h(tag === 'font' ? 'span' : tag, { key, style, start }, children)
-  }
-
-  const content = Array.from(template.content.childNodes, renderNode)
-  return hasText ? content : null
-}
-
-function RecordSourcePreview({ record }) {
-  const content = useMemo(() => recordPreviewContent(record.html), [record.html])
-  if (content || record.plainText?.trim()) {
-    return h('div', { className: 'mw-source-content' }, content || record.plainText)
-  }
-  return h('div', { className: 'mw-empty-inline' }, '原始会议记录为空。可以返回“会议记录”开始记录。')
-}
-
 function formatChineseMeetingTime(meeting) {
   const date = meeting.date || ''
   if (!date) return meeting.startTime || ''
@@ -3359,10 +3596,12 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
   const draft = useRef(null)
   const width = usePanelWidth(shell)
   const narrow = width < 900
-  const [sourceChoice, setSourceChoice] = useState(null)
-  const [focused, setFocused] = useState(false)
-  const [focusSource, setFocusSource] = useState(false)
-  const [sourceWidth, setSourceWidth] = useState(360)
+  const [sourceChoice, setSourceChoice] = useViewSetting(meeting.id + '.sourceOpen', null)
+  const [focusChoice, setFocused] = useViewSetting(meeting.id + '.minutes.focus', false)
+  const focused = focusChoice && !!meeting.minutes.data
+  const [focusSource, setFocusSource] = useViewSetting(meeting.id + '.focusSource', false)
+  const [sourceWidth, setSourceWidth] = useViewSetting('sourceWidth', 360)
+  useReadingPosition(meeting.id + '.draft', draft, !focused)
   const sourceOpen = focused ? focusSource : sourceChoice ?? !narrow
   const setSourceOpen = focused ? setFocusSource : setSourceChoice
   const drawer = focused ? width < 600 : narrow
@@ -3386,7 +3625,6 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
 
   const [section, setSection] = useState('base')
   const focusNext = useRef(null)
-  useEffect(() => { setSourceChoice(null) }, [narrow])
   useLayoutEffect(() => {
     if (!focusNext.current) return
     draft.current.querySelector(focusNext.current)?.focus()
@@ -3491,7 +3729,6 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
     notify?.('已应用 AI 修改建议到当前纪要草稿。')
     return true
   }
-  const actionSummary = `${(meeting.actionItems || []).length} 条行动事项`
   return D({ ref: shell, className: 'mw-minutes', onKeyDown: e => {
     if (!focused && e.key === 'Escape' && drawer && sourceOpen) setSourceChoice(false)
   } }, [
@@ -3522,23 +3759,8 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
     ]) : null,
     D({ key: 'grid', className: 'mw-minutes-layout' }, [
       sourceOpen && drawer && Btn({ key: 'mask', className: 'mw-drawer-mask', 'aria-label': '关闭原始记录', onClick: () => setSourceOpen(false) }),
-      sourceOpen && D({ key: 'left', className: 'mw-source mw-scroll' + (split ? ' mw-source-split' : ''),
-        style: split ? { width: paneWidth } : undefined }, [
-        D({ key: 'h', className: 'mw-row mw-source-title' }, h('strong', null, '原始会议记录'), Span({ className: 'mw-grow' }),
-          h(Button, { size: 'sm', tone: 'ghost', onClick: () => onSwitchTab('record') }, h(Icon, { name: 'edit' }), '编辑'),
-          h(IconButton, { icon: 'close', title: '收起原始记录', onClick: () => setSourceOpen(false) })),
-        D({ key: 'meta', className: 'mw-xs mw-muted', style: { marginBottom: 8 } }, `${meeting.record.plainText ? meeting.record.plainText.length : 0} 字 · ${(meeting.annotations || []).length} 条标注 · ${actionSummary}`),
-        h(RecordSourcePreview, { key: 't', record: meeting.record }),
-        D({ key: 'ann', className: 'mw-section' }, [
-          D({ key: 'at', className: 'mw-section-title' }, '不相关标注'),
-          ...(meeting.annotations || []).filter(a => a.type === 'irrelevant').map(a => D({ key: a.id, className: 'mw-row', style: { alignItems: 'flex-start', marginTop: 3 } }, [
-            h(Badge, { key: 'b', tone: ANN_META[a.type]?.tone || 'gray' }, ANN_META[a.type]?.short || a.type),
-            h('span', { key: 'q', className: 'mw-small', style: { whiteSpace: 'normal' } }, clipText(a.quote, 100)),
-          ])),
-          !meeting.annotations.some(a => a.type === 'irrelevant') ? h('div', { key: 'e', className: 'mw-empty-inline' }, '当前没有「不相关」标注。') : null,
-        ]),
-        D({ key: 'priv', className: 'mw-xs mw-muted', style: { marginTop: 12, lineHeight: 1.7, paddingTop: 8, borderTop: '1px solid var(--dsw-alias-border-l1)' } }, '生成纪要时会排除「不相关」的原文。若这类标注无法唯一定位，请在会议记录中核对。'),
-      ]),
+      h(SourcePanel, { key: 'left', meeting, open: sourceOpen, paneWidth: split ? paneWidth : undefined,
+        close: () => setSourceOpen(false), edit: () => onSwitchTab('record') }),
       split && D({
         key: 'divider', className: 'mw-resizer mw-source-divider', role: 'separator', tabIndex: 0,
         'aria-label': '调整原始记录宽度', 'aria-orientation': 'vertical',
@@ -3581,7 +3803,7 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
           h(Field, { key: 'people', label: '参会人员', hint: '每行一个分组，按填写顺序输出。', style: { marginTop: 12 } }, h('textarea', { className: 'mw-textarea', rows: 4, value: (data.参会人员 || []).join('\n'), onChange: e => setField('参会人员', e.target.value.split(/\n/)) })),
         ]),
         D({ key: 'res', 'data-section': 'res', tabIndex: -1 }, [
-          h(ResolutionEditor, {key:meeting.id, body:resolutionBody(data), notify,
+          h(ResolutionEditor, {key:meeting.id, meetingId:meeting.id, body:resolutionBody(data), notify,
             focused, setFocused, sourceOpen, toggleSource: () => setFocusSource(open => !open),
             onChange:value=>setField('会议决议正文',value),
             onRewrite:part=>setRewrite({...part,meetingId:meeting.id})}),
@@ -4299,6 +4521,8 @@ function SaveIndicator({ state, lastSavedAt, error }) {
 
 function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeeting, onOpenMeeting, fromCalendar, onBack, onSaveNow, onFlush, onCheckpoint, saveState, lastSavedAt, saveError, onReloadActive, recovery, onRestoreRecovery, onDiscardRecovery, onApplySaved, notify, onGo, updateWorkspace }) {
   const [showAnnotations, setShowAnnotations] = useState(false)
+  const page = useRef(null)
+  useReadingPosition(meeting.id + '.page.' + tab, page)
   const tabs = [
     { id: 'info', label: '会议信息' }, { id: 'record', label: '会议记录' },
     { id: 'actions', label: '行动事项', badge: meeting.actionItems.length },
@@ -4335,14 +4559,14 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
     ]) : null,
     h('div', { key: 'body', style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, [
       tab === 'record' ? h(RecordWorkspace, { onCheckpoint, key: 'record', meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab: onSetTab, notify, onFlush }) : null,
-      tab === 'info' ? h('div', { key: 'info', className: 'mw-page mw-scroll' }, [
+      tab === 'info' ? h('div', { key: 'info', ref: page, className: 'mw-page mw-scroll' }, [
         h(MeetingInfoForm, { key: 'form', meeting, updateMeeting, workspace, updateWorkspace, summaries: meetings, notify }),
       ]) : null,
-      tab === 'actions' ? h('div', { key: 'actions', className: 'mw-page mw-scroll mw-actions-page' }, [
+      tab === 'actions' ? h('div', { key: 'actions', ref: page, className: 'mw-page mw-scroll mw-actions-page' }, [
         D({ key: 'h', className: 'mw-page-head' }, [D({ key: 'l' }, [h('h1', { key: 't', className: 'mw-page-title' }, '行动事项'), h('p', { key: 's', className: 'mw-page-sub' }, '按清单顺序写入正式纪要。个人待办请在「我的跟进」中管理。')])]),
         h(ActionItemsEditor, { key: 'ed', standalone: true, meeting, updateMeeting, workspace, onLocate: undefined, notify, onFlush }),
       ]) : null,
-      tab === 'followups' ? h('div', { key: 'followups', className: 'mw-page mw-scroll' }, [
+      tab === 'followups' ? h('div', { key: 'followups', ref: page, className: 'mw-page mw-scroll' }, [
         h(MeetingFollowUpsTab, { key: 'fl', meeting, workspace, updateMeeting, notify, onGoFollowups: () => onGo('followups') }),
       ]) : null,
       tab === 'minutes' ? h(MinutesTab, {
@@ -4427,6 +4651,7 @@ function readSavedNavigation() {
 
 function saveNavigation(view) {
   try {
+    if (view.page === 'meeting') writeViewSetting(view.id + '.tab', view.tab)
     const safe = { ...view }
     delete safe.initialIcs
     delete safe.nonce
@@ -4719,7 +4944,9 @@ function MeetingWorkbenchApp() {
       dirtyRef.current = false
       saveBlockedRef.current = false
       setSaveState('saved'); setLastSavedAt(meeting.updatedAt)
-      const defaultTab = tab || (meeting.minutes?.data ? 'minutes' : (meeting.record?.plainText ? 'record' : (meeting.status === 'recording' || meeting.status === 'to-organize' ? 'record' : 'info')))
+      const last = readViewSetting(id + '.tab', null)
+      const restored = ['info', 'record', 'minutes', 'actions', 'followups'].includes(last) && last
+      const defaultTab = tab || restored || options.fallbackTab || (meeting.minutes?.data ? 'minutes' : (meeting.record?.plainText ? 'record' : (meeting.status === 'recording' || meeting.status === 'to-organize' ? 'record' : 'info')))
       setView({ page: 'meeting', id, tab: defaultTab, fromCalendar: calendarOrigin() })
       drafts.current = recoverySession(meeting)
       setRecovery(drafts.current.find())

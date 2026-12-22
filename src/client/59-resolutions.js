@@ -87,8 +87,10 @@ function selectedResolution(root, range) {
   return {before,text,after}
 }
 
-function ResolutionEditor({body, onChange, onRewrite, notify, focused, setFocused, sourceOpen, toggleSource}) {
+function ResolutionEditor({meetingId, body, onChange, onRewrite, notify, focused, setFocused, sourceOpen, toggleSource}) {
   const editor = useRef(null)
+  const paperRef = useRef(null)
+  const [zoom, setZoom] = useViewSetting('zoom.resolution', 100)
   const previous = useRef(null)
   const [active, setActive] = useState({})
   const savedScroll = useRef(null)
@@ -155,6 +157,8 @@ function ResolutionEditor({body, onChange, onRewrite, notify, focused, setFocuse
     if (previous.current !== body) renderResolutionEditor(editor.current, body)
     previous.current = body
   }, [body])
+  useEditorCaret(meetingId + '.resolution.caret', editor)
+  useReadingPosition(meetingId + '.resolution', paperRef, focused)
   function sync() {
     const value = readResolutionEditor(editor.current)
     if (previous.current === value) return
@@ -222,6 +226,7 @@ function ResolutionEditor({body, onChange, onRewrite, notify, focused, setFocuse
     D({ className: 'mw-body-heading mw-row' },
       h('strong', null, '会议决议'),
       Span({ className: 'mw-xs mw-muted mw-grow' }, count + ' 字'),
+      h(ViewZoom, { label: '会议决议', value: zoom, onChange: setZoom }),
       focused && Btn({
         type: 'button', className: 'mw-toolbtn', 'aria-pressed': sourceOpen,
         onMouseDown: event => event.preventDefault(), onClick: toggleSource,
@@ -249,10 +254,10 @@ function ResolutionEditor({body, onChange, onRewrite, notify, focused, setFocuse
         D({ className: 'mw-body-group mw-body-ai' },
           h(Icon, {name:'sparkles', size:16}), 'AI',
           polish(true), polish(false)))),
-    D({className:'mw-body-paper'},
-      !count && !body && Span({className:'mw-body-placeholder', 'aria-hidden':true}, '在这里输入或粘贴会议决议…'),
+    D({ref:paperRef, className:'mw-body-paper'},
+      !count && !body && Span({className:'mw-body-placeholder', style:{zoom:zoom / 100}, 'aria-hidden':true}, '在这里输入或粘贴会议决议…'),
       D({
-        ref: editor, className: 'mw-body-prose', role: 'textbox',
+        ref: editor, className: 'mw-body-prose', style: { zoom: zoom / 100 }, role: 'textbox',
         'aria-label': '会议决议正文', 'aria-multiline': true,
         contentEditable: true, suppressContentEditableWarning: true, onInput: sync,
         onDrop: event => event.preventDefault(),
