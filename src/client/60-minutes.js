@@ -244,11 +244,11 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
   const draft = useRef(null)
   const width = usePanelWidth(shell)
   const narrow = width < 900
-  const [sourceChoice, setSourceChoice] = useViewSetting(meeting.id + '.sourceOpen', null)
-  const [focusChoice, setFocused] = useViewSetting(meeting.id + '.minutes.focus', false)
+  const [sourceChoice, setSourceChoice] = useViewSetting('sourceOpen', null)
+  const [focusChoice, setFocused] = useViewSetting('minutes.focus', false)
   const focused = focusChoice && !!meeting.minutes.data
-  const [focusSource, setFocusSource] = useViewSetting(meeting.id + '.focusSource', false)
-  const [sourceWidth, setSourceWidth] = useViewSetting(meeting.id + '.sourceWidth', () => readViewSetting('sourceWidth', 360))
+  const [focusSource, setFocusSource] = useViewSetting('focusSource', false)
+  const [sourceWidth, setSourceWidth] = useViewSetting('sourceWidth', 360)
   useReadingPosition(meeting.id + '.draft', draft, !focused)
   useFieldPosition(meeting.id + '.minutes.field', draft)
   const sourceOpen = focused ? focusSource : sourceChoice ?? !narrow

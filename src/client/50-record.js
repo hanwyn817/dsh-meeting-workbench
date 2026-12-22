@@ -395,23 +395,22 @@ function RecordWorkspace({ onCheckpoint, meeting, workspace, showAnnotations, up
   const shell = useRef(null)
   const width = usePanelWidth(shell)
   const narrow = width < 800
-  const layout = meeting.id + '.record.'
-  const [sideTab, setSideTab] = useViewSetting(layout + 'tab', 'actions')
-  const [sideChoice, setSideChoice] = useViewSetting(layout + 'side', null)
+  const [sideTab, setSideTab] = useViewSetting('record.tab', 'actions')
+  const [sideChoice, setSideChoice] = useViewSetting('record.side', null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const sideOpen = narrow ? drawerOpen : (sideChoice ?? width >= 980)
   const setSideOpen = narrow ? setDrawerOpen : setSideChoice
-  const [rightWidth, setRightWidth] = useViewSetting(layout + 'width', () => {
+  const [rightWidth, setRightWidth] = useViewSetting('record.width', () => {
     try { return Number(localStorage.getItem('mw.rightWidth')) || 360 } catch { return 360 }
   })
   const sideScroll = useRef(null)
   const [drag, setDrag] = useState(null)
-  const [focusMode, setFocusMode] = useViewSetting(meeting.id + '.record.focus', false)
+  const [focusMode, setFocusMode] = useViewSetting('record.focus', false)
   const [zoom, setZoom] = useViewSetting('zoom.record', 100)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [previewVersion, setPreviewVersion] = useState(null)
-  useReadingPosition(layout + 'scroll.' + sideTab, sideScroll, sideOpen && !focusMode)
-  useFieldPosition(layout + 'field', shell, width > 0)
+  useReadingPosition(meeting.id + '.record.scroll.' + sideTab, sideScroll, sideOpen && !focusMode)
+  useFieldPosition(meeting.id + '.record.field', shell, width > 0)
   useLayoutEffect(() => {
     if (!showAnnotations) return
     setFocusMode(false)

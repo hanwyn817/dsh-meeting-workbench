@@ -85,7 +85,7 @@ function markSourceMatches(root, query) {
 function SourcePanel({ meeting, open, paneWidth, close, edit }) {
   const { id, record, annotations } = meeting
   const [zoom, setZoom] = useViewSetting('zoom.source', 100)
-  const [filtered, setFiltered] = useViewSetting(id + '.filtered', false)
+  const [filtered, setFiltered] = useViewSetting('source.filtered', false)
   const [query, setQuery] = useState('')
   const [current, setCurrent] = useState(0)
   const [total, setTotal] = useState(0)

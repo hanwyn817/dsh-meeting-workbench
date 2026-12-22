@@ -2848,23 +2848,22 @@ function RecordWorkspace({ onCheckpoint, meeting, workspace, showAnnotations, up
   const shell = useRef(null)
   const width = usePanelWidth(shell)
   const narrow = width < 800
-  const layout = meeting.id + '.record.'
-  const [sideTab, setSideTab] = useViewSetting(layout + 'tab', 'actions')
-  const [sideChoice, setSideChoice] = useViewSetting(layout + 'side', null)
+  const [sideTab, setSideTab] = useViewSetting('record.tab', 'actions')
+  const [sideChoice, setSideChoice] = useViewSetting('record.side', null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const sideOpen = narrow ? drawerOpen : (sideChoice ?? width >= 980)
   const setSideOpen = narrow ? setDrawerOpen : setSideChoice
-  const [rightWidth, setRightWidth] = useViewSetting(layout + 'width', () => {
+  const [rightWidth, setRightWidth] = useViewSetting('record.width', () => {
     try { return Number(localStorage.getItem('mw.rightWidth')) || 360 } catch { return 360 }
   })
   const sideScroll = useRef(null)
   const [drag, setDrag] = useState(null)
-  const [focusMode, setFocusMode] = useViewSetting(meeting.id + '.record.focus', false)
+  const [focusMode, setFocusMode] = useViewSetting('record.focus', false)
   const [zoom, setZoom] = useViewSetting('zoom.record', 100)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [previewVersion, setPreviewVersion] = useState(null)
-  useReadingPosition(layout + 'scroll.' + sideTab, sideScroll, sideOpen && !focusMode)
-  useFieldPosition(layout + 'field', shell, width > 0)
+  useReadingPosition(meeting.id + '.record.scroll.' + sideTab, sideScroll, sideOpen && !focusMode)
+  useFieldPosition(meeting.id + '.record.field', shell, width > 0)
   useLayoutEffect(() => {
     if (!showAnnotations) return
     setFocusMode(false)
@@ -3127,7 +3126,7 @@ function markSourceMatches(root, query) {
 function SourcePanel({ meeting, open, paneWidth, close, edit }) {
   const { id, record, annotations } = meeting
   const [zoom, setZoom] = useViewSetting('zoom.source', 100)
-  const [filtered, setFiltered] = useViewSetting(id + '.filtered', false)
+  const [filtered, setFiltered] = useViewSetting('source.filtered', false)
   const [query, setQuery] = useState('')
   const [current, setCurrent] = useState(0)
   const [total, setTotal] = useState(0)
@@ -3722,11 +3721,11 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
   const draft = useRef(null)
   const width = usePanelWidth(shell)
   const narrow = width < 900
-  const [sourceChoice, setSourceChoice] = useViewSetting(meeting.id + '.sourceOpen', null)
-  const [focusChoice, setFocused] = useViewSetting(meeting.id + '.minutes.focus', false)
+  const [sourceChoice, setSourceChoice] = useViewSetting('sourceOpen', null)
+  const [focusChoice, setFocused] = useViewSetting('minutes.focus', false)
   const focused = focusChoice && !!meeting.minutes.data
-  const [focusSource, setFocusSource] = useViewSetting(meeting.id + '.focusSource', false)
-  const [sourceWidth, setSourceWidth] = useViewSetting(meeting.id + '.sourceWidth', () => readViewSetting('sourceWidth', 360))
+  const [focusSource, setFocusSource] = useViewSetting('focusSource', false)
+  const [sourceWidth, setSourceWidth] = useViewSetting('sourceWidth', 360)
   useReadingPosition(meeting.id + '.draft', draft, !focused)
   useFieldPosition(meeting.id + '.minutes.field', draft)
   const sourceOpen = focused ? focusSource : sourceChoice ?? !narrow
