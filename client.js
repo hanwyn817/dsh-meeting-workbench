@@ -1138,7 +1138,7 @@ body[data-ds-dark-theme] .mw-settings { color-scheme: dark; }
 
 
 /* ---- 19a-create-styles.js ---- */
-const MW_STYLE = MW_SETTINGS_STYLE + `
+const MW_CREATE_STYLE = MW_SETTINGS_STYLE + `
 .mw-create-modal {
   --create-border: var(--dsw-alias-border-l2);
   --create-radius: var(--dsw-radius-md, 8px);
@@ -1175,8 +1175,62 @@ body[data-ds-dark-theme] .mw-create-modal { color-scheme: dark; }
 `
 
 
+/* ---- 19b-knowledge-styles.js ---- */
+const MW_STYLE = MW_CREATE_STYLE + `
+.mw-kb {
+  --kb-line: var(--dsw-alias-border-l1, #dedede);
+  --kb-surface: var(--dsw-alias-bg-layer-1, Canvas);
+  display: flex; flex-direction: column; min-height: 0; flex: 1;
+  background: var(--dsw-alias-bg-base); padding: 18px 24px; gap: 14px; overflow: auto;
+}
+.mw-kb-head .mw-page-title { margin-right: 4px; }
+.mw-kb-search { flex: 1 1 300px; position: relative; }
+.mw-kb-search svg { position: absolute; top: 9px; left: 11px; color: var(--dsw-alias-label-secondary); }
+.mw-kb-search input { padding: 7px 10px 7px 35px; min-height: 34px; }
+.mw-kb-filters :is(select,input[type=date]) { width: auto; min-height: 33px; }
+.mw-kb-grid { display: flex; flex: 1; min-height: 230px; overflow: hidden; border: 1px solid var(--kb-line); border-radius: 10px; }
+.mw-kb-list, .mw-kb-reader { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.mw-kb-list { flex: none; width: var(--kb-width, clamp(260px, 31%, 400px)); border-right: 1px solid var(--kb-line); }
+.mw-kb-grid > .mw-source-divider { --muted: var(--dsw-alias-label-tertiary, #a2a8b1); }
+.mw-root:has(.mw-kb-full) > .mw-topbar,
+.mw-kb-full :is(.mw-kb-head, .mw-kb-filters, .mw-kb-list, .mw-resizer) { display: none; }
+.mw-kb.mw-kb-full { padding: 0; }
+.mw-kb-full .mw-kb-grid { border: 0; border-radius: 0; }
+.mw-kb-full .mw-kb-paper article { max-width: 960px; }
+.mw-kb-reader { flex: 1; background: var(--kb-surface); }
+.mw-kb-tools { padding: 7px 14px; border-bottom: 1px solid var(--kb-line); min-height: 44px; flex: none; display: flex; align-items: center; }
+.mw-kb-grid .mw-empty { margin: auto; border: none; }
+.mw-kb-row { display: block; width: 100%; border: none; text-align: left; padding: 13px 16px; background: transparent;
+  border-bottom: 1px solid var(--kb-line); overflow-wrap: anywhere; }
+.mw-kb-row:hover { background: var(--dsw-alias-bg-layer-2); }
+.mw-kb-row[aria-current=true] { box-shadow: inset 3px 0 var(--mw-accent); background: color-mix(in srgb, var(--mw-accent) 9%, transparent); }
+.mw-kb-row strong { display: block; margin: 4px 0; font-size: 14px; }
+.mw-kb-row .mw-small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.mw-kb mark { background: #ffe298; color: #392807; border-radius: 2px; }
+.mw-kb mark.mw-kb-hit { background: #ff983e; color: #1f1001; }
+.mw-kb-paper { flex: 1; padding: 24px clamp(16px, 4%, 52px) 60px; overflow-wrap: anywhere; }
+.mw-kb-paper article { max-width: 780px; margin: auto; }
+.mw-kb-paper h2 { font-size: 19px; margin: 0 0 5px; }
+.mw-kb-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.95; margin: 18px 0; }
+.mw-kb-form { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; }
+.mw-kb-preview { max-height: 46vh; margin-top: 10px; }
+.mw-kb-import-row { display: grid; grid-template-columns: minmax(0,1fr) minmax(80px, 24%) 100px;
+  gap: 10px; padding: 9px 4px; align-items: start; border-top: 1px solid var(--kb-line); overflow-wrap: anywhere; }
+.mw-kb-import-row summary { cursor: pointer; line-height: 2; }
+.mw-kb-import-row .mw-kb-text { margin: 8px 0; font-size: 13px; }
+@container workbench (width < 720px) {
+  .mw-kb { padding: 10px; gap: 8px; }
+  .mw-kb-list { width: 100%; border: none; }
+  .mw-kb-grid:has(.mw-empty) .mw-kb-list { display: none; }
+  .mw-kb-import-row { grid-template-columns: 1fr 96px; }
+  .mw-kb-import-row details { grid-column: 1/-1; }
+}
+`
+
+
 /* ---- 20-ui.js ---- */
 const ICON_PATHS = {
+  book: ['M12 6c-3-2-6-2-10-1v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1v14'],
   pin: ['M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z', 'M15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z'],
   undo: ['M9 5 4 10l5 5M4 10h10a6 6 0 0 1 6 6v2'],
   redo: ['m15 5 5 5-5 5M20 10H10a6 6 0 0 0-6 6v2'],
@@ -3743,6 +3797,7 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
         h(IconButton, { icon: 'clock', title: '历史版本与对比', onClick: () => setHistoryOpen(true) }),
         Span({ className: 'mw-toolsep' }),
         h(Button, { size: 'sm', tone: 'ghost', onClick: () => setPreviewOpen(true) }, h(Icon, { name: 'eye' }), '预览'),
+        h(CollectMinutes, { meeting, onFlush, notify }),
         h(Button, { size: 'sm', tone: 'primary', onClick: () => setExportOpen(true), disabled: !!busy },
           h(Icon, { name: 'download' }), '导出 Word'))),
     busy === 'ai' ? h(Notice, { key: 'busy', style: { marginBottom: 8 } }, [h('span', { key: 's', className: 'mw-spinner', style: { marginRight: 6 } }), 'AI 正在整理纪要与核查结构；原始会议记录、已有草稿备份和所有个人事项不受影响。']) : null,
@@ -3902,6 +3957,380 @@ function FollowupsView({ followUps, onOpenMeeting, onPatch }) {
           onOpen: () => onOpenMeeting(item.meetingId, 'followups'),
           onChange: patch => onPatch(item.id, item.meetingId, patch),
         }))) : h(EmptyState, { title: '暂无跟进事项' }, '在会议记录中选中文字并标记为「跟进」即可添加。')))
+}
+
+
+/* ---- 66-knowledge-dialogs.js ---- */
+function KnowledgeEdit({ record, revision, onClose, onDone }) {
+  const [form, setForm] = useState(record || { title: '', date: localDateStr(), body: '' })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const title = useRef(null)
+  const changed = ['title','date','body'].some(k => form[k] !== (record?.[k] ?? (k === 'date' ? localDateStr() : '')))
+  function close() {
+    if (!changed || window.confirm('放弃未保存的纪要修改？')) onClose()
+  }
+  async function save() {
+    setBusy(true)
+    try { onDone(await mwApi('knowledge.save', { record: form, id: record?.id, revision })) }
+    catch (e) { setError(errorMessage(e)); setBusy(false) }
+  }
+  function field(key, label, props) {
+    return h(Field, { label }, h(key === 'body' ? 'textarea' : 'input', {
+      className: key === 'body' ? 'mw-textarea' : 'mw-input', ...props,
+      value: form[key], onChange: e => setForm({ ...form, [key]: e.target.value }),
+    }))
+  }
+  return h(Modal, { title: record ? '编辑历史纪要' : '新增历史纪要', width: 780, initialFocus: title,
+    onClose: busy ? null : close, footer: h(Fragment, null,
+      h(Button, { disabled: busy, onClick: close }, '取消'),
+      h(Button, { busy, tone: 'primary', onClick: save, disabled: !form.title.trim() || !form.date || !form.body.trim() }, '保存纪要')) },
+    D({ className: 'mw-kb-form' },
+      field('title', '会议名称', { ref: title }), field('date', '会议日期', { type: 'date' }),
+      field('body', '纪要正文', { rows: 14 }), error && h(Notice, { tone: 'error' }, error)))
+}
+
+const KB_KINDS = { new: '可新增', duplicate: '完全重复', conflict: '同名同日', similar: '正文相同', invalid: '异常' }
+
+function KnowledgeImport({ records, onClose, onDone }) {
+  const [batch, setBatch] = useState(null)
+  const [choices, setChoices] = useState([])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [filter, setFilter] = useState('')
+  async function preview(files) {
+    if (!files.length) return
+    setBusy(true); setError(''); setBatch(null); setChoices([]); setFilter('')
+    try {
+      const rows = [], labels = [], issues = []
+      for (const file of files) {
+        let data
+        try { data = JSON.parse((await file.text()).replace(/^\uFEFF/, '')) }
+        catch { issues.push(file.name + ' 无法读取，请检查 JSON 格式。'); continue }
+        if (!Array.isArray(data) || !data.length) { issues.push(file.name + ' 需要包含非空的纪要数组。'); continue }
+        data.forEach((entry, i) => {
+          const row = {}
+          for (const k of ['title','date','body']) if (typeof entry?.[k] === 'string') row[k] = entry[k]
+          rows.push(row)
+          labels.push(file.name + ' · 第 ' + (i + 1) + ' 条')
+        })
+      }
+      setError(issues.join(' '))
+      if (!rows.length) return
+      const result = await mwApi('knowledge.preview', { rows })
+      setBatch({ ...result, rows, labels })
+      setChoices(result.plan.map(item => item.kind === 'new' ? 'add' : 'skip'))
+    } catch (e) { setError(errorMessage(e)) }
+    finally { setBusy(false) }
+  }
+  async function commit() {
+    setBusy(true)
+    try {
+      onDone(await mwApi('knowledge.import', { rows: batch.rows, actions: choices, revision: batch.revision }))
+    } catch (e) { setError(errorMessage(e)); setBusy(false) }
+  }
+  const count = choices.filter(v => v !== 'skip').length
+  const updates = choices.filter(v => v === 'update').length
+  return h(Modal, { title: '导入历史会议纪要', width: 900, onClose: busy ? null : onClose,
+    footer: h(Fragment, null,
+      Span({ className: 'mw-grow mw-muted' }, batch && ('新增 ' + (count - updates) + ' · 更新 ' + updates + ' · 跳过 ' + (choices.length - count))),
+      h(Button, { onClick: onClose, disabled: busy }, '取消'),
+      h(Button, { onClick: commit, tone: 'primary', busy, disabled: !count }, '导入 ' + count + ' 份')) },
+    D({ className: 'mw-kb-form' },
+      h(Field, { label: '选择一个或多个 JSON 文件', hint: '每个文件为数组，每条纪要需包含 title（会议名称）、date（日期）和 body（正文）。' },
+        Inp({ type: 'file', multiple: true, accept: '.json,application/json', disabled: busy,
+          onChange: e => { preview(Array.from(e.target.files)); e.target.value = '' } })),
+      error && h(Notice, { tone: 'error' }, error),
+      batch && D(null,
+        D({ className: 'mw-row mw-row-wrap' },
+          ...Object.entries({ '': '全部', ...KB_KINDS }).map(([kind, label]) =>
+            Btn({ type: 'button', key: kind, className: 'mw-toolbtn' + (filter === kind ? ' mw-on' : ''),
+              onClick: () => setFilter(kind) }, label + ' ' + batch.plan.filter(x => !kind || x.kind === kind).length)),
+          Span({ className: 'mw-grow' }),
+          h(Button, { size: 'sm', onClick: () => setChoices(batch.plan.map(() => 'skip')) }, '全部跳过'),
+          h(Button, { size: 'sm', onClick: () => setChoices(batch.plan.map(x => x.kind === 'new' ? 'add' : 'skip')) }, '仅选新增')),
+        D({ className: 'mw-kb-preview mw-scroll' }, ...batch.plan.map((item, i) => {
+          if (filter && filter !== item.kind) return null
+          const row = batch.rows[i]
+          const old = item.target && records.find(r => r.id === item.target)
+          return D({ className: 'mw-kb-import-row', key: i },
+            h('details', null,
+              h('summary', { title: batch.labels[i] }, (row.date || '日期缺失') + '　' + (row.title || '未命名')),
+              D({ className: 'mw-xs mw-muted' }, batch.labels[i]),
+              old && h('strong', null, '库中正文'), old && D({ className: 'mw-kb-text' }, old.body),
+              h('strong', null, '待导入正文'), D({ className: 'mw-kb-text' }, row.body)),
+            Span({ className: 'mw-xs' }, KB_KINDS[item.kind], item.message && D({ className: 'mw-muted' }, item.message)),
+            Sel({ className: 'mw-select', value: choices[i], 'aria-label': '第 ' + (i + 1) + ' 条处理方式',
+              disabled: busy || ['duplicate','invalid'].includes(item.kind),
+              onChange: e => setChoices(choices.map((v, j) => i === j ? e.target.value : v)) },
+              Opt({ value: 'skip' }, '跳过'), Opt({ value: 'add' }, item.kind === 'new' ? '新增' : '另存一份'),
+              item.target && Opt({ value: 'update' }, '更新已有')))
+        })))))
+}
+
+function CollectMinutes({ meeting, onFlush, notify }) {
+  const [busy, setBusy] = useState(false)
+  async function collect() {
+    setBusy(true)
+    try {
+      const params = { id: meeting.id, expectedRevision: await onFlush() }
+      let result = await mwApi('knowledge.collect', params)
+      if (result.status === 'conflict') {
+        if (!window.confirm('知识库中已有「' + result.title + '」（' + result.date + '）。是否用当前决议更新这份纪要？原版本将保留在本机。')) return
+        result = await mwApi('knowledge.collect', { ...params, replaceId: result.id, revision: result.revision })
+      }
+      notify(result.status === 'duplicate' ? '知识库已收录相同纪要。' : '已收录到会议知识库。')
+    } catch (e) { notify(errorMessage(e), 'error') }
+    finally { setBusy(false) }
+  }
+  return h(Button, { size: 'sm', tone: 'ghost', busy, onClick: collect, title: '收录会议名称、日期和当前会议决议正文' },
+    h(Icon, { name: 'book' }), '收录到知识库')
+}
+
+
+/* ---- 67-knowledge.js ---- */
+function knowledgeResults(records, query, { from, to, mode, scope, order }) {
+  const terms = [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))]
+  const pattern = terms.length && new RegExp(terms.slice().sort((a,b) => b.length - a.length)
+    .map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi')
+  const results = []
+  for (const record of records) {
+    if ((from && record.date < from) || (to && record.date > to)) continue
+    const title = scope === 'body' ? '' : record.title
+    const body = scope === 'title' ? '' : record.body
+    const text = (title + '\n' + body).toLowerCase()
+    if (terms.length && !terms[mode === 'any' ? 'some' : 'every'](term => text.includes(term))) continue
+    const matches = value => pattern ? Array.from(value.matchAll(pattern), m => [m.index, m[0].length]) : []
+    const heading = matches(title), content = matches(body)
+    results.push({ record, heading, content, count: heading.length + content.length })
+  }
+  return results.sort((a, b) => {
+    if (order === 'score' && a.count !== b.count) return b.count - a.count
+    return a.record.date.localeCompare(b.record.date) * (order === 'asc' ? 1 : -1)
+  })
+}
+
+function knowledgeText(value, hits, current, offset = 0) {
+  if (!hits.length) return value
+  const nodes = []
+  let pos = 0
+  hits.forEach(([index, length], i) => {
+    nodes.push(value.slice(pos, index), h('mark', { key: i,
+      className: current === i + offset ? 'mw-kb-hit' : undefined }, value.slice(index, index + length)))
+    pos = index + length
+  })
+  nodes.push(value.slice(pos))
+  return nodes
+}
+
+function KnowledgeDivider() {
+  const handle = useRef(null)
+  const [preferred, setPreferred] = useState(() => readViewSetting('knowledge.width', null))
+  const [available, setAvailable] = useState(0)
+  const [dragging, setDragging] = useState(false)
+  useLayoutEffect(() => {
+    const grid = handle.current.parentElement
+    const measure = () => setAvailable(grid.clientWidth)
+    const observer = new ResizeObserver(measure)
+    observer.observe(grid)
+    measure()
+    return () => observer.disconnect()
+  }, [])
+  const min = 220
+  const max = Math.max(min, available - 368)
+  const initial = Math.max(260, Math.min(400, Math.round(available * 0.31)))
+  const clamp = value => Math.round(Math.max(min, Math.min(max, value)))
+  const width = clamp(preferred ?? initial)
+  useLayoutEffect(() => {
+    const grid = handle.current.parentElement
+    grid.style.setProperty('--kb-width', width + 'px')
+    return () => grid.style.removeProperty('--kb-width')
+  }, [width])
+  useEffect(() => {
+    if (!dragging) writeViewSetting('knowledge.width', preferred)
+  }, [preferred, dragging])
+  return D({ ref: handle, className: 'mw-resizer mw-source-divider' + (dragging ? ' mw-dragging' : ''),
+    role: 'separator', tabIndex: 0, 'aria-label': '调整纪要列表宽度', 'aria-orientation': 'vertical',
+    'aria-valuemin': min, 'aria-valuemax': max, 'aria-valuenow': width,
+    title: '拖动调整栏宽，双击恢复默认宽度',
+    onPointerDown: e => {
+      if (e.button !== 0 || !e.isPrimary) return
+      e.preventDefault()
+      e.currentTarget.setPointerCapture(e.pointerId)
+      setDragging(true)
+    },
+    onPointerMove: e => {
+      if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+      const grid = e.currentTarget.parentElement
+      setPreferred(clamp(e.clientX - grid.getBoundingClientRect().left - grid.clientLeft - e.currentTarget.offsetWidth / 2))
+    },
+    onLostPointerCapture: () => setDragging(false),
+    onDoubleClick: () => setPreferred(null),
+    onKeyDown: e => {
+      if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return
+      e.preventDefault()
+      setPreferred(clamp(width + (e.key === 'ArrowLeft' ? -20 : 20)))
+    },
+  })
+}
+
+function KnowledgeReader({ result, edit, remove, notify, back, compact, full, toggleFull }) {
+  const { record, heading, content, count } = result
+  const [zoom, setZoom] = useViewSetting('zoom.knowledge', 100)
+  const [current, setCurrent] = useState(0)
+  const scroll = useRef(null)
+  useReadingPosition('knowledge.' + record.id, scroll, !count)
+  function center() {
+    const el = scroll.current
+    const hit = el.querySelector('.mw-kb-hit')
+    if (hit) el.scrollTop += hit.getBoundingClientRect().top - el.getBoundingClientRect().top - el.clientHeight / 3
+  }
+  useLayoutEffect(center, [current, result])
+  function jump(step) {
+    if (count === 1) center()
+    else setCurrent(i => (i + count + step) % count)
+  }
+  async function copy() {
+    try { await navigator.clipboard.writeText(record.body); notify('已复制纪要正文。') }
+    catch { notify('复制失败，请选中正文后复制。', 'error') }
+  }
+  return D({ className: 'mw-kb-reader' },
+    D({ className: 'mw-kb-tools mw-row mw-row-wrap' },
+      compact && !full && h(IconButton, { icon: 'back', title: '返回纪要列表', onClick: back }),
+      h(Button, { size: 'sm', tone: 'ghost', onClick: toggleFull,
+        title: full ? '退出全屏阅读（Esc）' : '收起左栏，全屏阅读' },
+        h(Icon, { name: full ? 'shrink' : 'expand' }), full ? '退出全屏' : '全屏阅读'),
+      count > 0 && D({ className: 'mw-row' },
+        Span({ className: 'mw-xs', role: 'status' }, (current + 1) + ' / ' + count),
+        h(IconButton, { icon: 'chevronUp', title: '上一处', onClick: () => jump(-1) }),
+        h(IconButton, { icon: 'chevronDown', title: '下一处', onClick: () => jump(1) })),
+      Span({ className: 'mw-grow' }),
+      h(ViewZoom, { label: '知识库正文', value: zoom, onChange: setZoom }),
+      h(IconButton, { title: '复制正文', icon: 'copy', onClick: copy }),
+      h(IconButton, { title: '编辑纪要', icon: 'edit', onClick: edit }),
+      h(IconButton, { title: '删除纪要', icon: 'trash', onClick: remove })),
+    D({ className: 'mw-scroll mw-kb-paper', ref: scroll },
+      h('article', { style: { zoom: zoom / 100 } },
+        h('h2', null, knowledgeText(record.title, heading, current)),
+        D({ className: 'mw-muted mw-small' }, record.date + '　·　' + record.body.replace(/\s/g, '').length + ' 字'),
+        D({ className: 'mw-kb-text' }, knowledgeText(record.body, content, current, heading.length)))))
+}
+
+const KB_DEFAULTS = { from: '', to: '', mode: 'all', scope: 'both', order: 'desc' }
+
+function KnowledgeView({ notify }) {
+  const shell = useRef(null)
+  const width = usePanelWidth(shell)
+  const compact = width > 0 && width < 720
+  const [reading, setReading] = useViewSetting('knowledge.reading', false)
+  const [lib, setLib] = useState(null)
+  const [error, setError] = useState('')
+  const [dialog, setDialog] = useState(null)
+  const [selected, select] = useViewSetting('knowledge.selection', '')
+  const [query, setQuery] = useState('')
+  const [filters, setFilters] = useState(KB_DEFAULTS)
+  const [expanded, setExpanded] = useState(false)
+  const [reload, refresh] = useState(0)
+  useEffect(() => {
+    let active = true
+    setError('')
+    mwApi('knowledge.list').then(value => { if (active) setLib(value) })
+      .catch(e => { if (active) setError(errorMessage(e)) })
+    return () => { active = false }
+  }, [reload])
+  const results = useMemo(() => knowledgeResults(lib?.records || [], query, filters), [lib, query, filters])
+  const result = results.find(x => x.record.id === selected) || results[0]
+  const active = result?.record
+  const list = useRef(null)
+  const [full, setFull] = useState(false)
+  const position = useRef(null)
+  const toggleFull = useCallback(() => {
+    // Keep the same part of a long document in view when lines reflow.
+    const paper = shell.current.querySelector('.mw-kb-paper')
+    if (paper) position.current = { paper, ratio: paper.scrollTop / paper.scrollHeight }
+    setFull(value => !value)
+  }, [])
+  useLayoutEffect(() => {
+    if (!position.current) return
+    const { paper, ratio } = position.current
+    paper.scrollTop = ratio * paper.scrollHeight
+    position.current = null
+  }, [full])
+  useEffect(() => {
+    if (!full || dialog) return
+    function exit(event) {
+      if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) toggleFull()
+    }
+    document.addEventListener('keydown', exit)
+    return () => document.removeEventListener('keydown', exit)
+  }, [full, dialog, toggleFull])
+  useLayoutEffect(() => {
+    const el = list.current?.querySelector('[aria-current=true]')
+    if (el) el.scrollIntoView({ block: 'nearest' })
+  }, [active?.id, compact, reading, lib])
+  function reset() { setQuery(''); setFilters(KB_DEFAULTS) }
+  function done(value) {
+    setDialog(null); setLib(value); setError('')
+    if (value.selected) { select(value.selected); reset(); setReading(true) }
+    notify(value.count ? '已导入 ' + value.count + ' 份纪要。' : '纪要已保存。')
+  }
+  async function remove() {
+    if (!window.confirm('从知识库删除「' + active.title + '」（' + active.date + '）？此操作无法在界面中撤销，不影响原会议。')) return
+    try {
+      setLib(await mwApi('knowledge.delete', { revision: lib.revision, id: active.id }))
+      setFull(false); select(''); setReading(false); notify('已从知识库删除。')
+    } catch (e) { setError(errorMessage(e)) }
+  }
+  function control(key, label, options) {
+    const props = { 'aria-label': label, title: label, value: filters[key],
+      onChange: e => { setFilters({ ...filters, [key]: e.target.value }); setReading(false) } }
+    return options ? Sel({ ...props, className: 'mw-select' }, ...Object.entries(options).map(([value, text]) =>
+      Opt({ key: value, value }, text))) : Inp({ ...props, type: 'date', className: 'mw-input' })
+  }
+  const filtered = query.trim() || Object.keys(KB_DEFAULTS).some(k => filters[k] !== KB_DEFAULTS[k])
+  const hits = results.reduce((sum, row) => sum + row.count, 0)
+  return D({ className: full ? 'mw-kb mw-kb-full' : 'mw-kb', ref: shell },
+    D({ className: 'mw-kb-head mw-row mw-row-wrap' },
+      h('h1', { className: 'mw-page-title' }, '会议知识库'),
+      Span({ className: 'mw-muted mw-small mw-grow' }, lib && lib.records.length + ' 份纪要'),
+      h(IconButton, { icon: 'refresh', title: '刷新知识库', onClick: () => refresh(i => i + 1) }),
+      h(Button, { disabled: !lib, onClick: () => setDialog('import') }, h(Icon, { name: 'upload' }), '导入 JSON'),
+      h(Button, { disabled: !lib, tone: 'primary', onClick: () => setDialog('new') }, h(Icon, { name: 'plus' }), '新增纪要')),
+    error && h(Notice, { tone: 'error' }, error),
+    lib && D({ className: 'mw-kb-filters mw-row mw-row-wrap' },
+      D({ className: 'mw-kb-search' }, h(Icon, { name: 'search' }),
+        Inp({ type: 'search', className: 'mw-input', 'aria-label': '搜索会议知识库', placeholder: '搜索会议名称、正文，多个关键词用空格分隔',
+          value: query, onChange: e => { setQuery(e.target.value); setReading(false) } })),
+      control('order', '排序', { desc: '日期从新到旧', asc: '日期从旧到新', score: '匹配次数优先' }),
+      Btn({ type: 'button', className: 'mw-btn', 'aria-expanded': expanded, onClick: () => setExpanded(!expanded) },
+        h(Icon, { name: 'filter' }), expanded ? '收起筛选' : '筛选'),
+      filtered && h(Button, { tone: 'ghost', onClick: reset }, '清空'),
+      expanded && D({ className: 'mw-row mw-row-wrap', style: { width: '100%' } },
+        control('scope', '搜索范围', { both: '名称和正文', title: '仅名称', body: '仅正文' }),
+        control('mode', '多关键词', { all: '同时包含', any: '包含任意一个' }),
+        control('from', '开始日期'), '至', control('to', '结束日期'),
+        filters.from && filters.to && filters.from > filters.to && Span(null, '开始日期应早于或等于结束日期'))),
+    !lib && !error && h(Spinner),
+    lib && !lib.records.length && h(EmptyState, { title: '还没有历史纪要' }, '导入 JSON 文件，或从会议纪要输出页面收录正式纪要。'),
+    lib?.records.length > 0 && D({ className: 'mw-kb-grid' },
+      (!compact || !reading || !active) && D({ className: 'mw-kb-list' },
+        D({ className: 'mw-kb-tools mw-small mw-muted' }, results.length + ' 份纪要' + (query.trim() ? ' · ' + hits + ' 处匹配' : '')),
+        D({ className: 'mw-scroll', ref: list }, ...results.map(({ record, content, count, heading }) => {
+          const start = Math.max(0, (content[0]?.[0] || 0) - 22)
+          const excerpt = record.body.slice(start, start + 105)
+          const marks = content.filter(([pos]) => pos >= start && pos < start + 105).map(([pos, len]) => [pos - start, len])
+          return Btn({ type: 'button', key: record.id, className: 'mw-kb-row', 'aria-current': record === active,
+            onClick: () => { select(record.id); setReading(true) } },
+            D({ className: 'mw-row mw-xs mw-muted' }, Span({ className: 'mw-grow' }, record.date), count > 0 && Span(null, count + ' 处')),
+            h('strong', null, knowledgeText(record.title, heading)),
+            D({ className: 'mw-small mw-muted' }, start > 0 && '…', knowledgeText(excerpt, marks)))
+        }))),
+      !compact && active && h(KnowledgeDivider),
+      !active ? h(EmptyState, { title: '没有匹配的纪要', action: h(Button, { onClick: reset }, '清空搜索条件') }) :
+        (full || !compact || reading) && h(KnowledgeReader, { key: JSON.stringify([active.id, query, filters.scope, filters.mode]),
+          result, notify, compact, full, toggleFull, back: () => setReading(false), edit: () => setDialog(active), remove })),
+    dialog === 'import' ? h(KnowledgeImport, { records: lib.records, onClose: () => setDialog(null), onDone: done }) :
+      dialog && h(KnowledgeEdit, { record: dialog === 'new' ? null : dialog, revision: lib.revision, onClose: () => setDialog(null), onDone: done }))
 }
 
 
@@ -4659,7 +5088,7 @@ function saveNavigation(view) {
   } catch {}
 }
 
-const MW_PAGE_IDS = ['home', 'meetings', 'calendar', 'import', 'followups', 'settings']
+const MW_PAGE_IDS = ['home', 'meetings', 'knowledge', 'calendar', 'import', 'followups', 'settings']
 
 function MeetingWorkbenchApp() {
   const [loadingBoot, setLoadingBoot] = useState(true)
@@ -5212,6 +5641,7 @@ function MeetingWorkbenchApp() {
   const navItems = [
     { id: 'home', label: '首页', page: 'home', icon: 'home' },
     { id: 'meetings', label: '会议管理', page: 'meetings', icon: 'list' },
+    { id: 'knowledge', label: '会议知识库', page: 'knowledge', icon: 'book' },
     { id: 'calendar', label: '会议日历', page: 'calendar', icon: 'calendar' },
     { id: 'import', label: '日历导入', page: 'import', icon: 'import' },
     { id: 'followups', label: '我的跟进', page: 'followups', icon: 'followup' },
@@ -5234,6 +5664,8 @@ function MeetingWorkbenchApp() {
     })
   } else if (view.page === 'meetings') {
     content = h(MeetingsView, { key: 'meetings', meetings, onOpenMeeting: openMeeting, onDuplicate: duplicateMeeting, onDelete: deleteMeeting, onRestore: restoreMeeting, onArchive: toggleArchive, onNewMeeting: () => handleNewMeeting({}), onGo: (page, payload) => void navigate(page, payload), notify })
+  } else if (view.page === 'knowledge') {
+    content = h(KnowledgeView, { key: 'knowledge', notify })
   } else if (view.page === 'calendar') {
     content = h(CalendarView, { key: 'calendar', meetings, selectedDay: calendarDay, onSelectDay: setCalendarDay, onOpenMeeting: openMeeting, onNewMeeting: date => handleNewMeeting({ initial: { date } }) })
   } else if (view.page === 'import') {

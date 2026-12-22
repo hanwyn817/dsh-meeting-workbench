@@ -76,7 +76,7 @@ function saveNavigation(view) {
   } catch {}
 }
 
-const MW_PAGE_IDS = ['home', 'meetings', 'calendar', 'import', 'followups', 'settings']
+const MW_PAGE_IDS = ['home', 'meetings', 'knowledge', 'calendar', 'import', 'followups', 'settings']
 
 function MeetingWorkbenchApp() {
   const [loadingBoot, setLoadingBoot] = useState(true)
@@ -629,6 +629,7 @@ function MeetingWorkbenchApp() {
   const navItems = [
     { id: 'home', label: '首页', page: 'home', icon: 'home' },
     { id: 'meetings', label: '会议管理', page: 'meetings', icon: 'list' },
+    { id: 'knowledge', label: '会议知识库', page: 'knowledge', icon: 'book' },
     { id: 'calendar', label: '会议日历', page: 'calendar', icon: 'calendar' },
     { id: 'import', label: '日历导入', page: 'import', icon: 'import' },
     { id: 'followups', label: '我的跟进', page: 'followups', icon: 'followup' },
@@ -651,6 +652,8 @@ function MeetingWorkbenchApp() {
     })
   } else if (view.page === 'meetings') {
     content = h(MeetingsView, { key: 'meetings', meetings, onOpenMeeting: openMeeting, onDuplicate: duplicateMeeting, onDelete: deleteMeeting, onRestore: restoreMeeting, onArchive: toggleArchive, onNewMeeting: () => handleNewMeeting({}), onGo: (page, payload) => void navigate(page, payload), notify })
+  } else if (view.page === 'knowledge') {
+    content = h(KnowledgeView, { key: 'knowledge', notify })
   } else if (view.page === 'calendar') {
     content = h(CalendarView, { key: 'calendar', meetings, selectedDay: calendarDay, onSelectDay: setCalendarDay, onOpenMeeting: openMeeting, onNewMeeting: date => handleNewMeeting({ initial: { date } }) })
   } else if (view.page === 'import') {

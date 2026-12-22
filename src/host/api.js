@@ -1,3 +1,4 @@
+import { knowledgeRequest } from './knowledge.js'
 import { configureCustom, clearCustom } from './custom-model.js'
 import { discoverCalendar } from './discovery.js'
 import fs from 'node:fs/promises'
@@ -177,6 +178,13 @@ export function createApiHandler(store, ctx) {
     switch (method) {
       case 'bootstrap':
         return bootstrap()
+      case 'knowledge.list':
+      case 'knowledge.preview':
+      case 'knowledge.import':
+      case 'knowledge.save':
+      case 'knowledge.delete':
+      case 'knowledge.collect':
+        return knowledgeRequest(store, method, params)
       case 'meeting.get': {
         const meeting = store.getMeeting(params.id)
         return { meeting }

@@ -1134,4 +1134,106 @@ await check('meeting management orders by date and then time with missing values
   assert.deepEqual(list(meetings, '', 'active', '', ''), [meetings[3], meetings[4], meetings[2], meetings[1], meetings[0]])
 })
 
+import { knowledgeRequest, previewKnowledge } from '../src/host/knowledge.js'
+
+await check('knowledge preview validates dates, distinguishes duplicates and disambiguates same-day entries', () => {
+  const row = { title: '例会', date: '2024-02-29', body: '第一行\n第二行' }
+  const plan = previewKnowledge([{ ...row, id: 'prior' }], [
+    { ...row, date: '2024年2月29日', body: '第一行\r\n第二行' }, { ...row, body: '修订' },
+    { ...row, date: '2025-02-29' }, { ...row, title: ' ' }, null, { ...row, body: 123 },
+    { ...row, date: '2026/1/2' }, { ...row, body: '另一个议题', date: '2026.1.3' },
+    { ...row, body: '另一个议题', date: '2026-01-03' }, { ...row, body: '第三版' },
+  ])
+  assert.deepEqual(plan.map(x => x.kind), ['duplicate','conflict','invalid','invalid','invalid','invalid','similar','new','duplicate','conflict'])
+  assert.equal(plan[1].target, 'prior')
+  assert.equal(plan[9].target, undefined)
+})
+
+await check('knowledge import is atomic, isolates meetings and checks revisions on edits and deletion', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mw-knowledge-'))
+  try {
+    const store = new MeetingStore({}, { dataDir: dir })
+    await store.init()
+    const call = (method, params) => knowledgeRequest(store, 'knowledge.' + method, params)
+    const row = { title: '专题会', date: '2026-01-01', body: '正文' }
+    const rows = [row, row, { ...row, title: '相同正文' }, {}]
+    const { revision } = await call('preview', { rows })
+    assert.equal(revision, 0)
+    await assert.rejects(call('import', { rows, revision, actions: ['add','add','skip','skip'] }))
+    assert.deepEqual((await call('list')).records, [])
+    const first = await call('import', { rows, revision, actions: ['add','skip','add','skip'] })
+    assert.equal(first.count, 2)
+    assert.equal(store.listMeetings().length, 0)
+    const id = first.selected
+    const update = { rows: [{ ...row, body: '更新' }], actions: ['update'], revision: first.revision }
+    const second = await call('import', update)
+    assert.equal(second.selected, id)
+    await assert.rejects(call('import', update), /已变化/)
+    const another = await call('save', { revision: second.revision, record: { ...row, title: '另一场', body: '另一场纪要' } })
+    const edited = await call('save', { id, revision: another.revision, record: { ...row, body: '手动编辑' } })
+    const restarted = new MeetingStore({}, { dataDir: dir })
+    assert.deepEqual((await knowledgeRequest(restarted, 'knowledge.list')).records, edited.records)
+    await assert.rejects(call('delete', { id, revision: another.revision }), /已变化/)
+    const deleted = await call('delete', { id, revision: edited.revision })
+    assert.equal(deleted.records.length, 2)
+    const save = store.atomicWrite
+    store.atomicWrite = async () => { throw Error('disk full') }
+    await assert.rejects(call('delete', { id: another.selected, revision: deleted.revision }), /disk full/)
+    store.atomicWrite = save
+    assert.deepEqual(await call('list'), { revision: deleted.revision, records: deleted.records })
+  } finally { await fs.rm(dir, { recursive: true, force: true }) }
+})
+
+await check('knowledge collection reads saved resolutions only and requires confirmation to update', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mw-collect-'))
+  try {
+    const store = new MeetingStore({}, { dataDir: dir })
+    await store.init()
+    let m = await store.createMeeting({ title: '测试', date: '2026-01-02', record: { plainText: '不收录原文' } })
+    const handler = createApiHandler(store, {})
+    async function collect(args = {}) {
+      const params = { id: m.id, expectedRevision: m.revision, ...args }
+      const req = Readable.from([Buffer.from(JSON.stringify({ method: 'knowledge.collect', params }))])
+      req.method = 'POST'
+      let result
+      await handler(req, { writeHead() {}, end(b) { result = JSON.parse(b) } })
+      return result
+    }
+    assert.equal((await collect()).ok, false)
+    async function save(text) {
+      m = await store.saveMeeting({ ...m, minutes: { ...m.minutes, data: { 会议名称: '正式标题', 会议决议正文: text } },
+        followUps: [{ title: '不收录个人事项' }] }, m.revision)
+    }
+    await save('# 一、计划\n**目标**')
+    assert.equal((await collect({ expectedRevision: 0 })).ok, false)
+    const first = (await collect()).data
+    assert.equal(first.status, 'saved')
+    assert.equal((await collect()).data.status, 'duplicate')
+    await save('调整后')
+    const conflict = (await collect()).data
+    assert.equal(conflict.status, 'conflict')
+    const updated = (await collect({ replaceId: conflict.id, revision: conflict.revision })).data
+    assert.equal(updated.id, first.id)
+    const raw = await fs.readFile(path.join(dir, 'knowledge/records.json'), 'utf8')
+    assert.doesNotMatch(raw, /不收录/)
+    const { records } = JSON.parse(raw)
+    assert.equal(records.length, 1)
+    assert.equal(records[0].title, '正式标题')
+    assert.equal(records[0].versions[0].body, '一、计划\n目标')
+    assert.equal(records[0].body, '调整后')
+  } finally { await fs.rm(dir, { recursive: true, force: true }) }
+})
+
+await check('knowledge search filters inclusive dates, scope and all or any literal terms', async () => {
+  const source = await fs.readFile(path.join(root, 'src/client/67-knowledge.js'), 'utf8')
+  const search = vm.runInNewContext(source + '\nknowledgeResults')
+  const rows = [{ title: '项目A', date: '2026-05-01', body: 'C++ c++' }, { title: '项目B', date: '2026-05-02', body: '计划' }]
+  assert.equal(search(rows, '项目a C++', {})[0].count, 3)
+  assert.equal(search(rows, '项目a C++', { scope: 'body' }).length, 0)
+  assert.equal(search(rows, '计划 C++', { mode: 'any' }).length, 2)
+  assert.equal(search(rows, '项目', { from: rows[1].date, to: rows[1].date }).length, 1)
+  assert.equal(search(rows, '', { order: 'asc' })[0].record, rows[0])
+  assert.equal(search(rows, '', {})[0].record, rows[1])
+})
+
 console.log('Passed test groups:',passed)

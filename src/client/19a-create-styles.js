@@ -1,4 +1,4 @@
-const MW_STYLE = MW_SETTINGS_STYLE + `
+const MW_CREATE_STYLE = MW_SETTINGS_STYLE + `
 .mw-create-modal {
   --create-border: var(--dsw-alias-border-l2);
   --create-radius: var(--dsw-radius-md, 8px);

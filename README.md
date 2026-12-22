@@ -4,7 +4,7 @@
 
 ## 在 DeepSeek Harness 中安装
 
-插件 1.9.0 的兼容范围为 `^0.3.0-rc.4`。可以从 DeepSeek Harness 的官方发布页获取客户端。使用 Web 界面的用户可按官方仓库说明启动 DSH。安装插件时，运行 DSH 的设备需要能访问 GitHub。 [DeepSeek Harness Releases](https://github.com/deepseek-ai/deepseek-harness/releases) · [Web 启动说明](https://github.com/deepseek-ai/deepseek-harness#run)
+插件 2.0.0 的兼容范围为 `^0.3.0-rc.4`。可以从 DeepSeek Harness 的官方发布页获取客户端。使用 Web 界面的用户可按官方仓库说明启动 DSH。安装插件时，运行 DSH 的设备需要能访问 GitHub。 [DeepSeek Harness Releases](https://github.com/deepseek-ai/deepseek-harness/releases) · [Web 启动说明](https://github.com/deepseek-ai/deepseek-harness#run)
 
 1. 打开 DSH 左侧的「插件」，在「实验性插件」中启用「自定义插件索引」。
 2. 进入「发现 → 添加索引源」，在「源地址」中粘贴下方 Git 仓库地址。「索引文件路径」和「Git 引用」留空，使用默认分支根目录中的 `index.json`，然后点「添加」。
@@ -31,6 +31,7 @@
 3. **配置 DSH 模型。** 在 DSH 中配置一个可用的模型，再在工作台打开「设置 → AI 写作偏好 → 纪要整理模型」。选择「沿用 DSH 默认模型」，或从列表中指定一个已配置的模型，点击「保存修改」。可在同一页调整「生成会议纪要提示词」。
 4. **整理纪要。** 打开「会议纪要输出」，点击「AI 生成草稿」，核对会议决议正文和待核实事项，再点「采用草稿」。也可以点击「手动编写」。
 5. **预览并导出。** 核对纪要正文、基本信息和行动事项，点击「预览」或「导出 Word」。工作台提供通用模板，也支持在「设置 → Word 模板」上传自定义模板。整理完成后，可将「会议状态」设为「已完成」。
+6. **收录到知识库。** 在「会议纪要输出」点击「收录到知识库」，保存会议名称、日期和决议正文。也可直接在「会议知识库」导入历史 JSON 文件，预览查重结果后再导入。使用空格分隔多个关键词，点击「筛选」可设置日期范围和匹配方式。
 
 ### 使用自定义模型
 
@@ -45,7 +46,7 @@
 
 ## 数据与隐私
 
-工作台默认将会议数据写入 DSH 运行设备的 `~/.dsh/meeting-workbench/`。快照包含未加密的会议原文、标注和纪要。
+工作台默认将会议数据写入 DSH 运行设备的 `~/.dsh/meeting-workbench/`。快照包含未加密的会议原文、标注和纪要。会议知识库独立保存在该目录的 `knowledge/records.json`，含更新前的正文。知识库和备份都是明文文件，导入和搜索均不调用 AI。
 
 使用 AI 功能时，工作台会将请求所需内容发送给选定的模型服务。生成纪要时，请求包含写作提示词、会议标题、日期及排除「不相关」标注后的原始记录。自定义模型的 API Key 存入 DSH 凭据库。
 
