@@ -3241,7 +3241,6 @@ function MinutesVersionModal({ onCheckpoint, onSnapshots, meeting, workspace, up
 function ExportDialog({ meeting, workspace, onClose, onFlush, onExported, notify }) {
   const [precheck, setPrecheck] = useState(null)
   const [error, setError] = useState('')
-  const [ack, setAck] = useState(false)
   const [fileName, setFileName] = useState(`${(meeting.date || '').replaceAll('-', '') || '会议'}_${(meeting.title || '未命名会议')}_会议纪要.docx`)
   const [dir, setDir] = useState(workspace.settings.exportDir || '')
   const [busy, setBusy] = useState(false)
@@ -3278,12 +3277,11 @@ function ExportDialog({ meeting, workspace, onClose, onFlush, onExported, notify
     catch (e) { notify?.('打开失败：' + errorMessage(e)) }
   }
   const errors = precheck?.errors || []
-  const warnings = precheck?.warnings || []
-  const canExport = precheck && precheck.ok && (warnings.length === 0 || ack) && !busy
+  const canExport = precheck?.ok && !busy
   return h(Modal, {
     title: result ? 'Word 导出完成' : '导出 Word 文档', width: 760, onClose,
     footer: result ? [
-      h(Button, { key: 'again', onClick: () => { setResult(null); setAck(false) } }, '再次导出'),
+      h(Button, { key: 'again', onClick: () => setResult(null) }, '再次导出'),
       h(Button, { key: 'open', onClick: () => open('open') }, [h(Icon, { key: 'i', name: 'eye', size: 13 }), '打开文件']),
       h(Button, { key: 'folder', onClick: () => open('reveal') }, [h(Icon, { key: 'i', name: 'folder', size: 13 }), '打开所在目录']),
       h(Button, { key: 'close', tone: 'primary', onClick: onClose }, '关闭'),
@@ -3298,7 +3296,6 @@ function ExportDialog({ meeting, workspace, onClose, onFlush, onExported, notify
       result.renamed ? h('div', { key: 'r', className: 'mw-xs mw-muted', style: { marginTop: 4 } }, '同名文件已存在，为免覆盖已自动另存为新文件名。') : null,
     ]),
     D({ key: 'meta', className: 'mw-small' }, `模板：${result.record.templateName || workspace.settings.templateId} · ${(result.record.bytes / 1024).toFixed(1)} KB`),
-    D({ key: 'check', style: { marginTop: 8 } }, result.precheck?.warnings?.length ? h(Notice, { tone: 'warn' }, `导出时仍有 ${result.precheck.warnings.length} 条提醒：${result.precheck.warnings.map(w => w.message).join('；')}`) : null),
     D({ key: 'hist', className: 'mw-section' }, [
       D({ key: 'h', className: 'mw-section-title' }, '历史导出版本'),
       (meeting.exports || []).length ? D({ key: 'l', className: 'mw-panel mw-list', style: { maxHeight: 180, overflow: 'auto' } }, meeting.exports.slice(0, 10).map(x => D({ key: x.id, className: 'mw-list-row' }, [
@@ -3309,17 +3306,10 @@ function ExportDialog({ meeting, workspace, onClose, onFlush, onExported, notify
     ]),
   ] : [
     error ? h(Notice, { key: 'err', tone: 'error', style: { marginBottom: 10 } }, error) : null,
-    !precheck && !error ? D({ key: 'loading', className: 'mw-row' }, [h(Spinner, { key: 's' }), '正在检查会议基本信息、待核实内容、行动事项和 Word 模板…']) : null,
-    precheck ? D({ key: 'check' }, [
-      precheck.errors.length ? D({ key: 'e', className: 'mw-notice error', style: { marginBottom: 8 } }, [
-        h('div', { key: 't', className: 'mw-bold' }, '必须先处理以下错误'),
-        ...precheck.errors.map((x, i) => h('div', { key: i }, '• ' + x.message)),
-      ]) : h(Notice, { key: 'eok', style: { marginBottom: 8 } }, '未发现阻塞导出的错误。模板标记、结构字段和隐私隔离检查将在实际生成时再次验证。'),
-      precheck.warnings.length ? D({ key: 'w', className: 'mw-notice warn', style: { marginBottom: 8 } }, [
-        h('div', { key: 't', className: 'mw-bold' }, `导出前提醒（${precheck.warnings.length}）`),
-        ...precheck.warnings.map((x, i) => h('div', { key: i }, '• ' + x.message)),
-        h('label', { key: 'a', className: 'mw-check-row', style: { marginTop: 8 } }, [h('input', { type: 'checkbox', checked: ack, onChange: e => setAck(e.target.checked) }), '我已核对以上内容，确认对本次会议确实不适用或愿意暂留空。']),
-      ]) : null,
+    !precheck && !error ? D({ key: 'loading', className: 'mw-row' }, [h(Spinner, { key: 's' }), '正在检查导出条件…']) : null,
+    errors.length ? D({ key: 'check', className: 'mw-notice error', style: { marginBottom: 8 } }, [
+      h('div', { key: 't', className: 'mw-bold' }, '必须先处理以下错误'),
+      ...errors.map((x, i) => h('div', { key: i }, '• ' + x.message)),
     ]) : null,
     D({ key: 'dest', className: 'mw-grid2', style: { marginTop: 12 } }, [
       h(Field, { key: 'name', label: '文件名称', hint: '无需填写 .docx 时会自动补上；默认文件名：日期_会议名称_会议纪要.docx' }, h('input', { className: 'mw-input', value: fileName, onChange: e => setFileName(e.target.value) })),
@@ -3530,8 +3520,6 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
         h('ul', { key: 'items' }, proposal.warnings.map((note, i) => h('li', { key: i }, note))),
       ]) : null,
     ]) : null,
-    data && meeting.minutes.sourceStamp && meeting.minutes.sourceStamp!==sourceStamp(meeting) ?
-      h(Notice,{key:'changed',tone:'warn'},'会议资料有变化。请核对原文、参会名单和行动事项，按需同步基本信息或重新生成。') : null,
     D({ key: 'grid', className: 'mw-minutes-layout' }, [
       sourceOpen && drawer && Btn({ key: 'mask', className: 'mw-drawer-mask', 'aria-label': '关闭原始记录', onClick: () => setSourceOpen(false) }),
       sourceOpen && D({ key: 'left', className: 'mw-source mw-scroll' + (split ? ' mw-source-split' : ''),
