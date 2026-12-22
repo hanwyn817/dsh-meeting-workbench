@@ -1202,6 +1202,7 @@ const ICON_PATHS = {
   refresh: ['M20 7.5V3.8h-3.7', 'M20 7.5A8.5 8.5 0 1 0 20.5 14', 'M4 16.5v3.7h3.7'],
   filter: ['M4 5h16l-6.2 7.3v5.2l-3.6 1.7v-6.9z'],
   info: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z', 'M12 10.5v5.5M12 7.5h.01'],
+  eyeOff: ['M3 3l18 18', 'M9 6.4A10 10 0 0 1 12 6c6 0 9.5 6 9.5 6s-1 1.8-3 3.4M15 17.6A10 10 0 0 1 12 18c-6 0-9.5-6-9.5-6s1-1.8 3-3.4', 'M10 10a2.8 2.8 0 0 0 4 4'],
   eye: ['M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z', 'M12 14.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6Z'],
   more: ['M4 12h.01M12 12h.01M20 12h.01'],
 }
@@ -2276,7 +2277,47 @@ function applyAnnotationHighlights(editor, annotations) {
   }
 }
 
+function selectRecordPreview(el) {
+  const range = document.createRange()
+  range.selectNodeContents(el)
+  const sel = window.getSelection()
+  sel.removeAllRanges()
+  sel.addRange(range)
+}
+
+function buildRecordPreview(editor, preview, marks) {
+  // Resolve every quote against the original offsets before removing overlapping ranges.
+  const ranges = []
+  let missing = 0
+  for (const mark of marks) {
+    const found = !mark.orphaned && locateTextQuote(editor, mark.quote, Number(mark.start) || 0)
+    if (found) ranges.push([found.start, found.end])
+    else missing++
+  }
+  const merged = []
+  for (const [start, end] of ranges.sort((a, b) => a[0] - b[0])) {
+    const last = merged.at(-1)
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end)
+    else merged.push([start, end])
+  }
+  const copy = editor.cloneNode(true)
+  const blocks = [...copy.querySelectorAll('p,div,li,h1,h2,h3,h4,h5,h6,ul,ol,blockquote,pre')]
+    .filter(el => el.textContent.trim())
+  for (const [start, end] of merged.reverse()) textOffsetRange(copy, start, end)?.deleteContents()
+  for (const block of blocks) {
+    if (!block.textContent.trim() && !block.querySelector('img,table,hr')) block.remove()
+  }
+  preview.replaceChildren(...copy.childNodes)
+  return missing
+}
+
 function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate, notify, tools, footer }) {
+  const [previewId, setPreviewId] = useState(null)
+  const previewing = previewId !== null && previewId === meeting.id
+  const previewRef = useRef(null)
+  const [missing, setMissing] = useState(0)
+  const hiddenMarks = JSON.stringify((annotations || []).filter(a => a.type === 'irrelevant')
+    .map(({ start, quote, orphaned }) => ({ start, quote, orphaned })))
   const [findOpen, setFindOpen] = useState(false)
   const [findText, setFindText] = useState('')
   const [replaceText, setReplaceText] = useState('')
@@ -2293,6 +2334,7 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
     editorRef.current?.focus()
   }
   function searchKeys(e) {
+    if (previewing) return
     if (e.nativeEvent.isComposing) return
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
       e.preventDefault()
@@ -2342,6 +2384,14 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
     previousText.current = el.textContent || ''
     // Keep the browser selection when the editor is active.
   }, [meeting.id, meeting.record.html, meeting.record.plainText, editorRef])
+
+  useLayoutEffect(() => {
+    if (!previewing) return
+    const preview = previewRef.current
+    setMissing(buildRecordPreview(editorRef.current, preview, JSON.parse(hiddenMarks)))
+    preview.focus({ preventScroll: true })
+    selectRecordPreview(preview)
+  }, [previewing, hiddenMarks, meeting.record.html, meeting.record.plainText, editorRef])
 
   useEffect(() => {
     const el = editorRef.current
@@ -2502,6 +2552,8 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
   return D({ className: 'mw-editor-wrap', onKeyDown: searchKeys },
     D({ className: 'mw-toolbar', role: 'group', 'aria-label': '记录工具',
       onMouseDown: e => { if (e.target.closest('button')) e.preventDefault() } },
+      previewing ? D({ className: 'mw-format-tools mw-small', role: 'status' },
+        missing ? `有 ${missing} 处「不相关」标注无法定位，复制前请核对` : '已隐藏「不相关」内容 · 只读，可复制') :
       D({ className: 'mw-format-tools' },
         tool('undo', '撤销', 'undo'), tool('redo', '重做', 'redo'), divider(),
         ...['p', 'h1', 'h2', 'h3'].map((tag, i) => Btn({ type: 'button', key: tag, className: 'mw-toolbtn',
@@ -2511,7 +2563,14 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
         tool('ordered', '有序列表', 'insertOrderedList'), tool('list', '无序列表', 'insertUnorderedList'),
         tool('outdent', '减少缩进', 'outdent'), tool('indent', '增加缩进', 'indent')),
       D({ className: 'mw-record-tools' },
-        h(IconButton, { icon: 'search', title: '查找与替换', onClick: () => findOpen ? closeSearch() : setFindOpen(true) }), tools)),
+        h(IconButton, { icon: previewing ? 'eye' : 'eyeOff', title: previewing ? '显示全部内容' : '隐藏不相关内容',
+          onClick: () => {
+            window.getSelection()?.removeAllRanges()
+            setSelection(null)
+            setFindOpen(false)
+            setPreviewId(previewing ? null : meeting.id)
+          } }),
+        h(IconButton, { icon: 'search', title: '查找与替换', disabled: previewing, onClick: () => findOpen ? closeSearch() : setFindOpen(true) }), tools)),
     findOpen && D({ className: 'mw-find' },
       Inp({ ref: searchRef, type: 'search', autoFocus: true, className: 'mw-input', value: findText, placeholder: '查找', 'aria-label': '查找内容',
         onChange: e => setFindText(e.target.value), onKeyDown: e => {
@@ -2526,12 +2585,22 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
       h(IconButton, { icon: 'close', title: '关闭查找', onClick: closeSearch })),
     h('div', {
       key: 'editor', ref: editorRef, className: 'mw-editor', contentEditable: true, suppressContentEditableWarning: true,
+      hidden: previewing,
       role: 'textbox', 'aria-multiline': 'true', 'aria-label': '原始会议记录',
       'data-placeholder': '开始记录…选中文字可标记行动、跟进、重点或不相关。',
       onInput: emit, onPaste, onKeyDown,
     }),
+    previewing && D({ key: 'preview', ref: previewRef, className: 'mw-editor', tabIndex: 0,
+      role: 'textbox', 'aria-readonly': true, 'aria-label': '筛选后的会议记录',
+      'data-placeholder': '没有可复制的内容', style: { userSelect: 'text' },
+      onKeyDown: e => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+          e.preventDefault()
+          selectRecordPreview(e.currentTarget)
+        }
+      } }),
     footer,
-    selection && !findOpen ? D({ key: 'selbar', className: 'mw-selection-bar', style: { left: selection.left, top: selection.top }, role: 'toolbar', 'aria-label': '快速标注' }, [
+    selection && !previewing && !findOpen ? D({ key: 'selbar', className: 'mw-selection-bar', style: { left: selection.left, top: selection.top }, role: 'toolbar', 'aria-label': '快速标注' }, [
       ...Object.entries(ANN_META).map(([type, meta]) => h('button', {
         key: type, type: 'button', className: 'mw-annbtn', title: `${meta.label}（Alt/Option+${meta.key}）`,
         onMouseDown: e => e.preventDefault(), onClick: () => chooseAnnotation(type),
@@ -2601,6 +2670,7 @@ function RecordWorkspace({ onCheckpoint, meeting, workspace, showAnnotations, up
 
   function locateQuote(quote, hint) {
     const el = editorRef.current
+    if (el?.hidden) { notify?.('请先点击「显示全部内容」再定位原文。'); return }
     const found = locateTextQuote(el, quote, hint || 0)
     if (!found) { notify?.('未在当前原文中定位到这段文字，可能已被修改或删除。关联事项仍然保留。'); return }
     if (narrow) setSideOpen(false)
