@@ -87,7 +87,7 @@ function selectedResolution(root, range) {
   return {before,text,after}
 }
 
-function ResolutionEditor({meetingId, body, onChange, onRewrite, notify, focused, setFocused, sourceOpen, toggleSource}) {
+function ResolutionEditor({meetingSwitch, meetingTitle, meetingId, body, onChange, onRewrite, notify, focused, setFocused, sourceOpen, toggleSource}) {
   const editor = useRef(null)
   const paperRef = useRef(null)
   const [zoom, setZoom] = useViewSetting('zoom.resolution', 100)
@@ -224,7 +224,9 @@ function ResolutionEditor({meetingId, body, onChange, onRewrite, notify, focused
   }
   return D({ className: focused ? 'mw-body-edit mw-body-focus' : 'mw-body-edit' },
     D({ className: 'mw-body-heading mw-row' },
-      h('strong', null, '会议决议'),
+      focused && meetingSwitch,
+      h('strong', { className: 'mw-ellipsis', title: focused ? meetingTitle : undefined },
+        focused && meetingTitle ? meetingTitle + ' · 会议决议' : '会议决议'),
       Span({ className: 'mw-xs mw-muted mw-grow' }, count + ' 字'),
       h(ViewZoom, { label: '会议决议', value: zoom, onChange: setZoom }),
       focused && Btn({

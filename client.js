@@ -598,6 +598,10 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
 .mw-detail .mw-badge-gray { color: var(--muted); background: var(--surface); }
 .mw-detail .mw-toolbtn:focus-visible { outline-offset: -2px; }
 .mw-detail .mw-record-head { border: none; padding: 12px 18px 4px; }
+.mw-detail:has(.mw-focus-root) .mw-record-head .mw-meeting-switch { display: none; }
+.mw-meeting-switch { display: inline-flex; flex: none; gap: 2px; border: 1px solid var(--line); border-radius: 7px; }
+.mw-meeting-switch button:disabled { opacity: .32; }
+.mw-body-focus .mw-body-heading strong { max-width: min(42%, 480px); }
 .mw-detail .mw-record-title { font-size: 18px; font-weight: 600; }
 .mw-detail .mw-save-state { color: var(--muted); font-size: 12px; }
 .mw-detail-tabs { padding: 0 16px; flex: none; border-color: var(--line); }
@@ -758,7 +762,7 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
   .mw-minutes-bar { padding: 5px 8px; gap: 3px; }
 }
 @container workbench (width < 560px) {
-  .mw-detail .mw-record-title { flex-basis: calc(100% - 40px); }
+  .mw-detail .mw-record-title { flex-basis: calc(100% - 106px); }
   .mw-detail .mw-save-state { margin-left: auto; }
   .mw-minutes-bar .mw-toolsep { display: none; }
   .mw-minutes-bar .mw-grow { flex-basis: 0; }
@@ -2843,7 +2847,7 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
   )
 }
 
-function RecordWorkspace({ onCheckpoint, meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab, notify, onFlush }) {
+function RecordWorkspace({ meetingSwitch, onCheckpoint, meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab, notify, onFlush }) {
   const editorRef = useRef(null)
   const shell = useRef(null)
   const width = usePanelWidth(shell)
@@ -3020,6 +3024,7 @@ function RecordWorkspace({ onCheckpoint, meeting, workspace, showAnnotations, up
 
   return D({ ref: shell, className: focusMode ? 'mw-focus-root' : 'mw-record-shell' }, [
       focusMode && D({ key: 'fh', className: 'mw-row mw-focus-head', style: { padding: '8px 14px', borderBottom: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-1)' } }, [
+        meetingSwitch,
         h('strong', { key: 't' }, meeting.title || '会议记录'),
         h('span', { key: 's', className: 'mw-xs mw-muted' }, `${fmtDateCN(meeting.date, true)} · ${fmtTimeLabel(meeting)}`),
         h('span', { key: 'sp', className: 'mw-grow' }),
@@ -3292,7 +3297,7 @@ function selectedResolution(root, range) {
   return {before,text,after}
 }
 
-function ResolutionEditor({meetingId, body, onChange, onRewrite, notify, focused, setFocused, sourceOpen, toggleSource}) {
+function ResolutionEditor({meetingSwitch, meetingTitle, meetingId, body, onChange, onRewrite, notify, focused, setFocused, sourceOpen, toggleSource}) {
   const editor = useRef(null)
   const paperRef = useRef(null)
   const [zoom, setZoom] = useViewSetting('zoom.resolution', 100)
@@ -3429,7 +3434,9 @@ function ResolutionEditor({meetingId, body, onChange, onRewrite, notify, focused
   }
   return D({ className: focused ? 'mw-body-edit mw-body-focus' : 'mw-body-edit' },
     D({ className: 'mw-body-heading mw-row' },
-      h('strong', null, '会议决议'),
+      focused && meetingSwitch,
+      h('strong', { className: 'mw-ellipsis', title: focused ? meetingTitle : undefined },
+        focused && meetingTitle ? meetingTitle + ' · 会议决议' : '会议决议'),
       Span({ className: 'mw-xs mw-muted mw-grow' }, count + ' 字'),
       h(ViewZoom, { label: '会议决议', value: zoom, onChange: setZoom }),
       focused && Btn({
@@ -3716,7 +3723,7 @@ function MinutesRewriteDialog({ rewrite, onClose, onApply, onFlush, notify }) {
   ])
 }
 
-function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, onSaveNow, onApplySaved, notify, onSwitchTab, onOpenExport, onReviewAnnotations }) {
+function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMeeting, onFlush, onSaveNow, onApplySaved, notify, onSwitchTab, onOpenExport, onReviewAnnotations }) {
   const shell = useRef(null)
   const draft = useRef(null)
   const width = usePanelWidth(shell)
@@ -3930,7 +3937,7 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
           h(Field, { key: 'people', label: '参会人员', hint: '每行一个分组，按填写顺序输出。', style: { marginTop: 12 } }, h('textarea', { className: 'mw-textarea', rows: 4, value: (data.参会人员 || []).join('\n'), 'data-position': '参会人员', onChange: e => setField('参会人员', e.target.value.split(/\n/)) })),
         ]),
         D({ key: 'res', 'data-section': 'res', tabIndex: -1 }, [
-          h(ResolutionEditor, {key:meeting.id, meetingId:meeting.id, body:resolutionBody(data), notify,
+          h(ResolutionEditor, {key:meeting.id, meetingSwitch, meetingTitle: meeting.title, meetingId:meeting.id, body:resolutionBody(data), notify,
             focused, setFocused, sourceOpen, toggleSource: () => setFocusSource(open => !open),
             onChange:value=>setField('会议决议正文',value),
             onRewrite:part=>setRewrite({...part,meetingId:meeting.id})}),
@@ -5022,7 +5029,34 @@ function SaveIndicator({ state, lastSavedAt, error }) {
   ])
 }
 
+function adjacentMeetings(meetings, current) {
+  // Include unsaved changes to the current meeting's date, time or archive status.
+  const rows = meetings.map(row => row.id === current.id ? current : row)
+  const status = current.status === 'archived' ? 'archived' : 'active'
+  const ordered = filterMeetingList(rows, '', status)
+  const index = ordered.findIndex(row => row.id === current.id)
+  if (index < 0) return {}
+  return { previous: ordered[index - 1], next: ordered[index + 1] }
+}
+
+function MeetingSwitch({ previous, next, onOpen }) {
+  const [pending, setPending] = useState(false)
+  function arrow(target, label, icon) {
+    const title = target ? [label, target.date, fmtTimeLabel(target), target.title || '未命名会议'].filter(Boolean).join(' · ') : '没有' + label
+    return h(IconButton, { icon, label, title, disabled: pending || !target, onClick: async () => {
+      setPending(true)
+      try { await onOpen(target.id) }
+      finally { setPending(false) }
+    } })
+  }
+  return D({ className: 'mw-meeting-switch', role: 'group', 'aria-label': '切换会议' },
+    arrow(previous, '上一场会议', 'chevronLeft'), arrow(next, '下一场会议', 'chevronRight'))
+}
+
 function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeeting, onOpenMeeting, fromCalendar, onBack, onSaveNow, onFlush, onCheckpoint, saveState, lastSavedAt, saveError, onReloadActive, recovery, onRestoreRecovery, onDiscardRecovery, onApplySaved, notify, onGo, updateWorkspace }) {
+  const neighbors = useMemo(() => adjacentMeetings(meetings, meeting),
+    [meetings, meeting.id, meeting.date, meeting.startTime, meeting.status, meeting.deletedAt])
+  const meetingSwitch = h(MeetingSwitch, { key: 'switch', ...neighbors, onOpen: id => onOpenMeeting(id, tab) })
   const [showAnnotations, setShowAnnotations] = useState(false)
   const page = useRef(null)
   useReadingPosition(meeting.id + '.page.' + tab, page)
@@ -5041,6 +5075,7 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
     D({ key: 'head', className: 'mw-record-head' },
       D({ className: 'mw-record-title-row' }, [
         h(IconButton, { key: 'back', icon: 'back', title: fromCalendar ? '返回会议日历' : '返回会议管理', onClick: onBack }),
+        meetingSwitch,
         h('input', { key: 'title', className: 'mw-record-title', value: meeting.title || '', placeholder: '未命名会议', 'aria-label': '会议名称', onChange: e => setTitle(e.target.value) }),
         h('select', { key: 'status', className: 'mw-select', style: { width: 112, minHeight: 28 }, value: meeting.status, onChange: e => setStatus(e.target.value), title: '会议状态' }, STATUS_ORDER.map(s => h('option', { key: s, value: s }, STATUS_META[s].label))),
         h(SaveIndicator, { key: 'sv', state: saveState, lastSavedAt, error: saveError }),
@@ -5062,7 +5097,7 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
       ]),
     ]) : null,
     h('div', { key: 'body', style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, [
-      tab === 'record' ? h(RecordWorkspace, { onCheckpoint, key: 'record', meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab: onSetTab, notify, onFlush }) : null,
+      tab === 'record' ? h(RecordWorkspace, { onCheckpoint, key: 'record', meetingSwitch, meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab: onSetTab, notify, onFlush }) : null,
       tab === 'info' ? h('div', { key: 'info', ref: page, className: 'mw-page mw-scroll' }, [
         h(MeetingInfoForm, { key: 'form', meeting, updateMeeting, workspace, updateWorkspace, summaries: meetings, notify }),
       ]) : null,
@@ -5074,7 +5109,7 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
         h(MeetingFollowUpsTab, { key: 'fl', meeting, workspace, updateMeeting, notify, onGoFollowups: () => onGo('followups') }),
       ]) : null,
       tab === 'minutes' ? h(MinutesTab, {
-        key: 'minutes', meeting, workspace, updateMeeting, onFlush, onCheckpoint, onSaveNow,
+        key: 'minutes', meetingSwitch, meeting, workspace, updateMeeting, onFlush, onCheckpoint, onSaveNow,
         onApplySaved, notify, onSwitchTab: onSetTab,
         onReviewAnnotations: () => { setShowAnnotations(true); onSetTab('record') },
         onOpenExport: value => { onApplySaved?.(value.fullMeeting, value.meeting); },

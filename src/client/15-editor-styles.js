@@ -24,6 +24,10 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
 .mw-detail .mw-badge-gray { color: var(--muted); background: var(--surface); }
 .mw-detail .mw-toolbtn:focus-visible { outline-offset: -2px; }
 .mw-detail .mw-record-head { border: none; padding: 12px 18px 4px; }
+.mw-detail:has(.mw-focus-root) .mw-record-head .mw-meeting-switch { display: none; }
+.mw-meeting-switch { display: inline-flex; flex: none; gap: 2px; border: 1px solid var(--line); border-radius: 7px; }
+.mw-meeting-switch button:disabled { opacity: .32; }
+.mw-body-focus .mw-body-heading strong { max-width: min(42%, 480px); }
 .mw-detail .mw-record-title { font-size: 18px; font-weight: 600; }
 .mw-detail .mw-save-state { color: var(--muted); font-size: 12px; }
 .mw-detail-tabs { padding: 0 16px; flex: none; border-color: var(--line); }
@@ -184,7 +188,7 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
   .mw-minutes-bar { padding: 5px 8px; gap: 3px; }
 }
 @container workbench (width < 560px) {
-  .mw-detail .mw-record-title { flex-basis: calc(100% - 40px); }
+  .mw-detail .mw-record-title { flex-basis: calc(100% - 106px); }
   .mw-detail .mw-save-state { margin-left: auto; }
   .mw-minutes-bar .mw-toolsep { display: none; }
   .mw-minutes-bar .mw-grow { flex-basis: 0; }

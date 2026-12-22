@@ -4,7 +4,7 @@
 
 ## 在 DeepSeek Harness 中安装
 
-插件 2.0.2 的兼容范围为 `^0.3.0-rc.4`。可以从 DeepSeek Harness 的官方发布页获取客户端。使用 Web 界面的用户可按官方仓库说明启动 DSH。安装插件时，运行 DSH 的设备需要能访问 GitHub。 [DeepSeek Harness Releases](https://github.com/deepseek-ai/deepseek-harness/releases) · [Web 启动说明](https://github.com/deepseek-ai/deepseek-harness#run)
+插件 2.1.0 的兼容范围为 `^0.3.0-rc.4`。可以从 DeepSeek Harness 的官方发布页获取客户端。使用 Web 界面的用户可按官方仓库说明启动 DSH。安装插件时，运行 DSH 的设备需要能访问 GitHub。 [DeepSeek Harness Releases](https://github.com/deepseek-ai/deepseek-harness/releases) · [Web 启动说明](https://github.com/deepseek-ai/deepseek-harness#run)
 
 1. 打开 DSH 左侧的「插件」，在「实验性插件」中启用「自定义插件索引」。
 2. 进入「发现 → 添加索引源」，在「源地址」中粘贴下方 Git 仓库地址。「索引文件路径」和「Git 引用」留空，使用默认分支根目录中的 `index.json`，然后点「添加」。

@@ -6,7 +6,34 @@ function SaveIndicator({ state, lastSavedAt, error }) {
   ])
 }
 
+function adjacentMeetings(meetings, current) {
+  // Include unsaved changes to the current meeting's date, time or archive status.
+  const rows = meetings.map(row => row.id === current.id ? current : row)
+  const status = current.status === 'archived' ? 'archived' : 'active'
+  const ordered = filterMeetingList(rows, '', status)
+  const index = ordered.findIndex(row => row.id === current.id)
+  if (index < 0) return {}
+  return { previous: ordered[index - 1], next: ordered[index + 1] }
+}
+
+function MeetingSwitch({ previous, next, onOpen }) {
+  const [pending, setPending] = useState(false)
+  function arrow(target, label, icon) {
+    const title = target ? [label, target.date, fmtTimeLabel(target), target.title || '未命名会议'].filter(Boolean).join(' · ') : '没有' + label
+    return h(IconButton, { icon, label, title, disabled: pending || !target, onClick: async () => {
+      setPending(true)
+      try { await onOpen(target.id) }
+      finally { setPending(false) }
+    } })
+  }
+  return D({ className: 'mw-meeting-switch', role: 'group', 'aria-label': '切换会议' },
+    arrow(previous, '上一场会议', 'chevronLeft'), arrow(next, '下一场会议', 'chevronRight'))
+}
+
 function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeeting, onOpenMeeting, fromCalendar, onBack, onSaveNow, onFlush, onCheckpoint, saveState, lastSavedAt, saveError, onReloadActive, recovery, onRestoreRecovery, onDiscardRecovery, onApplySaved, notify, onGo, updateWorkspace }) {
+  const neighbors = useMemo(() => adjacentMeetings(meetings, meeting),
+    [meetings, meeting.id, meeting.date, meeting.startTime, meeting.status, meeting.deletedAt])
+  const meetingSwitch = h(MeetingSwitch, { key: 'switch', ...neighbors, onOpen: id => onOpenMeeting(id, tab) })
   const [showAnnotations, setShowAnnotations] = useState(false)
   const page = useRef(null)
   useReadingPosition(meeting.id + '.page.' + tab, page)
@@ -25,6 +52,7 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
     D({ key: 'head', className: 'mw-record-head' },
       D({ className: 'mw-record-title-row' }, [
         h(IconButton, { key: 'back', icon: 'back', title: fromCalendar ? '返回会议日历' : '返回会议管理', onClick: onBack }),
+        meetingSwitch,
         h('input', { key: 'title', className: 'mw-record-title', value: meeting.title || '', placeholder: '未命名会议', 'aria-label': '会议名称', onChange: e => setTitle(e.target.value) }),
         h('select', { key: 'status', className: 'mw-select', style: { width: 112, minHeight: 28 }, value: meeting.status, onChange: e => setStatus(e.target.value), title: '会议状态' }, STATUS_ORDER.map(s => h('option', { key: s, value: s }, STATUS_META[s].label))),
         h(SaveIndicator, { key: 'sv', state: saveState, lastSavedAt, error: saveError }),
@@ -46,7 +74,7 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
       ]),
     ]) : null,
     h('div', { key: 'body', style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, [
-      tab === 'record' ? h(RecordWorkspace, { onCheckpoint, key: 'record', meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab: onSetTab, notify, onFlush }) : null,
+      tab === 'record' ? h(RecordWorkspace, { onCheckpoint, key: 'record', meetingSwitch, meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab: onSetTab, notify, onFlush }) : null,
       tab === 'info' ? h('div', { key: 'info', ref: page, className: 'mw-page mw-scroll' }, [
         h(MeetingInfoForm, { key: 'form', meeting, updateMeeting, workspace, updateWorkspace, summaries: meetings, notify }),
       ]) : null,
@@ -58,7 +86,7 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
         h(MeetingFollowUpsTab, { key: 'fl', meeting, workspace, updateMeeting, notify, onGoFollowups: () => onGo('followups') }),
       ]) : null,
       tab === 'minutes' ? h(MinutesTab, {
-        key: 'minutes', meeting, workspace, updateMeeting, onFlush, onCheckpoint, onSaveNow,
+        key: 'minutes', meetingSwitch, meeting, workspace, updateMeeting, onFlush, onCheckpoint, onSaveNow,
         onApplySaved, notify, onSwitchTab: onSetTab,
         onReviewAnnotations: () => { setShowAnnotations(true); onSetTab('record') },
         onOpenExport: value => { onApplySaved?.(value.fullMeeting, value.meeting); },

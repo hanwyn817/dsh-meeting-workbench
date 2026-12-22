@@ -1276,4 +1276,25 @@ await check('editing position follows the field ID, stays local and ignores chan
   cleanup()
 })
 
+await check('adjacent meetings use timeline order, live edits and separate archive boundaries', async () => {
+  const files = ['00-base', '40-home-calendar', '75-meeting-detail']
+  const code = await Promise.all(files.map(name => fs.readFile(path.join(root, 'src/client', name + '.js'), 'utf8')))
+  const adjacent = vm.runInNewContext(code.join('\n') + '\nadjacentMeetings', { require: () => ({}) })
+  const date = '2026-06-01'
+  const morning = { id: 'a', date, startTime: '08:00' }
+  const evening = { id: 'b', date, startTime: '17:00' }
+  const later = { id: 'c', date: '2026-06-02' }
+  const archived = { id: 'd', date, startTime: '14:00', status: 'archived' }
+  const removed = { id: 'e', date, startTime: '09:00', deletedAt: date }
+  const rows = [later, archived, evening, removed, morning]
+  assert.equal(adjacent(rows, morning).previous, undefined)
+  assert.equal(adjacent(rows, evening).previous, morning)
+  assert.equal(adjacent(rows, evening).next, later)
+  assert.equal(adjacent(rows, later).next, undefined)
+  assert.equal(adjacent(rows, archived).next, undefined)
+  assert.equal(adjacent(rows, { ...morning, status: 'archived' }).next, archived)
+  assert.equal(adjacent(rows, { ...evening, startTime: '07:00' }).next, morning)
+  assert.equal(adjacent(rows, removed).next, undefined)
+})
+
 console.log('Passed test groups:',passed)

@@ -390,7 +390,7 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
   )
 }
 
-function RecordWorkspace({ onCheckpoint, meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab, notify, onFlush }) {
+function RecordWorkspace({ meetingSwitch, onCheckpoint, meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab, notify, onFlush }) {
   const editorRef = useRef(null)
   const shell = useRef(null)
   const width = usePanelWidth(shell)
@@ -567,6 +567,7 @@ function RecordWorkspace({ onCheckpoint, meeting, workspace, showAnnotations, up
 
   return D({ ref: shell, className: focusMode ? 'mw-focus-root' : 'mw-record-shell' }, [
       focusMode && D({ key: 'fh', className: 'mw-row mw-focus-head', style: { padding: '8px 14px', borderBottom: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-1)' } }, [
+        meetingSwitch,
         h('strong', { key: 't' }, meeting.title || '会议记录'),
         h('span', { key: 's', className: 'mw-xs mw-muted' }, `${fmtDateCN(meeting.date, true)} · ${fmtTimeLabel(meeting)}`),
         h('span', { key: 'sp', className: 'mw-grow' }),

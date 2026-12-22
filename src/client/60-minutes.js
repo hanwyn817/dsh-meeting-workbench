@@ -239,7 +239,7 @@ function MinutesRewriteDialog({ rewrite, onClose, onApply, onFlush, notify }) {
   ])
 }
 
-function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, onSaveNow, onApplySaved, notify, onSwitchTab, onOpenExport, onReviewAnnotations }) {
+function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMeeting, onFlush, onSaveNow, onApplySaved, notify, onSwitchTab, onOpenExport, onReviewAnnotations }) {
   const shell = useRef(null)
   const draft = useRef(null)
   const width = usePanelWidth(shell)
@@ -453,7 +453,7 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
           h(Field, { key: 'people', label: '参会人员', hint: '每行一个分组，按填写顺序输出。', style: { marginTop: 12 } }, h('textarea', { className: 'mw-textarea', rows: 4, value: (data.参会人员 || []).join('\n'), 'data-position': '参会人员', onChange: e => setField('参会人员', e.target.value.split(/\n/)) })),
         ]),
         D({ key: 'res', 'data-section': 'res', tabIndex: -1 }, [
-          h(ResolutionEditor, {key:meeting.id, meetingId:meeting.id, body:resolutionBody(data), notify,
+          h(ResolutionEditor, {key:meeting.id, meetingSwitch, meetingTitle: meeting.title, meetingId:meeting.id, body:resolutionBody(data), notify,
             focused, setFocused, sourceOpen, toggleSource: () => setFocusSource(open => !open),
             onChange:value=>setField('会议决议正文',value),
             onRewrite:part=>setRewrite({...part,meetingId:meeting.id})}),
