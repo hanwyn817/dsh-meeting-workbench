@@ -3,6 +3,8 @@ function KnowledgeEdit({ record, revision, onClose, onDone }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const title = useRef(null)
+  const fields = useRef(null)
+  useFieldPosition('knowledge.edit.' + record?.id, fields, !!record)
   const changed = ['title','date','body'].some(k => form[k] !== (record?.[k] ?? (k === 'date' ? localDateStr() : '')))
   function close() {
     if (!changed || window.confirm('放弃未保存的纪要修改？')) onClose()
@@ -14,7 +16,7 @@ function KnowledgeEdit({ record, revision, onClose, onDone }) {
   }
   function field(key, label, props) {
     return h(Field, { label }, h(key === 'body' ? 'textarea' : 'input', {
-      className: key === 'body' ? 'mw-textarea' : 'mw-input', ...props,
+      'data-position': key === 'date' ? undefined : key, className: key === 'body' ? 'mw-textarea' : 'mw-input', ...props,
       value: form[key], onChange: e => setForm({ ...form, [key]: e.target.value }),
     }))
   }
@@ -22,7 +24,7 @@ function KnowledgeEdit({ record, revision, onClose, onDone }) {
     onClose: busy ? null : close, footer: h(Fragment, null,
       h(Button, { disabled: busy, onClick: close }, '取消'),
       h(Button, { busy, tone: 'primary', onClick: save, disabled: !form.title.trim() || !form.date || !form.body.trim() }, '保存纪要')) },
-    D({ className: 'mw-kb-form' },
+    D({ ref: fields, className: 'mw-kb-form' },
       field('title', '会议名称', { ref: title }), field('date', '会议日期', { type: 'date' }),
       field('body', '纪要正文', { rows: 14 }), error && h(Notice, { tone: 'error' }, error)))
 }

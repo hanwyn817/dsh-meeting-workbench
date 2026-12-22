@@ -1236,4 +1236,44 @@ await check('knowledge search filters inclusive dates, scope and all or any lite
   assert.equal(search(rows, '', {})[0].record, rows[1])
 })
 
+await check('editing position follows the field ID, stays local and ignores changed text lengths', async () => {
+  const code = await fs.readFile(path.join(root, 'src/client/33-reading.js'), 'utf8')
+  const values = new Map()
+  const localStorage = { getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, v) }
+  const document = { activeElement: null }
+  const input = id => ({
+    dataset: { position: id }, value: 'private text', selectionStart: 3, selectionEnd: 6,
+    selectionDirection: 'forward', scrollTop: 52, getClientRects: () => [1],
+    focus() { document.activeElement = this },
+    setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end },
+  })
+  const events = { addEventListener() {}, removeEventListener() {} }
+  let cleanup
+  const restore = vm.runInNewContext(code + '\nuseFieldPosition', {
+    localStorage, document, window: events, useLayoutEffect: fn => { cleanup = fn() },
+  })
+  const first = input('action.1.plan'), second = input('action.2.plan')
+  const fields = [first, second]
+  const ref = { current: { ...events, contains: el => fields.includes(el), querySelectorAll: () => fields } }
+  restore('meeting-a', ref)
+  second.focus()
+  cleanup()
+  assert(!JSON.stringify([...values]).includes(second.value))
+  document.activeElement = null
+  fields.reverse()
+  second.selectionStart = second.selectionEnd = second.scrollTop = 0
+  restore('meeting-b', ref)
+  assert.equal(document.activeElement, null)
+  cleanup()
+  restore('meeting-a', ref)
+  assert.equal(document.activeElement, second)
+  assert.deepEqual([second.selectionStart, second.selectionEnd, second.scrollTop], [3,6,52])
+  cleanup()
+  document.activeElement = null
+  second.value = ''
+  restore('meeting-a', ref)
+  assert.equal(document.activeElement, null)
+  cleanup()
+})
+
 console.log('Passed test groups:',passed)

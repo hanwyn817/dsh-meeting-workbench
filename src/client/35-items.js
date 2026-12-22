@@ -35,7 +35,14 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, standalone = fal
   const items = [...(meeting.actionItems || [])].sort((a, b) => (a.order || 0) - (b.order || 0))
   const missingCount = items.filter(a => actionMissing(a).length).length
 
-  const [expanded, setExpanded] = useState(() => new Set(items.slice(0, 1).map(a => a.id)))
+  const expansionKey = meeting.id + '.actions.expanded'
+  const [expanded, setExpanded] = useState(() => {
+    const saved = standalone && readViewSetting(expansionKey, null)
+    return new Set(Array.isArray(saved) ? saved : items.slice(0, 1).map(a => a.id))
+  })
+  useLayoutEffect(() => {
+    if (standalone) writeViewSetting(expansionKey, [...expanded])
+  }, [standalone, expansionKey, expanded])
   const root = useRef(null)
   const focusField = useRef(null)
   useLayoutEffect(() => {
@@ -226,7 +233,7 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, standalone = fal
         open && D({ key: 'fields', className: 'mw-action-fields' },
           ...ACTION_FIELD_KEYS.map(key => {
             const label = ACTION_FIELD_LABELS[key]
-            const props = { className: key === 'plan' ? 'mw-textarea' : 'mw-input', 'data-field': key, 'aria-label': label,
+            const props = { className: key === 'plan' ? 'mw-textarea' : 'mw-input', 'data-field': key, 'data-position': 'action.' + a.id + '.' + key, 'aria-label': label,
               value: a[key] || '', readOnly, onChange: e => updateOne(a.id, { [key]: e.target.value }) }
             return Lbl({ key, className: 'mw-field' },
               Span({ className: 'mw-field-title' }, label, missing.includes(label) && Span({ className: 'mw-missing' }, '待补')),

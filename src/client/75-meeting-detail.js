@@ -10,6 +10,7 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
   const [showAnnotations, setShowAnnotations] = useState(false)
   const page = useRef(null)
   useReadingPosition(meeting.id + '.page.' + tab, page)
+  useFieldPosition(meeting.id + '.field.' + tab, page)
   const tabs = [
     { id: 'info', label: '会议信息' }, { id: 'record', label: '会议记录' },
     { id: 'actions', label: '行动事项', badge: meeting.actionItems.length },

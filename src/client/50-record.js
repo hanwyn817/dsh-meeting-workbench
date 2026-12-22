@@ -395,17 +395,30 @@ function RecordWorkspace({ onCheckpoint, meeting, workspace, showAnnotations, up
   const shell = useRef(null)
   const width = usePanelWidth(shell)
   const narrow = width < 800
-  const [sideTab, setSideTab] = useState(showAnnotations ? 'annotations' : 'actions')
-  const [sideChoice, setSideOpen] = useState(showAnnotations ? true : null)
-  const sideOpen = sideChoice ?? width >= 980
-  const [rightWidth, setRightWidth] = useState(() => { try { return Number(localStorage.getItem('mw.rightWidth')) || 360 } catch { return 360 } })
+  const layout = meeting.id + '.record.'
+  const [sideTab, setSideTab] = useViewSetting(layout + 'tab', 'actions')
+  const [sideChoice, setSideChoice] = useViewSetting(layout + 'side', null)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const sideOpen = narrow ? drawerOpen : (sideChoice ?? width >= 980)
+  const setSideOpen = narrow ? setDrawerOpen : setSideChoice
+  const [rightWidth, setRightWidth] = useViewSetting(layout + 'width', () => {
+    try { return Number(localStorage.getItem('mw.rightWidth')) || 360 } catch { return 360 }
+  })
+  const sideScroll = useRef(null)
   const [drag, setDrag] = useState(null)
   const [focusMode, setFocusMode] = useViewSetting(meeting.id + '.record.focus', false)
   const [zoom, setZoom] = useViewSetting('zoom.record', 100)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [previewVersion, setPreviewVersion] = useState(null)
-  useEffect(() => { try { localStorage.setItem('mw.rightWidth', String(rightWidth)) } catch {} }, [rightWidth])
-  useEffect(() => { if (narrow) setSideOpen(null) }, [narrow])
+  useReadingPosition(layout + 'scroll.' + sideTab, sideScroll, sideOpen && !focusMode)
+  useFieldPosition(layout + 'field', shell, width > 0)
+  useLayoutEffect(() => {
+    if (!showAnnotations) return
+    setFocusMode(false)
+    setSideTab('annotations')
+    setSideChoice(true)
+    setDrawerOpen(true)
+  }, [showAnnotations])
   useEffect(() => {
     if (!drag) return
     const move = event => {
@@ -517,7 +530,7 @@ function RecordWorkspace({ onCheckpoint, meeting, workspace, showAnnotations, up
         ].map(([id, label]) => h('button', { key: id, type: 'button', 'aria-pressed': sideTab === id, className: `mw-side-tab ${sideTab === id ? 'mw-on' : ''}`, onClick: () => setSideTab(id) }, label))),
         h(IconButton, { key: 'x', icon: 'close', title: '收起事项面板', onClick: () => setSideOpen(false) }),
       ]),
-      D({ key: 'scroll', className: 'mw-side-scroll' }, [
+      D({ key: 'scroll', ref: sideScroll, className: 'mw-side-scroll' }, [
         sideTab === 'actions' ? h(ActionItemsEditor, { meeting, updateMeeting, workspace, onLocate: locateQuote, notify, onFlush }) : null,
         sideTab === 'followups' ? h(MeetingFollowUpsTab, { key: 'fl', meeting, updateMeeting, compact: true }) : null,
         sideTab === 'annotations' ? h(AnnotationsPanel, { meeting, updateMeeting, onLocate: locateQuote, notify }) : null,

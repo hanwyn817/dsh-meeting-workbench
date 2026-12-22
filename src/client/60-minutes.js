@@ -248,8 +248,9 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
   const [focusChoice, setFocused] = useViewSetting(meeting.id + '.minutes.focus', false)
   const focused = focusChoice && !!meeting.minutes.data
   const [focusSource, setFocusSource] = useViewSetting(meeting.id + '.focusSource', false)
-  const [sourceWidth, setSourceWidth] = useViewSetting('sourceWidth', 360)
+  const [sourceWidth, setSourceWidth] = useViewSetting(meeting.id + '.sourceWidth', () => readViewSetting('sourceWidth', 360))
   useReadingPosition(meeting.id + '.draft', draft, !focused)
+  useFieldPosition(meeting.id + '.minutes.field', draft)
   const sourceOpen = focused ? focusSource : sourceChoice ?? !narrow
   const setSourceOpen = focused ? setFocusSource : setSourceChoice
   const drawer = focused ? width < 600 : narrow
@@ -442,14 +443,14 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
               [fmtDateTime(meeting.minutes.updatedAt), meeting.minutes.generatedBy?.model].filter(Boolean).join(' · ')),
           h(Button, { key: 'sync', size: 'sm', onClick: syncBasics, title: '把会议信息中的名称、时间、地点、主题和实际参会人员同步过来' }, '同步会议信息')),
           D({ key: 'g2', className: 'mw-grid2' }, [
-            h(Field, { key: 'name', label: '会议名称（完整标题）' }, h('input', { className: 'mw-input', value: data.会议名称 || '', onChange: e => setField('会议名称', e.target.value), placeholder: '使用最终确认的完整标题，不要重复加“会议纪要”' })),
-            h(Field, { key: 'time', label: '会议时间' }, h('input', { className: 'mw-input', value: data.会议时间 || '', onChange: e => setField('会议时间', e.target.value) })),
+            h(Field, { key: 'name', label: '会议名称（完整标题）' }, h('input', { className: 'mw-input', value: data.会议名称 || '', 'data-position': '会议名称', onChange: e => setField('会议名称', e.target.value), placeholder: '使用最终确认的完整标题，不要重复加“会议纪要”' })),
+            h(Field, { key: 'time', label: '会议时间' }, h('input', { className: 'mw-input', value: data.会议时间 || '', 'data-position': '会议时间', onChange: e => setField('会议时间', e.target.value) })),
           ]),
           D({ key: 'g2b', className: 'mw-grid2', style: { marginTop: 8 } }, [
-            h(Field, { key: 'loc', label: '会议地点' }, h('input', { className: 'mw-input', value: data.会议地点 || '', onChange: e => setField('会议地点', e.target.value) })),
-            h(Field, { key: 'theme', label: '会议主题' }, h('input', { className: 'mw-input', value: data.会议主题 || '', onChange: e => setField('会议主题', e.target.value) })),
+            h(Field, { key: 'loc', label: '会议地点' }, h('input', { className: 'mw-input', value: data.会议地点 || '', 'data-position': '会议地点', onChange: e => setField('会议地点', e.target.value) })),
+            h(Field, { key: 'theme', label: '会议主题' }, h('input', { className: 'mw-input', value: data.会议主题 || '', 'data-position': '会议主题', onChange: e => setField('会议主题', e.target.value) })),
           ]),
-          h(Field, { key: 'people', label: '参会人员', hint: '每行一个分组，按填写顺序输出。', style: { marginTop: 12 } }, h('textarea', { className: 'mw-textarea', rows: 4, value: (data.参会人员 || []).join('\n'), onChange: e => setField('参会人员', e.target.value.split(/\n/)) })),
+          h(Field, { key: 'people', label: '参会人员', hint: '每行一个分组，按填写顺序输出。', style: { marginTop: 12 } }, h('textarea', { className: 'mw-textarea', rows: 4, value: (data.参会人员 || []).join('\n'), 'data-position': '参会人员', onChange: e => setField('参会人员', e.target.value.split(/\n/)) })),
         ]),
         D({ key: 'res', 'data-section': 'res', tabIndex: -1 }, [
           h(ResolutionEditor, {key:meeting.id, meetingId:meeting.id, body:resolutionBody(data), notify,
@@ -460,13 +461,13 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
         D({ key: 'pub', 'data-section': 'pub', tabIndex: -1 }, [
           D({ key: 'h', className: 'mw-section-title' }, '发布信息'),
           D({ key: 'g1', className: 'mw-grid3' }, [
-            h(Field, { key: 'to', label: '主送' }, h('input', { className: 'mw-input', value: data.主送 || '', onChange: e => setField('主送', e.target.value) })),
-            h(Field, { key: 'cc', label: '抄送' }, h('input', { className: 'mw-input', value: data.抄送 || '', onChange: e => setField('抄送', e.target.value) })),
-            h(Field, { key: 'level', label: '密级' }, h('input', { className: 'mw-input', value: data.密级 || '', onChange: e => setField('密级', e.target.value) })),
-            h(Field, { key: 'dept', label: '发布部门' }, h('input', { className: 'mw-input', value: data.发布部门 || '', onChange: e => setField('发布部门', e.target.value) })),
-            h(Field, { key: 'date', label: '发布日期' }, h('input', { className: 'mw-input', value: data.发布日期 || '', onChange: e => setField('发布日期', e.target.value) })),
-            h(Field, { key: 'rec', label: '记录人' }, h('input', { className: 'mw-input', value: data.记录人 || '', onChange: e => setField('记录人', e.target.value) })),
-            h(Field, { key: 'sign', label: '审核 / 签发人' }, h('input', { className: 'mw-input', value: data.签发人 || '', onChange: e => setField('签发人', e.target.value) })),
+            h(Field, { key: 'to', label: '主送' }, h('input', { className: 'mw-input', value: data.主送 || '', 'data-position': '主送', onChange: e => setField('主送', e.target.value) })),
+            h(Field, { key: 'cc', label: '抄送' }, h('input', { className: 'mw-input', value: data.抄送 || '', 'data-position': '抄送', onChange: e => setField('抄送', e.target.value) })),
+            h(Field, { key: 'level', label: '密级' }, h('input', { className: 'mw-input', value: data.密级 || '', 'data-position': '密级', onChange: e => setField('密级', e.target.value) })),
+            h(Field, { key: 'dept', label: '发布部门' }, h('input', { className: 'mw-input', value: data.发布部门 || '', 'data-position': '发布部门', onChange: e => setField('发布部门', e.target.value) })),
+            h(Field, { key: 'date', label: '发布日期' }, h('input', { className: 'mw-input', value: data.发布日期 || '', 'data-position': '发布日期', onChange: e => setField('发布日期', e.target.value) })),
+            h(Field, { key: 'rec', label: '记录人' }, h('input', { className: 'mw-input', value: data.记录人 || '', 'data-position': '记录人', onChange: e => setField('记录人', e.target.value) })),
+            h(Field, { key: 'sign', label: '审核 / 签发人' }, h('input', { className: 'mw-input', value: data.签发人 || '', 'data-position': '签发人', onChange: e => setField('签发人', e.target.value) })),
           ]),
           h('div', { key: 'hint', className: 'mw-xs mw-muted', style: { marginTop: 8, lineHeight: 1.6 } }, '默认值来自设置；修改这里只影响当前纪要，不会改动设置，也不会修改已经生成的历史纪要。'),
         ]),

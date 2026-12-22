@@ -12,7 +12,7 @@ function FollowUpRow({ item, source, onOpen, onChange, onDelete, autoFocus }) {
     Inp({ type: 'checkbox', checked: !!item.completed,
       'aria-label': (item.completed ? '取消完成 ' : '完成 ') + (title || '未命名事项'),
       onChange: e => onChange({ completed: e.target.checked }) }),
-    TA({ className: 'mw-follow-text', 'aria-label': '事项内容', value: title, rows: 1,
+    TA({ className: 'mw-follow-text', 'data-position': 'follow.' + item.id, 'aria-label': '事项内容', value: title, rows: 1,
       autoFocus, placeholder: '填写事项内容', onChange: e => onChange({ title: e.target.value }) }),
     onOpen ? Btn({ type: 'button', className: 'mw-follow-link', onClick: onOpen, title: source },
       h(Icon, { name: 'calendar', size: 14 }), Span({ className: 'mw-ellipsis' }, source), h(Icon, { name: 'chevronRight', size: 13 })) : null,

@@ -1458,25 +1458,25 @@ function MeetingInfoForm({ meeting, updateMeeting, summaries, notify }) {
   return D({ className: 'mw-info-form' }, [
     D({ key: 'title', className: 'mw-field' }, [
       h('span', { key: 'l', className: 'mw-field-title' }, '会议名称'),
-      h('input', { key: 'i', className: 'mw-input', style: { fontSize: 17, fontWeight: 600, minHeight: 36 }, value: meeting.title || '', placeholder: '请输入会议名称', onChange: e => field('title', e.target.value) }),
+      h('input', { key: 'i', className: 'mw-input', style: { fontSize: 17, fontWeight: 600, minHeight: 36 }, value: meeting.title || '', placeholder: '请输入会议名称', 'data-position': 'title', onChange: e => field('title', e.target.value) }),
     ]),
     D({ key: 'time', className: 'mw-grid4', style: { marginTop: 10 } }, [
       h(Field, { key: 'd', label: '会议日期' }, h('input', { className: 'mw-input', type: 'date', value: meeting.date || '', onChange: e => field('date', e.target.value) })),
       h(Field, { key: 's', label: '开始时间' }, h('input', { className: 'mw-input', type: 'time', value: meeting.startTime || '', onChange: e => field('startTime', e.target.value) })),
       h(Field, { key: 'e', label: '结束时间' }, h('input', { className: 'mw-input', type: 'time', value: meeting.endTime || '', onChange: e => field('endTime', e.target.value) })),
-      h(Field, { key: 'l', label: '会议地点' }, [h('input', { key: 'i', className: 'mw-input', list: 'mw-location-list', value: meeting.location || '', placeholder: '例如：一号会议室', onChange: e => field('location', e.target.value) }), h('datalist', { key: 'd', id: 'mw-location-list' }, locations.map(x => h('option', { key: x, value: x })))]),
+      h(Field, { key: 'l', label: '会议地点' }, [h('input', { key: 'i', className: 'mw-input', list: 'mw-location-list', value: meeting.location || '', placeholder: '例如：一号会议室', 'data-position': 'location', onChange: e => field('location', e.target.value) }), h('datalist', { key: 'd', id: 'mw-location-list' }, locations.map(x => h('option', { key: x, value: x })))]),
     ]),
     D({ key: 'status', style: { maxWidth: 260, marginTop: 10 } }, [
       h(Field, { key: 'st', label: '会议状态', hint: '状态仅用于辨识整理进度，可手动调整。' }, h('select', { className: 'mw-select', value: meeting.status || 'upcoming', onChange: e => field('status', e.target.value) }, STATUS_ORDER.map(s => h('option', { key: s, value: s }, STATUS_META[s].label)))),
     ]),
-    h(Field, { key: 'theme', label: '会议主题', style: { marginTop: 10 } }, h('textarea', { className: 'mw-textarea', rows: 2, value: meeting.theme || '', placeholder: '可多行输入会议主题 / 议题背景', onChange: e => field('theme', e.target.value) })),
+    h(Field, { key: 'theme', label: '会议主题', style: { marginTop: 10 } }, h('textarea', { className: 'mw-textarea', rows: 2, value: meeting.theme || '', placeholder: '可多行输入会议主题 / 议题背景', 'data-position': 'theme', onChange: e => field('theme', e.target.value) })),
     h(Field, { key: 'participants', label: '参会人员（直接输入文本）', hint: '每行一组，按需填写，例如：组长、XXX、XXX / 项目组：XXX、XXX。正式纪要和 AI 整理直接使用这段文本。', style: { marginTop: 14 } }, h('textarea', {
       className: 'mw-textarea', rows: 5, value: meeting.participantText || '',
       placeholder: '组长、XXX、XXX\n项目组：XXX、XXX\n运营组：XXX',
-      onChange: e => field('participantText', e.target.value),
+      'data-position': 'participantText', onChange: e => field('participantText', e.target.value),
     })),
     h('div', { key: 'mat' }, h(MaterialsEditor, { meeting, updateMeeting })),
-    h(Field, { key: 'remarks', label: '备注（仅内部使用）', hint: '备注只用于你自己，不会发送给 AI，也不会进入正式纪要或 Word。', style: { marginTop: 14 } }, h('textarea', { className: 'mw-textarea', rows: 2, value: meeting.remarks || '', onChange: e => field('remarks', e.target.value) })),
+    h(Field, { key: 'remarks', label: '备注（仅内部使用）', hint: '备注只用于你自己，不会发送给 AI，也不会进入正式纪要或 Word。', style: { marginTop: 14 } }, h('textarea', { className: 'mw-textarea', rows: 2, value: meeting.remarks || '', 'data-position': 'remarks', onChange: e => field('remarks', e.target.value) })),
   ])
 }
 
@@ -1613,7 +1613,7 @@ function writeViewSetting(key, value) {
 
 // MeetingDetail is keyed by meeting ID, so settings are loaded once on each visit.
 function useViewSetting(key, fallback) {
-  const [value, setValue] = useState(() => readViewSetting(key, fallback))
+  const [value, setValue] = useState(() => readViewSetting(key, typeof fallback === 'function' ? fallback() : fallback))
   useLayoutEffect(() => { writeViewSetting(key, value) }, [key, value])
   return [value, setValue]
 }
@@ -1665,10 +1665,25 @@ function useEditorCaret(key, ref) {
     if (Array.isArray(saved?.path) && saved.length === root.textContent.length) {
       let node = root
       for (const index of saved.path) node = node?.childNodes[index]
-      if (node && Number.isInteger(saved.offset) && saved.offset >= 0 && saved.offset <= (node.nodeType === 3 ? node.length : node.childNodes.length)) {
-        root.focus({ preventScroll: true })
-        window.getSelection().collapse(node, saved.offset)
+      let offset = saved.offset
+      const valid = node && Number.isInteger(offset) && offset >= 0 &&
+        offset <= (node.nodeType === 3 ? node.length : node.childNodes.length)
+      // Saving and reopening can merge adjacent text nodes or normalize bold runs.
+      if (!valid || (saved.textOffset != null && caretOffset(root, node, offset) !== saved.textOffset)) {
+        const range = Number.isInteger(saved.textOffset) && textOffsetRange(root, saved.textOffset, saved.textOffset)
+        node = range?.startContainer
+        offset = range?.startOffset
       }
+      if (node) {
+        root.focus({ preventScroll: true })
+        window.getSelection().collapse(node, offset)
+      }
+    }
+    function caretOffset(el, node, offset) {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      range.setEnd(node, offset)
+      return range.toString().length
     }
     let timer
     function remember() {
@@ -1680,7 +1695,8 @@ function useEditorCaret(key, ref) {
         path.unshift(Array.prototype.indexOf.call(node.parentNode.childNodes, node))
         node = node.parentNode
       }
-      writeViewSetting(key, { path, offset: sel.focusOffset, length: root.textContent.length })
+      writeViewSetting(key, { path, offset: sel.focusOffset, length: root.textContent.length,
+        textOffset: caretOffset(root, sel.focusNode, sel.focusOffset) })
     }
     function schedule() {
       clearTimeout(timer)
@@ -1697,6 +1713,42 @@ function useEditorCaret(key, ref) {
       window.removeEventListener('pagehide', remember)
     }
   }, [key, ref])
+}
+
+// Stable keys keep the caret attached to the same item even after reordering.
+function useFieldPosition(key, ref, ready = true) {
+  useLayoutEffect(() => {
+    const root = ref.current
+    if (!root || !ready) return
+    const saved = readViewSetting(key, null)
+    if (saved?.field) {
+      const input = [...root.querySelectorAll('[data-position]')].find(el => el.dataset.position === saved.field)
+      if (input?.getClientRects().length && input.value.length === saved.length) {
+        input.focus({ preventScroll: true })
+        input.setSelectionRange(saved.start, saved.end, saved.direction)
+        input.scrollTop = saved.scroll
+      }
+    }
+    function remember(input) {
+      if (!input?.dataset?.position || !root.contains(input)) return
+      writeViewSetting(key, { field: input.dataset.position, length: input.value.length,
+        start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection, scroll: input.scrollTop })
+    }
+    function save() { remember(document.activeElement) }
+    function blur(event) { remember(event.target) }
+    function focus(event) {
+      if (event.target.isContentEditable) writeViewSetting(key, null)
+    }
+    root.addEventListener('focusout', blur)
+    root.addEventListener('focusin', focus)
+    window.addEventListener('pagehide', save)
+    return () => {
+      save()
+      root.removeEventListener('focusout', blur)
+      root.removeEventListener('focusin', focus)
+      window.removeEventListener('pagehide', save)
+    }
+  }, [key, ref, ready])
 }
 
 
@@ -1738,7 +1790,14 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, standalone = fal
   const items = [...(meeting.actionItems || [])].sort((a, b) => (a.order || 0) - (b.order || 0))
   const missingCount = items.filter(a => actionMissing(a).length).length
 
-  const [expanded, setExpanded] = useState(() => new Set(items.slice(0, 1).map(a => a.id)))
+  const expansionKey = meeting.id + '.actions.expanded'
+  const [expanded, setExpanded] = useState(() => {
+    const saved = standalone && readViewSetting(expansionKey, null)
+    return new Set(Array.isArray(saved) ? saved : items.slice(0, 1).map(a => a.id))
+  })
+  useLayoutEffect(() => {
+    if (standalone) writeViewSetting(expansionKey, [...expanded])
+  }, [standalone, expansionKey, expanded])
   const root = useRef(null)
   const focusField = useRef(null)
   useLayoutEffect(() => {
@@ -1929,7 +1988,7 @@ function ActionItemsEditor({ meeting, updateMeeting, workspace, standalone = fal
         open && D({ key: 'fields', className: 'mw-action-fields' },
           ...ACTION_FIELD_KEYS.map(key => {
             const label = ACTION_FIELD_LABELS[key]
-            const props = { className: key === 'plan' ? 'mw-textarea' : 'mw-input', 'data-field': key, 'aria-label': label,
+            const props = { className: key === 'plan' ? 'mw-textarea' : 'mw-input', 'data-field': key, 'data-position': 'action.' + a.id + '.' + key, 'aria-label': label,
               value: a[key] || '', readOnly, onChange: e => updateOne(a.id, { [key]: e.target.value }) }
             return Lbl({ key, className: 'mw-field' },
               Span({ className: 'mw-field-title' }, label, missing.includes(label) && Span({ className: 'mw-missing' }, '待补')),
@@ -2789,17 +2848,30 @@ function RecordWorkspace({ onCheckpoint, meeting, workspace, showAnnotations, up
   const shell = useRef(null)
   const width = usePanelWidth(shell)
   const narrow = width < 800
-  const [sideTab, setSideTab] = useState(showAnnotations ? 'annotations' : 'actions')
-  const [sideChoice, setSideOpen] = useState(showAnnotations ? true : null)
-  const sideOpen = sideChoice ?? width >= 980
-  const [rightWidth, setRightWidth] = useState(() => { try { return Number(localStorage.getItem('mw.rightWidth')) || 360 } catch { return 360 } })
+  const layout = meeting.id + '.record.'
+  const [sideTab, setSideTab] = useViewSetting(layout + 'tab', 'actions')
+  const [sideChoice, setSideChoice] = useViewSetting(layout + 'side', null)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const sideOpen = narrow ? drawerOpen : (sideChoice ?? width >= 980)
+  const setSideOpen = narrow ? setDrawerOpen : setSideChoice
+  const [rightWidth, setRightWidth] = useViewSetting(layout + 'width', () => {
+    try { return Number(localStorage.getItem('mw.rightWidth')) || 360 } catch { return 360 }
+  })
+  const sideScroll = useRef(null)
   const [drag, setDrag] = useState(null)
   const [focusMode, setFocusMode] = useViewSetting(meeting.id + '.record.focus', false)
   const [zoom, setZoom] = useViewSetting('zoom.record', 100)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [previewVersion, setPreviewVersion] = useState(null)
-  useEffect(() => { try { localStorage.setItem('mw.rightWidth', String(rightWidth)) } catch {} }, [rightWidth])
-  useEffect(() => { if (narrow) setSideOpen(null) }, [narrow])
+  useReadingPosition(layout + 'scroll.' + sideTab, sideScroll, sideOpen && !focusMode)
+  useFieldPosition(layout + 'field', shell, width > 0)
+  useLayoutEffect(() => {
+    if (!showAnnotations) return
+    setFocusMode(false)
+    setSideTab('annotations')
+    setSideChoice(true)
+    setDrawerOpen(true)
+  }, [showAnnotations])
   useEffect(() => {
     if (!drag) return
     const move = event => {
@@ -2911,7 +2983,7 @@ function RecordWorkspace({ onCheckpoint, meeting, workspace, showAnnotations, up
         ].map(([id, label]) => h('button', { key: id, type: 'button', 'aria-pressed': sideTab === id, className: `mw-side-tab ${sideTab === id ? 'mw-on' : ''}`, onClick: () => setSideTab(id) }, label))),
         h(IconButton, { key: 'x', icon: 'close', title: '收起事项面板', onClick: () => setSideOpen(false) }),
       ]),
-      D({ key: 'scroll', className: 'mw-side-scroll' }, [
+      D({ key: 'scroll', ref: sideScroll, className: 'mw-side-scroll' }, [
         sideTab === 'actions' ? h(ActionItemsEditor, { meeting, updateMeeting, workspace, onLocate: locateQuote, notify, onFlush }) : null,
         sideTab === 'followups' ? h(MeetingFollowUpsTab, { key: 'fl', meeting, updateMeeting, compact: true }) : null,
         sideTab === 'annotations' ? h(AnnotationsPanel, { meeting, updateMeeting, onLocate: locateQuote, notify }) : null,
@@ -3654,8 +3726,9 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
   const [focusChoice, setFocused] = useViewSetting(meeting.id + '.minutes.focus', false)
   const focused = focusChoice && !!meeting.minutes.data
   const [focusSource, setFocusSource] = useViewSetting(meeting.id + '.focusSource', false)
-  const [sourceWidth, setSourceWidth] = useViewSetting('sourceWidth', 360)
+  const [sourceWidth, setSourceWidth] = useViewSetting(meeting.id + '.sourceWidth', () => readViewSetting('sourceWidth', 360))
   useReadingPosition(meeting.id + '.draft', draft, !focused)
+  useFieldPosition(meeting.id + '.minutes.field', draft)
   const sourceOpen = focused ? focusSource : sourceChoice ?? !narrow
   const setSourceOpen = focused ? setFocusSource : setSourceChoice
   const drawer = focused ? width < 600 : narrow
@@ -3848,14 +3921,14 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
               [fmtDateTime(meeting.minutes.updatedAt), meeting.minutes.generatedBy?.model].filter(Boolean).join(' · ')),
           h(Button, { key: 'sync', size: 'sm', onClick: syncBasics, title: '把会议信息中的名称、时间、地点、主题和实际参会人员同步过来' }, '同步会议信息')),
           D({ key: 'g2', className: 'mw-grid2' }, [
-            h(Field, { key: 'name', label: '会议名称（完整标题）' }, h('input', { className: 'mw-input', value: data.会议名称 || '', onChange: e => setField('会议名称', e.target.value), placeholder: '使用最终确认的完整标题，不要重复加“会议纪要”' })),
-            h(Field, { key: 'time', label: '会议时间' }, h('input', { className: 'mw-input', value: data.会议时间 || '', onChange: e => setField('会议时间', e.target.value) })),
+            h(Field, { key: 'name', label: '会议名称（完整标题）' }, h('input', { className: 'mw-input', value: data.会议名称 || '', 'data-position': '会议名称', onChange: e => setField('会议名称', e.target.value), placeholder: '使用最终确认的完整标题，不要重复加“会议纪要”' })),
+            h(Field, { key: 'time', label: '会议时间' }, h('input', { className: 'mw-input', value: data.会议时间 || '', 'data-position': '会议时间', onChange: e => setField('会议时间', e.target.value) })),
           ]),
           D({ key: 'g2b', className: 'mw-grid2', style: { marginTop: 8 } }, [
-            h(Field, { key: 'loc', label: '会议地点' }, h('input', { className: 'mw-input', value: data.会议地点 || '', onChange: e => setField('会议地点', e.target.value) })),
-            h(Field, { key: 'theme', label: '会议主题' }, h('input', { className: 'mw-input', value: data.会议主题 || '', onChange: e => setField('会议主题', e.target.value) })),
+            h(Field, { key: 'loc', label: '会议地点' }, h('input', { className: 'mw-input', value: data.会议地点 || '', 'data-position': '会议地点', onChange: e => setField('会议地点', e.target.value) })),
+            h(Field, { key: 'theme', label: '会议主题' }, h('input', { className: 'mw-input', value: data.会议主题 || '', 'data-position': '会议主题', onChange: e => setField('会议主题', e.target.value) })),
           ]),
-          h(Field, { key: 'people', label: '参会人员', hint: '每行一个分组，按填写顺序输出。', style: { marginTop: 12 } }, h('textarea', { className: 'mw-textarea', rows: 4, value: (data.参会人员 || []).join('\n'), onChange: e => setField('参会人员', e.target.value.split(/\n/)) })),
+          h(Field, { key: 'people', label: '参会人员', hint: '每行一个分组，按填写顺序输出。', style: { marginTop: 12 } }, h('textarea', { className: 'mw-textarea', rows: 4, value: (data.参会人员 || []).join('\n'), 'data-position': '参会人员', onChange: e => setField('参会人员', e.target.value.split(/\n/)) })),
         ]),
         D({ key: 'res', 'data-section': 'res', tabIndex: -1 }, [
           h(ResolutionEditor, {key:meeting.id, meetingId:meeting.id, body:resolutionBody(data), notify,
@@ -3866,13 +3939,13 @@ function MinutesTab({ onCheckpoint, meeting, workspace, updateMeeting, onFlush, 
         D({ key: 'pub', 'data-section': 'pub', tabIndex: -1 }, [
           D({ key: 'h', className: 'mw-section-title' }, '发布信息'),
           D({ key: 'g1', className: 'mw-grid3' }, [
-            h(Field, { key: 'to', label: '主送' }, h('input', { className: 'mw-input', value: data.主送 || '', onChange: e => setField('主送', e.target.value) })),
-            h(Field, { key: 'cc', label: '抄送' }, h('input', { className: 'mw-input', value: data.抄送 || '', onChange: e => setField('抄送', e.target.value) })),
-            h(Field, { key: 'level', label: '密级' }, h('input', { className: 'mw-input', value: data.密级 || '', onChange: e => setField('密级', e.target.value) })),
-            h(Field, { key: 'dept', label: '发布部门' }, h('input', { className: 'mw-input', value: data.发布部门 || '', onChange: e => setField('发布部门', e.target.value) })),
-            h(Field, { key: 'date', label: '发布日期' }, h('input', { className: 'mw-input', value: data.发布日期 || '', onChange: e => setField('发布日期', e.target.value) })),
-            h(Field, { key: 'rec', label: '记录人' }, h('input', { className: 'mw-input', value: data.记录人 || '', onChange: e => setField('记录人', e.target.value) })),
-            h(Field, { key: 'sign', label: '审核 / 签发人' }, h('input', { className: 'mw-input', value: data.签发人 || '', onChange: e => setField('签发人', e.target.value) })),
+            h(Field, { key: 'to', label: '主送' }, h('input', { className: 'mw-input', value: data.主送 || '', 'data-position': '主送', onChange: e => setField('主送', e.target.value) })),
+            h(Field, { key: 'cc', label: '抄送' }, h('input', { className: 'mw-input', value: data.抄送 || '', 'data-position': '抄送', onChange: e => setField('抄送', e.target.value) })),
+            h(Field, { key: 'level', label: '密级' }, h('input', { className: 'mw-input', value: data.密级 || '', 'data-position': '密级', onChange: e => setField('密级', e.target.value) })),
+            h(Field, { key: 'dept', label: '发布部门' }, h('input', { className: 'mw-input', value: data.发布部门 || '', 'data-position': '发布部门', onChange: e => setField('发布部门', e.target.value) })),
+            h(Field, { key: 'date', label: '发布日期' }, h('input', { className: 'mw-input', value: data.发布日期 || '', 'data-position': '发布日期', onChange: e => setField('发布日期', e.target.value) })),
+            h(Field, { key: 'rec', label: '记录人' }, h('input', { className: 'mw-input', value: data.记录人 || '', 'data-position': '记录人', onChange: e => setField('记录人', e.target.value) })),
+            h(Field, { key: 'sign', label: '审核 / 签发人' }, h('input', { className: 'mw-input', value: data.签发人 || '', 'data-position': '签发人', onChange: e => setField('签发人', e.target.value) })),
           ]),
           h('div', { key: 'hint', className: 'mw-xs mw-muted', style: { marginTop: 8, lineHeight: 1.6 } }, '默认值来自设置；修改这里只影响当前纪要，不会改动设置，也不会修改已经生成的历史纪要。'),
         ]),
@@ -3912,7 +3985,7 @@ function FollowUpRow({ item, source, onOpen, onChange, onDelete, autoFocus }) {
     Inp({ type: 'checkbox', checked: !!item.completed,
       'aria-label': (item.completed ? '取消完成 ' : '完成 ') + (title || '未命名事项'),
       onChange: e => onChange({ completed: e.target.checked }) }),
-    TA({ className: 'mw-follow-text', 'aria-label': '事项内容', value: title, rows: 1,
+    TA({ className: 'mw-follow-text', 'data-position': 'follow.' + item.id, 'aria-label': '事项内容', value: title, rows: 1,
       autoFocus, placeholder: '填写事项内容', onChange: e => onChange({ title: e.target.value }) }),
     onOpen ? Btn({ type: 'button', className: 'mw-follow-link', onClick: onOpen, title: source },
       h(Icon, { name: 'calendar', size: 14 }), Span({ className: 'mw-ellipsis' }, source), h(Icon, { name: 'chevronRight', size: 13 })) : null,
@@ -3966,6 +4039,8 @@ function KnowledgeEdit({ record, revision, onClose, onDone }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const title = useRef(null)
+  const fields = useRef(null)
+  useFieldPosition('knowledge.edit.' + record?.id, fields, !!record)
   const changed = ['title','date','body'].some(k => form[k] !== (record?.[k] ?? (k === 'date' ? localDateStr() : '')))
   function close() {
     if (!changed || window.confirm('放弃未保存的纪要修改？')) onClose()
@@ -3977,7 +4052,7 @@ function KnowledgeEdit({ record, revision, onClose, onDone }) {
   }
   function field(key, label, props) {
     return h(Field, { label }, h(key === 'body' ? 'textarea' : 'input', {
-      className: key === 'body' ? 'mw-textarea' : 'mw-input', ...props,
+      'data-position': key === 'date' ? undefined : key, className: key === 'body' ? 'mw-textarea' : 'mw-input', ...props,
       value: form[key], onChange: e => setForm({ ...form, [key]: e.target.value }),
     }))
   }
@@ -3985,7 +4060,7 @@ function KnowledgeEdit({ record, revision, onClose, onDone }) {
     onClose: busy ? null : close, footer: h(Fragment, null,
       h(Button, { disabled: busy, onClick: close }, '取消'),
       h(Button, { busy, tone: 'primary', onClick: save, disabled: !form.title.trim() || !form.date || !form.body.trim() }, '保存纪要')) },
-    D({ className: 'mw-kb-form' },
+    D({ ref: fields, className: 'mw-kb-form' },
       field('title', '会议名称', { ref: title }), field('date', '会议日期', { type: 'date' }),
       field('body', '纪要正文', { rows: 14 }), error && h(Notice, { tone: 'error' }, error)))
 }
@@ -4952,6 +5027,7 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
   const [showAnnotations, setShowAnnotations] = useState(false)
   const page = useRef(null)
   useReadingPosition(meeting.id + '.page.' + tab, page)
+  useFieldPosition(meeting.id + '.field.' + tab, page)
   const tabs = [
     { id: 'info', label: '会议信息' }, { id: 'record', label: '会议记录' },
     { id: 'actions', label: '行动事项', badge: meeting.actionItems.length },
