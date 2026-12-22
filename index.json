@@ -11,13 +11,25 @@
         "en": "Meeting Workbench",
         "zh": "会议工作台"
       },
-      "description": "会议记录、个人跟进、日历导入与 Word 纪要生成。",
+      "description": "会议记录、会议知识库、个人跟进、日历导入与 Word 纪要生成。",
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSI+CiAgPHJlY3QgeD0iOCIgeT0iMTEiIHdpZHRoPSI0OCIgaGVpZ2h0PSI0NSIgcng9IjEwIiBmaWxsPSIjMmY2YjU1Ii8+CiAgPHJlY3QgeD0iOCIgeT0iMTEiIHdpZHRoPSI0OCIgaGVpZ2h0PSI0NSIgcng9IjEwIiBzdHJva2U9IiMxZjRjM2MiIHN0cm9rZS13aWR0aD0iMiIvPgogIDxyZWN0IHg9IjE1IiB5PSIxOCIgd2lkdGg9IjM0IiBoZWlnaHQ9IjMxIiByeD0iNSIgZmlsbD0iI2Y3ZmJmOCIvPgogIDxwYXRoIGQ9Ik0xNSAyNmgzNCIgc3Ryb2tlPSIjMmY2YjU1IiBzdHJva2Utd2lkdGg9IjIiLz4KICA8cGF0aCBkPSJNMjMgMTV2OE00MSAxNXY4IiBzdHJva2U9IiNmN2ZiZjgiIHN0cm9rZS13aWR0aD0iNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+CiAgPHBhdGggZD0iTTIyIDM0aDlNMjIgNDFoMTgiIHN0cm9rZT0iIzJmNmI1NSIgc3Ryb2tlLXdpZHRoPSIyLjQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgogIDxjaXJjbGUgY3g9IjQ0IiBjeT0iNDMiIHI9IjEwIiBmaWxsPSIjZDRhMjRjIi8+CiAgPHBhdGggZD0ibTM5LjUgNDMuMiAzIDMgNS41LTYiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIyLjQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPgo8L3N2Zz4K",
       "homepage": "https://github.com/hanwyn817/dsh-meeting-workbench",
       "repository": {
         "url": "https://github.com/hanwyn817/dsh-meeting-workbench"
       },
       "versions": [
+        {
+          "version": "2.0.0",
+          "publishTimestamp": 1797950038,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/hanwyn817/dsh-meeting-workbench",
+            "commit": "3d6489f48f196f5e7c07ac7396526517f80295c4"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4"
+          }
+        },
         {
           "version": "1.9.0",
           "publishTimestamp": 1797947558,
