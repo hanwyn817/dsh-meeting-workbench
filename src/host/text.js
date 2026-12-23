@@ -3,18 +3,7 @@ import { resolutionBody, resolutionBlocks } from '../resolutions.js'
 
 const RECORD_TAG = /<(?:[^>"']|"[^"]*"|'[^']*')*>|<[^>]*>/g
 
-export function sanitizeRecordHtml(html) {
-  return String(html ?? '')
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
-    .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, '')
-    .replace(/<(object|embed|link|meta)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-    // Attribute rules must not remove literal meeting text such as " online=1".
-    .replace(RECORD_TAG, tag => tag
-      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-      .replace(/\s(?:href|src|xlink:href)\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*')/gi, '')
-      .replace(/javascript:/gi, ''))
-}
+export { sanitizeRecordHtml } from '../record-html.js'
 
 export function decodeEntities(value) {
   return String(value ?? '')

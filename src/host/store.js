@@ -197,7 +197,7 @@ function normalizeVersion(raw, normalizeData = false) {
       ...(Array.isArray(item.actions) ? { actions: item.actions.map(normalizeActionItem) } : {}),
       templateId: asString(item.templateId), templateHash: asString(item.templateHash) } : {}),
     ...(!normalizeData ? {
-      html: asString(item.html),
+      html: sanitizeRecordHtml(item.html),
       plainText: asString(item.plainText),
       chars: Math.max(0, Math.floor(normalizeNumber(item.chars, 0))),
     } : {}),
@@ -763,6 +763,7 @@ export class MeetingStore {
       const next = normalizeWorkspaceShape(candidate, this.dataDir)
       // Uploaded template metadata is owned by template operations, not this form.
       next.templates = this.workspace.templates
+      next.settings.coremail = this.workspace.settings.coremail
       if (next.settings.templateId !== BUILTIN_TEMPLATE_ID && !next.templates.some(t => t.id === next.settings.templateId)) {
         next.settings.templateId = BUILTIN_TEMPLATE_ID
       }
@@ -785,7 +786,10 @@ export class MeetingStore {
       if (!meeting) throw new StoreError('not_found', '跟进事项不存在')
       const index = meeting.followUps.findIndex(f => f.id === id)
       if (index < 0) throw new StoreError('not_found', '跟进事项不存在')
-      const current = meeting.followUps[index]
+      // Publish the new revision only after the write succeeds.
+      meeting = { ...meeting, followUps: meeting.followUps.slice() }
+      const current = { ...meeting.followUps[index] }
+      meeting.followUps[index] = current
       const patch = isObject(payload.patch) ? payload.patch : {}
       if (!('title' in patch || 'completed' in patch)) throw new StoreError('invalid', '请提供事项内容或完成状态')
       if ('title' in patch) current.title = asString(patch.title)
@@ -793,6 +797,7 @@ export class MeetingStore {
       meeting.updatedAt = nowIso()
       meeting.revision += 1
       await this.writeMeeting(meeting)
+      this.meetings.set(meeting.id, meeting)
       return { meeting: meetingSummary(meeting), followUp: publicFollowUp(current, meeting) }
     })
   }

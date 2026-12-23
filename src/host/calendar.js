@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { parseIcs, icsRangeToUtc } from './ics.js'
 import { uniqueStrings, dateInTimeZone } from './text.js'
 
@@ -28,43 +29,55 @@ export function publicCoremailConfig(workspace, credentialStatus = null) {
     authType: cfg.authType || 'basic',
     defaultRangeDays: Number(cfg.defaultRangeDays) || 30,
     lastTest: cfg.lastTest || null,
+    reconnect: !!credentialStatus?.reconnect,
     hasSecret: !!credentialStatus?.configured,
     credentialWritable: credentialStatus?.writable !== false,
   }
 }
 
-export async function credentialStatus(ctx) {
+export function coremailBinding(config) {
+  const fields = ['provider', 'serverUrl', 'calendarUrl', 'account', 'authType']
+  return createHash('sha256').update(JSON.stringify(fields.map(key => config[key]))).digest('hex')
+}
+
+export async function credentialStatus(ctx, config) {
   try {
-    const creds = credentials(ctx)
-    if (!creds?.describeRecord) return null
-    return await creds.describeRecord(COREMAIL_CREDENTIAL_KEY)
+    const status = await credentials(ctx)?.describeRecord?.(COREMAIL_CREDENTIAL_KEY)
+    if (!status?.configured) return status
+    const configured = !!await readCoremailSecret(ctx, config)
+    return { ...status, configured, reconnect: !configured }
   } catch {
     return null
   }
 }
 
-export async function readCoremailSecret(ctx) {
-  const creds = credentials(ctx)
-  if (!creds?.readRecord) return ''
-  const record = await creds.readRecord(COREMAIL_CREDENTIAL_KEY)
-  if (!record || record.kind !== 'grant') return ''
-  return asString(record.payload?.secret)
+async function readCoremailSecret(ctx, config) {
+  const record = await credentials(ctx)?.readRecord?.(COREMAIL_CREDENTIAL_KEY)
+  if (record?.kind !== 'grant' || record.payload?.binding !== coremailBinding(config)) return ''
+  return asString(record.payload.secret)
 }
 
-export async function saveCoremailSecret(ctx, secret) {
+// Called inside the workspace write queue. Never assign a new binding to a legacy secret.
+export async function commitCoremail(ctx, current, next, secret, persist) {
+  const changed = coremailBinding(current) !== coremailBinding(next)
+  if (secret === undefined && !changed) return persist()
   const creds = credentials(ctx)
-  if (!creds?.modifyRecord) throw new CalendarError('credential_unavailable', 'DSH 系统凭据存储当前不可用，无法安全保存邮箱密码或令牌（不会降级为明文保存）。')
-  if (!secret) {
-    await creds.deleteRecord(COREMAIL_CREDENTIAL_KEY)
-    return
+  if (!creds?.readRecord || !creds.modifyRecord)
+    throw new CalendarError('credential_unavailable', 'DSH 系统凭据存储当前不可用。')
+  const previous = await creds.readRecord(COREMAIL_CREDENTIAL_KEY)
+  if (secret === undefined) {
+    if (previous) throw new CalendarError('secret_required', '更改连接时，请重新输入专用密码或令牌。')
+    return persist()
   }
-  await creds.modifyRecord(COREMAIL_CREDENTIAL_KEY, async () => ({ kind: 'grant', payload: { secret } }))
-}
-
-export async function clearCoremailSecret(ctx) {
-  const creds = credentials(ctx)
-  if (!creds?.deleteRecord) return
-  await creds.deleteRecord(COREMAIL_CREDENTIAL_KEY)
+  const put = record => record
+    ? creds.modifyRecord(COREMAIL_CREDENTIAL_KEY, async () => record)
+    : creds.deleteRecord(COREMAIL_CREDENTIAL_KEY)
+  await put(secret ? { kind: 'grant', payload: { secret, binding: coremailBinding(next) } } : null)
+  try { await persist() }
+  catch (error) {
+    await put(previous)
+    throw error
+  }
 }
 
 function authHeader(config, secret) {
@@ -73,7 +86,7 @@ function authHeader(config, secret) {
   return { Authorization: `Basic ${Buffer.from(`${config.account}:${secret}`, 'utf8').toString('base64')}` }
 }
 
-function validateHttpUrl(value, label) {
+export function validateHttpUrl(value, label) {
   let url
   try { url = new URL(value) } catch { throw new CalendarError('config_invalid', `${label}不是有效的 http(s) 地址。`) }
   if (!['http:', 'https:'].includes(url.protocol)) throw new CalendarError('config_invalid', `${label}必须使用 http:// 或 https://。`)
@@ -102,7 +115,7 @@ async function fetchWithTimeout(url, init, signal) {
   const timeout = AbortSignal.timeout(30_000)
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
   try {
-    return await fetch(url, { ...init, signal: combined, redirect: init.redirect || 'follow' })
+    return await fetch(url, { ...init, signal: combined, redirect: init.redirect || 'error' })
   } catch (error) {
     if (combined.aborted && !(signal?.aborted)) throw new CalendarError('timeout', '连接超时，请检查网络、服务器地址或稍后重试。')
     if (combined.aborted) throw new CalendarError('cancelled', '已取消日历请求。')
@@ -164,7 +177,7 @@ function extractCalendarData(body, audit) {
   return pieces.join('\n')
 }
 
-export async function fetchCaldav(config, secret, from, to, signal, redirect = 'follow', audit = {}) {
+export async function fetchCaldav(config, secret, from, to, signal, redirect = 'error', audit = {}) {
   const endpoint = resolveEndpoint(config)
   const { start, end } = icsRangeToUtc(from, to)
   const body = `<?xml version="1.0" encoding="utf-8" ?>
@@ -192,7 +205,7 @@ export async function fetchCaldav(config, secret, from, to, signal, redirect = '
 
 async function fetchIcsUrl(config, secret, signal) {
   const endpoint = resolveEndpoint(config)
-  const response = await fetchWithTimeout(endpoint, { method: 'GET', headers: { Accept: 'text/calendar, */*;q=0.5', ...authHeader(config, secret) } }, signal)
+  const response = await fetchWithTimeout(endpoint, { method: 'GET', redirect: 'error', headers: { Accept: 'text/calendar, */*;q=0.5', ...authHeader(config, secret) } }, signal)
   if (!response.ok) throw statusError(response, 'ICS 订阅 ')
   const body = await response.text()
   if (!/^\s*BEGIN:VCALENDAR/i.test(body) || !/END:VCALENDAR\s*$/i.test(body))
@@ -201,7 +214,7 @@ async function fetchIcsUrl(config, secret, signal) {
 }
 
 export async function fetchCoremailEvents(store, ctx, { from, to, query = '' } = {}, signal = undefined) {
-  const cfg = store.workspace.settings.coremail
+  const cfg = { ...store.workspace.settings.coremail }
   const today = dateInTimeZone()
   const range = cfg.defaultRangeDays || 30
   const startDate = from || today
@@ -213,13 +226,14 @@ export async function fetchCoremailEvents(store, ctx, { from, to, query = '' } =
     throw new CalendarError('openapi_unavailable', '尚未配置公司 Coremail 开放接口的正式地址与鉴权规范。请由管理员按公司接口文档补充适配信息，或改用 CalDAV / ICS 导入。')
   }
   if (!['caldav', 'ics-url'].includes(cfg.provider)) throw new CalendarError('config_invalid', '未知的 Coremail 接入方式。')
-  const secret = await readCoremailSecret(ctx)
+  resolveEndpoint(cfg)
+  const secret = await readCoremailSecret(ctx, cfg)
   if (!secret) throw new CalendarError('secret_missing', '尚未保存邮箱密码或授权令牌，请先在设置中填写并进行连接测试。')
   const audit = {}
   let ics
   try {
     ics = cfg.provider === 'caldav'
-      ? await fetchCaldav(cfg, secret, startDate, endDate, signal, 'follow', audit)
+      ? await fetchCaldav(cfg, secret, startDate, endDate, signal, 'error', audit)
       : await fetchIcsUrl(cfg, secret, signal)
   } catch (error) {
     if (error instanceof CalendarError) throw error

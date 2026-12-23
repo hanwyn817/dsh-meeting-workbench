@@ -1,6 +1,6 @@
 {
   "name": "dsh-meeting-workbench",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "private": true,
   "description": "会议记录、会议知识库、个人跟进、日历导入与 Word 纪要生成。",
   "type": "module",
@@ -45,5 +45,9 @@
       ]
     }
   },
-  "license": "UNLICENSED"
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "parse5": "7.3.0"
+  }
 }

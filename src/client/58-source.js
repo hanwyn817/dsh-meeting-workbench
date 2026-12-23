@@ -6,7 +6,7 @@ const RECORD_PREVIEW_TAGS = new Set([
 function recordPreviewContent(html) {
   if (!html) return null
   const template = document.createElement('template')
-  template.innerHTML = html
+  template.innerHTML = sanitizeRecordHtml(html)
   let hasText = false
 
   function renderNode(node, key) {

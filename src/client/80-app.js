@@ -120,9 +120,7 @@ function MeetingWorkbenchApp() {
   const openSeq = useRef(0)
   const toastIdRef = useRef(0)
   const initializedViewRef = useRef(false)
-  const followupPendingRef = useRef(new Map())
-  const followupTimersRef = useRef(new Map())
-  const followupWrites = useRef(new Map())
+  const followupQueueRef = useRef(null)
   viewRef.current = view
   workspaceRef.current = workspace
 
@@ -332,7 +330,7 @@ function MeetingWorkbenchApp() {
     return false
   }
   async function openMeeting(id, tab, options = {}) {
-    if (followupPendingRef.current.size || followupWrites.current.size) {
+    if (followupQueueRef.current.dirty()) {
       try { await flushFollowupEdits() } catch {return false}
     }
     if (viewRef.current.page === 'meeting' && activeRef.current?.id === id && !options.force) {
@@ -381,7 +379,7 @@ function MeetingWorkbenchApp() {
   async function navigate(page, payload = {}) {
     if (viewRef.current.page === 'settings' && page === 'settings' && !payload.section) return
     if (page !== 'record-quick' && !canLeaveSettings()) return
-    if (followupPendingRef.current.size || followupWrites.current.size) {
+    if (followupQueueRef.current.dirty()) {
       try {await flushFollowupEdits()} catch {return}
     }
     if (page === 'record-quick') {
@@ -424,6 +422,7 @@ function MeetingWorkbenchApp() {
     try {
       const data = await mwApi('bootstrap')
       applyBootstrapData(data)
+      await followupQueueRef.current.recover(data.dataDir, data.followUps || []).catch(() => {})
       const nav = readSavedNavigation()
       let restored = false
       if (nav?.page === 'meeting' && nav.id) {
@@ -441,19 +440,28 @@ function MeetingWorkbenchApp() {
   useEffect(() => { void loadInitial() }, [])
   useEffect(() => { if (!loadingBoot && workspace) saveNavigation(view) }, [view, loadingBoot, workspace])
   useEffect(() => {
+    const flushPending = () => { void followupQueueRef.current.flush().catch(() => {}) }
     const unload = event => {
+      if (followupQueueRef.current.dirty()) {
+        flushPending()
+        event.preventDefault(); event.returnValue = ''
+      }
       if (settingsLeave.current) { event.preventDefault(); event.returnValue = '' }
       if (dirtyRef.current) {
         drafts.current.write(activeRef.current)
         event.preventDefault(); event.returnValue = ''
       }
     }
-    const pagehide = () => { if (dirtyRef.current) { drafts.current.write(activeRef.current); void saveNowRef.current?.() } }
-    const visibility = () => { if (document.visibilityState === 'hidden' && dirtyRef.current) void saveNowRef.current?.() }
+    const pagehide = () => { flushPending(); if (dirtyRef.current) { drafts.current.write(activeRef.current); void saveNowRef.current?.() } }
+    const visibility = () => {
+      if (document.visibilityState !== 'hidden') return
+      flushPending()
+      if (dirtyRef.current) void saveNowRef.current?.()
+    }
     window.addEventListener('beforeunload', unload)
     window.addEventListener('pagehide', pagehide)
     document.addEventListener('visibilitychange', visibility)
-    return () => { window.removeEventListener('beforeunload', unload); window.removeEventListener('pagehide', pagehide); document.removeEventListener('visibilitychange', visibility) }
+    return () => { flushPending(); window.removeEventListener('beforeunload', unload); window.removeEventListener('pagehide', pagehide); document.removeEventListener('visibilitychange', visibility) }
   }, [])
 
   function handleNewMeeting(seed = {}) { setCreateSeed(seed) }
@@ -514,54 +522,20 @@ function MeetingWorkbenchApp() {
     } catch (error) { notify(`归档操作失败：${errorMessage(error)}`, 'error') }
   }
 
-  function patchFollowupOptimistic(id, meetingId, patch, immediate = false) {
-    setFollowUps(prev => prev.map(f => f.id === id ? {
-      ...f, ...patch,
-    } : f))
-    const old = followupPendingRef.current.get(id) || {}
-    followupPendingRef.current.set(id, { ...old, ...patch })
-    clearTimeout(followupTimersRef.current.get(id))
-    const send = () => {
-      followupTimersRef.current.delete(id)
-      void saveFollowup(id, meetingId).catch(() => {})
-    }
-    if (immediate || 'completed' in patch) send()
-    else followupTimersRef.current.set(id, setTimeout(send, 500))
+  if (!followupQueueRef.current) {
+    followupQueueRef.current = followupQueue(
+      payload => mwApi('followup.patch', payload),
+      (id, patch, result) => {
+        if (result?.meeting) upsertSummary(result.meeting)
+        setFollowUps(prev => prev.map(f => f.id === id ? { ...f, ...patch } : f))
+      },
+      message => notify(message, 'error'),
+    )
   }
-  // Serialize edits to each item before opening its source meeting.
-  const saveFollowup = useCallback(async (id, meetingId) => {
-    const writes = followupWrites.current
-    const pending = followupPendingRef.current
-    while (writes.has(id)) await writes.get(id)
-    const patch = pending.get(id)
-    if (!patch) return
-    pending.delete(id)
-    const write = mwApi('followup.patch', { id, meetingId, patch }).then(res => {
-      if (res.meeting) upsertSummary(res.meeting)
-      const saved = res.followUp || res.followUps?.find(x => x.id === id)
-      if (saved) setFollowUps(prev => prev.map(f => f.id === id ? { ...saved, ...pending.get(id) } : f))
-    }).catch(error => {
-      pending.set(id, { ...patch, ...pending.get(id) })
-      notify('跟进事项尚未保存，修改后或离开页面时将重试。' + errorMessage(error), 'error')
-      throw error
-    }).finally(() => writes.delete(id))
-    writes.set(id, write)
-    await write
-  }, [notify])
-  const patchFollowupStable = useCallback((id, meetingId, patch, immediate = false) => patchFollowupOptimistic(id, meetingId, patch, immediate), [saveFollowup])
-  const flushFollowupEdits = useCallback(async () => {
-    for (const timer of followupTimersRef.current.values()) clearTimeout(timer)
-    followupTimersRef.current.clear()
-    const ids = new Set([...followupPendingRef.current.keys(), ...followupWrites.current.keys()])
-    await Promise.all([...ids].map(id => {
-      const found = followUps.find(f => f.id === id)
-      if (found) return saveFollowup(id, found.meetingId)
-    }))
-  }, [followUps, saveFollowup])
-  useEffect(() => () => { for (const timer of followupTimersRef.current.values()) clearTimeout(timer) }, [])
+  const { edit: patchFollowupStable, flush: flushFollowupEdits } = followupQueueRef.current
 
   async function completeFollowupFromHome(f) {
-    patchFollowupOptimistic(f.id, f.meetingId, { completed: true }, true)
+    patchFollowupStable(f.id, f.meetingId, { completed: true }, true)
   }
   async function restoreRecovery() {
     if (!recovery?.meeting) return

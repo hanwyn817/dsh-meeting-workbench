@@ -536,11 +536,11 @@ await check('AI is preview-only; concurrent writes cannot overwrite or accept st
   }finally{await fs.rm(dir,{recursive:true,force:true})}
 })
 
-import {fetchCoremailEvents} from '../src/host/calendar.js'
+import {fetchCoremailEvents, coremailBinding} from '../src/host/calendar.js'
 await check('CalDAV XML, CDATA, empty day, date range and invalid ICS login response',async()=>{
   const workspace=defaultWorkspace(os.tmpdir())
   Object.assign(workspace.settings.coremail,{provider:'caldav',serverUrl:'https://calendar.example.invalid/',account:'test',defaultRangeDays:2})
-  const ctx={credentials:{readRecord:async()=>({kind:'grant',payload:{secret:'test'}})}}
+  const ctx={credentials:{readRecord:async()=>({kind:'grant',payload:{secret:'test',binding:coremailBinding(workspace.settings.coremail)}})}}
   const fetchEvents=()=>fetchCoremailEvents({workspace},ctx,{from:'2026-12-10'})
   const original=globalThis.fetch
   try{
@@ -638,7 +638,7 @@ import { parseCheckedCalendar } from '../src/host/calendar.js'
 await check('Coremail collection metadata cannot swallow first meeting, including namespaced empty tags',async()=>{
   const workspace=defaultWorkspace(os.tmpdir())
   Object.assign(workspace.settings.coremail,{provider:'caldav',serverUrl:'https://calendar.example.invalid/',account:'test'})
-  const ctx={credentials:{readRecord:async()=>({kind:'grant',payload:{secret:'test'}})}}
+  const ctx={credentials:{readRecord:async()=>({kind:'grant',payload:{secret:'test',binding:coremailBinding(workspace.settings.coremail)}})}}
   const original=globalThis.fetch
   const read=()=>fetchCoremailEvents({workspace},ctx,{from:'2031-04-21',to:'2031-04-21'})
   const row=body=>'<d:response><d:propstat><d:prop>'+body+'</d:prop></d:propstat></d:response>'
@@ -1295,6 +1295,132 @@ await check('adjacent meetings use timeline order, live edits and separate archi
   assert.equal(adjacent(rows, { ...morning, status: 'archived' }).next, archived)
   assert.equal(adjacent(rows, { ...evening, startTime: '07:00' }).next, morning)
   assert.equal(adjacent(rows, removed).next, undefined)
+})
+
+import { sanitizeRecordHtml } from '../src/record-html.js'
+import { writeZip } from '../src/host/word.js'
+import { deflateRawSync } from 'node:zlib'
+
+await check('record and history keep formatting and exclude active content', () => {
+  const html = '<meta http-equiv="refresh"><link rel="stylesheet"><img src="https://example.invalid/pixel">' +
+    '<svg><script href="https://example.invalid/a.js"/></svg><a href="java&#x0A;script:alert(1)">链接</a>' +
+    '<p style="position:fixed;background-image:url(x);color: #123456" onclick="bad()"><b>中文 &amp; 记录</b><br></p>'
+  const safe = '链接<p style="color: #123456;"><b>中文 &amp; 记录</b><br></p>'
+  const m = normalizeMeeting({ record: { html, versions: [{ html }] } })
+  assert.equal(m.record.html, safe)
+  assert.equal(m.record.versions[0].html, safe)
+  assert.equal(sanitizeRecordHtml(safe), safe)
+  assert.equal(sanitizeRecordHtml('<ol start="2"><li><font color="#0f1115">重点</font></li></ol>'),
+    '<ol start="2"><li><font color="#0f1115">重点</font></li></ol>')
+})
+
+await check('Coremail binds all connection fields, ignores generic settings changes and rejects legacy credentials', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mw-binding-'))
+  const original = globalThis.fetch
+  try {
+    const store = new MeetingStore(null, { dataDir: dir })
+    await store.init()
+    let record
+    const ctx = { credentials: {
+      readRecord: async () => record, describeRecord: async () => ({ configured: !!record }),
+      modifyRecord: async (_, fn) => { record = await fn(record) },
+      deleteRecord: async () => { record = undefined },
+    } }
+    const api = createApiHandler(store, ctx)
+    async function run(method, params) {
+      const req = Readable.from([Buffer.from(JSON.stringify({ method, params }))])
+      req.method = 'POST'
+      let result
+      await api(req, { writeHead() {}, end(data) { result = JSON.parse(data) } })
+      return result
+    }
+    const config = { provider: 'caldav', serverUrl: 'https://example.invalid/', calendarUrl: 'https://example.invalid/calendar', account: 'test', authType: 'basic' }
+    const saved = await run('coremail.save', { ...config, secret: 'local-test-only' })
+    assert.equal(saved.data.coremail.hasSecret, true)
+    assert.equal(record.payload.binding, coremailBinding(config))
+    const workspace = structuredClone(store.workspace)
+    workspace.settings.coremail.calendarUrl = 'https://other.invalid/calendar'
+    assert.equal((await run('workspace.save', { workspace })).ok, true)
+    assert.equal(store.workspace.settings.coremail.calendarUrl, config.calendarUrl)
+    assert.equal((await run('coremail.save', workspace.settings.coremail)).error.code, 'secret_required')
+    let requests = 0
+    globalThis.fetch = async () => { requests++; throw Error('network disabled') }
+    for (const [field, value] of Object.entries({ provider: 'ics-url', serverUrl: 'https://other.invalid/', calendarUrl: '', account: 'different', authType: 'bearer' })) {
+      const changed = { workspace: { settings: { coremail: { ...config, [field]: value } } } }
+      await assert.rejects(fetchCoremailEvents(changed, ctx), { code: 'secret_missing' })
+    }
+    delete record.payload.binding
+    await assert.rejects(fetchCoremailEvents(store, ctx), { code: 'secret_missing' })
+    assert.equal(requests, 0)
+    assert.equal((await run('coremail.save', { disconnect: true })).ok, true)
+    assert.equal(record, undefined)
+  } finally { globalThis.fetch = original; await fs.rm(dir, { recursive: true, force: true }) }
+})
+
+await check('ZIP limits apply before allocation and during inflation', () => {
+  const zip = writeZip(new Map([['x', deflateRawSync(Buffer.from('small text'))]]), ['x'])
+  const end = zip.length - 22
+  const central = zip.readUInt32LE(end + 16)
+  zip.writeUInt16LE(2049, end + 10)
+  assert.throws(() => readZip(zip), /数量/)
+  zip.writeUInt16LE(1, end + 10)
+  zip.writeUInt32LE(33 * 1024 * 1024, central + 24)
+  assert.throws(() => readZip(zip), /超出限制/)
+  zip.writeUInt16LE(8, central + 10)
+  zip.writeUInt32LE(2, central + 24)
+  assert.throws(() => readZip(zip), { code: 'ERR_BUFFER_TOO_LARGE' })
+})
+
+await check('follow-up drafts survive failure, respect workspace and serialize overlapping edits', async () => {
+  const source = await fs.readFile(path.join(root, 'src/client/64-followup-queue.js'), 'utf8')
+  const entries = new Map()
+  const localStorage = {
+    getItem: key => entries.get(key), setItem: (key, raw) => entries.set(key, raw), removeItem: key => entries.delete(key),
+  }
+  let token = 0
+  const queue = vm.runInNewContext(source + '\nfollowupQueue', {
+    localStorage, uid: () => ++token, window: { confirm: () => true }, errorMessage: String, setTimeout, clearTimeout,
+  })
+  const items = [{ id: 'f', meetingId: 'm', title: 'old', completed: false }]
+  const noop = () => {}
+  const first = queue(async () => { throw Error('offline') }, noop, noop)
+  await first.recover('A', items)
+  first.edit('f', 'm', { title: 'edit' })
+  assert.equal(entries.size, 1)
+  await assert.rejects(first.flush(), /offline/)
+  assert.equal(first.dirty(), true)
+  const calls = []
+  let resolve
+  const second = queue(({ patch }) => {
+    calls.push({ ...patch })
+    if (calls.length === 1) return new Promise(done => { resolve = done })
+  }, noop, noop)
+  await second.recover('B', items)
+  assert.equal(calls.length, 0)
+  const restoring = second.recover('A', items)
+  second.edit('f', 'm', { completed: true })
+  assert.equal(calls.length, 1)
+  resolve()
+  await restoring
+  assert.deepEqual(calls, [{ title: 'edit' }, { title: 'edit', completed: true }])
+  assert.equal(entries.size, 0)
+  assert.equal(second.dirty(), false)
+})
+
+await check('Alt/Option 4 selects irrelevant and editor cleanup removes all annotation highlights', async () => {
+  const source = (await fs.readFile(path.join(root, 'src/client/50-record.js'), 'utf8')).replaceAll('\r\n', '\n')
+  const base = await fs.readFile(path.join(root, 'src/client/00-base.js'), 'utf8')
+  const meta = base.slice(base.indexOf('const ANN_META'), base.indexOf('const ACTION_FIELD_LABELS'))
+  const handler = source.slice(source.indexOf('  function onKeyDown'), source.indexOf('  function cmd('))
+  const cleanup = source.slice(source.indexOf('  useEffect(() => () => {\n    for (const type'), source.indexOf('  useEditorCaret('))
+  const selected = [], cleared = []
+  const keydown = vm.runInNewContext(meta + handler + cleanup + '\nonKeyDown', {
+    chooseAnnotation: type => selected.push(type), selectionRef: { current: {} },
+    useEffect: fn => fn()(), CSS: { highlights: { delete: name => cleared.push(name) } },
+  })
+  for (const digit of [1, 2, 3, 4, 5]) keydown({ code: 'Digit' + digit, altKey: true, preventDefault() {} })
+  assert.deepEqual(selected, ['action', 'followup', 'highlight', 'irrelevant'])
+  assert.deepEqual(cleared, selected.map(type => 'mw-' + type))
 })
 
 console.log('Passed test groups:',passed)

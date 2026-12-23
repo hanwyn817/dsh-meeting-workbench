@@ -20,7 +20,7 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
   const [busy, setBusy] = useState('')
   const [feedback, setFeedback] = useState(null)
   const [confirm, setConfirm] = useState(null)
-  const [manual, setManual] = useState(coremail.provider === 'ics-url' && coremail.hasSecret)
+  const [manual, setManual] = useState(coremail.provider === 'ics-url' && (coremail.hasSecret || coremail.reconnect))
   const upload = useRef(null)
   const scroll = useRef(null)
   const settings = workspace.settings
@@ -152,6 +152,7 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
         if (e.key === 'Enter' && !e.nativeEvent.isComposing && canConnect && dirty) void connect(true)
       } })
     return h(React.Fragment, null,
+      coremail.reconnect && h(Notice, { tone: 'warn' }, '旧凭据无法确认连接地址，请重新输入专用密码或令牌并连接。'),
       configured && group(coremail.account || '已保存的连接',
         [coremail.provider === 'ics-url' ? 'ICS 订阅' : 'CalDAV', coremail.serverUrl?.split('/')[2],
           last?.at && '上次测试 ' + fmtDateTime(last.at)].filter(Boolean).join(' · '),

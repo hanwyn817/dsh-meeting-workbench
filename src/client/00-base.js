@@ -102,7 +102,7 @@ function plainFromHtml(html) {
   if (!html) return ''
   try {
     const box = document.createElement('div')
-    box.innerHTML = html
+    box.innerHTML = sanitizeRecordHtml(html)
     return (box.innerText || box.textContent || '').replace(/\u00a0/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
   } catch { return String(html).replace(/<[^>]+>/g, '') }
 }

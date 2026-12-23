@@ -4,7 +4,7 @@
 
 ## 在 DeepSeek Harness 中安装
 
-插件 2.1.0 的兼容范围为 `^0.3.0-rc.4`。可以从 DeepSeek Harness 的官方发布页获取客户端。使用 Web 界面的用户可按官方仓库说明启动 DSH。安装插件时，运行 DSH 的设备需要能访问 GitHub。 [DeepSeek Harness Releases](https://github.com/deepseek-ai/deepseek-harness/releases) · [Web 启动说明](https://github.com/deepseek-ai/deepseek-harness#run)
+插件 2.1.1 的兼容范围为 `^0.3.0-rc.4`。可以从 DeepSeek Harness 的官方发布页获取客户端。使用 Web 界面的用户可按官方仓库说明启动 DSH。安装插件时，运行 DSH 的设备需要能访问 GitHub。 [DeepSeek Harness Releases](https://github.com/deepseek-ai/deepseek-harness/releases) · [Web 启动说明](https://github.com/deepseek-ai/deepseek-harness#run)
 
 1. 打开 DSH 左侧的「插件」，在「实验性插件」中启用「自定义插件索引」。
 2. 进入「发现 → 添加索引源」，在「源地址」中粘贴下方 Git 仓库地址。「索引文件路径」和「Git 引用」留空，使用默认分支根目录中的 `index.json`，然后点「添加」。
@@ -50,11 +50,19 @@
 
 使用 AI 功能时，工作台会将请求所需内容发送给选定的模型服务。生成纪要时，请求包含写作提示词、会议标题、日期及排除「不相关」标注后的原始记录。自定义模型的 API Key 存入 DSH 凭据库。
 
+## 升级注意事项
+
+- 旧版 Coremail 凭据缺少连接地址绑定。升级后请在设置中重新连接一次。日历请求不再跟随重定向，请填写最终地址。
+- 会议记录保留常用文本格式，移除外部资源、链接目标及非编辑器样式。升级前建议备份数据目录。
+- 「我的跟进」未同步的标题和完成状态会暂存在当前浏览器的本地存储中，保存成功后清除。请在可信设备上使用。重新打开时如有未同步修改，可选择恢复。
+- Word 模板最多允许 2048 个条目，单项解压不超过 32 MiB，合计不超过 96 MiB。
+
 ## 开发与发布
 
 使用 Node.js 22 构建和测试此插件。修改 `src/client/` 后，运行构建命令重新生成 `client.js`。
 
 ```sh
+npm ci
 npm run build:client
 npm test
 npm pack

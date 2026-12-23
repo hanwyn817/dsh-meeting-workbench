@@ -159,11 +159,14 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
     const el = editorRef.current
     if (!el) return
     if (!meeting.record.html && meeting.record.plainText) el.textContent = meeting.record.plainText
-    else if (el.innerHTML !== (meeting.record.html || '')) el.innerHTML = meeting.record.html || ''
+    else if (el.innerHTML !== (meeting.record.html || '')) el.innerHTML = sanitizeRecordHtml(meeting.record.html)
     previousText.current = el.textContent || ''
     // Keep the browser selection when the editor is active.
   }, [meeting.id, meeting.record.html, meeting.record.plainText, editorRef])
 
+  useEffect(() => () => {
+    for (const type of Object.keys(ANN_META)) globalThis.CSS?.highlights?.delete('mw-' + type)
+  }, [])
   useEditorCaret(meeting.id + '.record.caret', editorRef)
   useReadingPosition(meeting.id + '.record', editorRef, !previewing)
   useLayoutEffect(() => {
@@ -232,7 +235,7 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
 
   function onKeyDown(event) {
     const digit = event.code?.match(/^Digit([0-9])$/)?.[1] || event.key
-    if (event.altKey && !event.ctrlKey && !event.metaKey && /^[1-3]$/.test(digit)) {
+    if (event.altKey && !event.ctrlKey && !event.metaKey) {
       const type = Object.keys(ANN_META).find(k => ANN_META[k].key === digit)
       if (type && selectionRef.current) { event.preventDefault(); chooseAnnotation(type) }
     }
@@ -369,7 +372,7 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
       hidden: previewing, style: { zoom: zoom / 100 },
       role: 'textbox', 'aria-multiline': 'true', 'aria-label': '原始会议记录',
       'data-placeholder': '开始记录…选中文字可标记行动、跟进、重点或不相关。',
-      onInput: emit, onPaste, onKeyDown,
+      onInput: emit, onPaste, onKeyDown, onDrop: event => event.preventDefault(),
     }),
     previewing && D({ key: 'preview', ref: previewRef, className: 'mw-editor', tabIndex: 0,
       role: 'textbox', 'aria-readonly': true, 'aria-label': '筛选后的会议记录',
@@ -512,7 +515,7 @@ function RecordWorkspace({ meetingSwitch, onCheckpoint, meeting, workspace, show
     !focusMode && Btn({ type: 'button', className: 'mw-toolbtn', 'aria-pressed': sideOpen,
       onClick: () => setSideOpen(!sideOpen), title: '事项面板' }, h(Icon, { name: 'panel' }), '事项'))
   const footer = D({ className: 'mw-editor-footer' },
-    Span(null, charCount + ' 字'), Span({ className: 'mw-shortcuts' }, 'Alt / ⌥ + 1 行动 · 2 跟进 · 3 重点'),
+    Span(null, charCount + ' 字'), Span({ className: 'mw-shortcuts' }, 'Alt / ⌥ + 1 行动 · 2 跟进 · 3 重点 · 4 不相关'),
     Span({ className: 'mw-grow' }),
     h(ViewZoom, { label: '会议记录', value: zoom, onChange: setZoom }),
     h(Button, { size: 'sm', tone: 'ghost', onClick: () => onSwitchTab('minutes') }, '整理纪要', h(Icon, { name: 'chevronRight' })))

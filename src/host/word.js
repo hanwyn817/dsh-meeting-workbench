@@ -36,6 +36,8 @@ export function readZip(buffer) {
   if (!Buffer.isBuffer(buffer)) buffer = Buffer.from(buffer)
   const eocd = findEndOfCentralDirectory(buffer)
   const count = buffer.readUInt16LE(eocd + 10)
+  if (count > 2048) throw new Error('ZIP 条目数量超出限制')
+  let remaining = 96 * 1024 * 1024
   let offset = buffer.readUInt32LE(eocd + 16)
   const entries = new Map()
   const order = []
@@ -44,6 +46,9 @@ export function readZip(buffer) {
     const method = buffer.readUInt16LE(offset + 10)
     const compressedSize = buffer.readUInt32LE(offset + 20)
     const uncompressedSize = buffer.readUInt32LE(offset + 24)
+    if (uncompressedSize > 32 * 1024 * 1024 || uncompressedSize > remaining)
+      throw new Error('ZIP 解压大小超出限制')
+    remaining -= uncompressedSize
     const nameLength = buffer.readUInt16LE(offset + 28)
     const extraLength = buffer.readUInt16LE(offset + 30)
     const commentLength = buffer.readUInt16LE(offset + 32)
@@ -56,8 +61,10 @@ export function readZip(buffer) {
     const dataStart = localOffset + 30 + localNameLength + localExtraLength
     const compressed = buffer.subarray(dataStart, dataStart + compressedSize)
     let data
-    if (method === 0) data = Buffer.from(compressed)
-    else if (method === 8) data = inflateRawSync(compressed)
+    if (method === 0) {
+      if (compressed.length !== uncompressedSize) throw new Error('ZIP 条目大小不一致')
+      data = Buffer.from(compressed)
+    } else if (method === 8) data = inflateRawSync(compressed, { maxOutputLength: Math.max(1, uncompressedSize) })
     else throw new Error(`不支持的 ZIP 压缩方式 ${method}：${name}`)
     if (data.length !== uncompressedSize) throw new Error(`ZIP 条目大小不一致：${name}`)
     entries.set(name, data)

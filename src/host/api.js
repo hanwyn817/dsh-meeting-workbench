@@ -9,8 +9,7 @@ import { containsPersonal } from './privacy.js'
 import { StoreError } from './store.js'
 import { callLlm, AiError, listModels, prepareMeetingSource, generateMinutes, structureAction, rewriteText } from './ai.js'
 import {
-  CalendarError, publicCoremailConfig, credentialStatus, readCoremailSecret, saveCoremailSecret,
-  clearCoremailSecret, testCoremailConnection, fetchCoremailEvents,
+  CalendarError, publicCoremailConfig, credentialStatus, commitCoremail, validateHttpUrl, testCoremailConnection, fetchCoremailEvents,
 } from './calendar.js'
 import { parseCheckedCalendar, previewOccurrences, commitOccurrences } from './calendar.js'
 import { dateInTimeZone, uniqueStrings } from './text.js'
@@ -98,7 +97,7 @@ async function openPath(ctx, filePath, reveal) {
 export function createApiHandler(store, ctx) {
   async function bootstrap() {
     const [base, models, cred] = await Promise.all([
-      store.getBootstrap(), listModels(ctx), credentialStatus(ctx),
+      store.getBootstrap(), listModels(ctx), credentialStatus(ctx, store.workspace.settings.coremail),
     ])
     return {
       ...base,
@@ -110,36 +109,30 @@ export function createApiHandler(store, ctx) {
     }
   }
 
+  async function updateCalendar(initial, next, secret) {
+    await store.enqueue(async () => {
+      const settings = store.workspace.settings
+      if (settings.coremail !== initial)
+        throw new StoreError('conflict','连接设置已有更新，请刷新后再试。')
+      await commitCoremail(ctx, initial, next, secret, async () => {
+        store.workspace.settings = { ...settings, coremail: next }
+        try { await store.writeWorkspace() }
+        catch (error) { store.workspace.settings = settings; throw error }
+      })
+    })
+    return { coremail: publicCoremailConfig(store.workspace, await credentialStatus(ctx, store.workspace.settings.coremail)) }
+  }
+
   async function configureCalendar(params) {
     const initial = store.workspace.settings.coremail
     const secret = asString(params.secret)
     const verified = await discoverCalendar(params.account, secret)
-    await store.enqueue(async () => {
-      const settings = store.workspace.settings
-      if (JSON.stringify(settings.coremail) !== JSON.stringify(initial))
-        throw new StoreError('conflict','连接设置已有更新，请刷新后再试。')
-      const previous = await readCoremailSecret(ctx)
-      await saveCoremailSecret(ctx, secret)
-      try {
-        store.workspace.settings = {...settings, coremail:{...initial,...verified}}
-        await store.writeWorkspace()
-      } catch (error) {
-        store.workspace.settings = settings
-        await saveCoremailSecret(ctx,previous)
-        throw error
-      }
-    })
-    return {coremail:publicCoremailConfig(store.workspace,await credentialStatus(ctx))}
+    return updateCalendar(initial, { ...initial, ...verified }, secret)
   }
 
   async function saveCoremail(params) {
     const current = store.workspace.settings.coremail
-    if (params.disconnect === true) {
-      await clearCoremailSecret(ctx)
-      const settings = { ...store.workspace.settings, coremail: { ...current, lastTest: null } }
-      await store.saveWorkspace({ settings })
-      return { coremail: publicCoremailConfig(store.workspace, await credentialStatus(ctx)) }
-    }
+    if (params.disconnect === true) return updateCalendar(current, { ...current, lastTest: null }, '')
     const next = {
       ...current,
       provider: ['caldav', 'ics-url', 'coremail-open'].includes(params.provider) ? params.provider : current.provider,
@@ -151,27 +144,10 @@ export function createApiHandler(store, ctx) {
       lastTest: null,
     }
     for (const address of [next.serverUrl,next.calendarUrl].filter(Boolean)) {
-      let url
-      try {url = new URL(address)} catch {throw new ApiError('invalid_url','请输入完整日历地址。')}
-      if (url.username || url.password) throw new ApiError('invalid_url','请移除网址中的账号和密码，使用专用凭据栏。')
+      validateHttpUrl(address, '日历地址')
     }
-    if (!params.secret && !params.clearSecret &&
-        ['serverUrl','calendarUrl','provider','account','authType'].some(key=>current[key]!==next[key]) &&
-        (await credentialStatus(ctx))?.configured)
-      throw new ApiError('secret_required','更改服务地址、账号或认证方式时，请重新输入专用密码或令牌。')
-    if (params.secret) await saveCoremailSecret(ctx, asString(params.secret))
-    if (params.clearSecret === true) await clearCoremailSecret(ctx)
-    const settings = { ...store.workspace.settings, coremail: next }
-    await store.saveWorkspace({ settings })
-    return { coremail: publicCoremailConfig(store.workspace, await credentialStatus(ctx)) }
-  }
-
-  async function recordCoremailTest(result) {
-    const settings = {
-      ...store.workspace.settings,
-      coremail: { ...store.workspace.settings.coremail, lastTest: result },
-    }
-    await store.saveWorkspace({ settings })
+    const secret = params.clearSecret === true ? '' : asString(params.secret) || undefined
+    return updateCalendar(current, next, secret)
   }
 
   async function dispatch(method, params) {
@@ -254,12 +230,13 @@ export function createApiHandler(store, ctx) {
       case 'coremail.save':
         return saveCoremail(params)
       case 'coremail.test': {
+        const initial = store.workspace.settings.coremail
+        const recordCoremailTest = lastTest => updateCalendar(initial, { ...initial, lastTest })
         const checkedAt = nowIso()
         try {
           const result = await testCoremailConnection(store, ctx)
           const test = { ok: true, at: checkedAt, message: result.message, count: result.count }
-          await recordCoremailTest(test)
-          return { test, coremail: publicCoremailConfig(store.workspace, await credentialStatus(ctx)) }
+          return { test, ...await recordCoremailTest(test) }
         } catch (error) {
           const code = error instanceof CalendarError ? error.code : 'test_failed'
           const message = error instanceof Error ? error.message : String(error)
