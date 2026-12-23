@@ -13,27 +13,78 @@ function adjacentMeetings(meetings, current) {
   const ordered = filterMeetingList(rows, '', status)
   const index = ordered.findIndex(row => row.id === current.id)
   if (index < 0) return {}
-  return { previous: ordered[index - 1], next: ordered[index + 1] }
+  return { ordered, previous: ordered[index - 1], next: ordered[index + 1] }
 }
 
-function MeetingSwitch({ previous, next, onOpen }) {
+function MeetingSwitch({ previous, next, ordered = [], currentId, onOpen }) {
   const [pending, setPending] = useState(false)
+  const [open, setOpen] = useState(false)
+  const trigger = useRef(null)
+  const list = useRef(null)
+  useLayoutEffect(() => {
+    if (!open) return
+    const panel = list.current
+    const anchor = trigger.current
+    const pane = anchor.closest('.mw-detail')
+    function position() {
+      const bounds = pane.getBoundingClientRect()
+      const rect = anchor.getBoundingClientRect()
+      panel.style.maxWidth = Math.max(0, bounds.width - 16) + 'px'
+      panel.style.left = Math.min(0, bounds.right - 8 - rect.left - panel.offsetWidth) + 'px'
+    }
+    position()
+    const observer = new ResizeObserver(position)
+    observer.observe(pane)
+    const selected = panel.querySelector('[aria-current=true]')
+    if (selected) {
+      panel.scrollTop = selected.offsetTop - (panel.clientHeight - selected.offsetHeight) / 2
+      selected.focus({ preventScroll: true })
+    }
+    function dismiss(e) {
+      if (!panel.contains(e.target) && !anchor.contains(e.target)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', dismiss, true)
+    document.addEventListener('focusin', dismiss, true)
+    return () => {
+      observer.disconnect()
+      document.removeEventListener('pointerdown', dismiss, true)
+      document.removeEventListener('focusin', dismiss, true)
+    }
+  }, [open])
+  async function choose(id) {
+    setOpen(false)
+    if (id === currentId) { trigger.current.focus(); return }
+    setPending(true)
+    try { await onOpen(id) }
+    finally { setPending(false) }
+  }
   function arrow(target, label, icon) {
     const title = target ? [label, target.date, fmtTimeLabel(target), target.title || '未命名会议'].filter(Boolean).join(' · ') : '没有' + label
-    return h(IconButton, { icon, label, title, disabled: pending || !target, onClick: async () => {
-      setPending(true)
-      try { await onOpen(target.id) }
-      finally { setPending(false) }
-    } })
+    return h(IconButton, { icon, label, title, disabled: pending || !target, onClick: () => choose(target.id) })
   }
   return D({ className: 'mw-meeting-switch', role: 'group', 'aria-label': '切换会议' },
-    arrow(previous, '上一场会议', 'chevronLeft'), arrow(next, '下一场会议', 'chevronRight'))
+    arrow(previous, '上一场会议', 'chevronLeft'),
+    D({ className: 'mw-switch-picker', onKeyDown: e => {
+      if (!open || e.key !== 'Escape') return
+      e.stopPropagation()
+      setOpen(false)
+      trigger.current.focus()
+    } },
+      Btn({ ref: trigger, type: 'button', className: 'mw-iconbtn', title: '会议列表', 'aria-label': '会议列表',
+        'aria-expanded': open, disabled: pending || !ordered.length, onClick: () => setOpen(!open) },
+        h(Icon, { name: 'list', size: 15 })),
+      open && D({ ref: list, className: 'mw-switch-list' }, ordered.map(row =>
+        Btn({ key: row.id, type: 'button', 'aria-current': row.id === currentId ? 'true' : undefined,
+          onClick: () => choose(row.id) },
+          Span(null, row.date || '未定日期'),
+          Span({ title: row.title || '未命名会议' }, row.title || '未命名会议'))))),
+    arrow(next, '下一场会议', 'chevronRight'))
 }
 
 function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeeting, onOpenMeeting, fromCalendar, onBack, onSaveNow, onFlush, onCheckpoint, saveState, lastSavedAt, saveError, onReloadActive, recovery, onRestoreRecovery, onDiscardRecovery, onApplySaved, notify, onGo, updateWorkspace }) {
   const neighbors = useMemo(() => adjacentMeetings(meetings, meeting),
-    [meetings, meeting.id, meeting.date, meeting.startTime, meeting.status, meeting.deletedAt])
-  const meetingSwitch = h(MeetingSwitch, { key: 'switch', ...neighbors, onOpen: id => onOpenMeeting(id, tab) })
+    [meetings, meeting.id, meeting.title, meeting.date, meeting.startTime, meeting.status, meeting.deletedAt])
+  const meetingSwitch = h(MeetingSwitch, { key: 'switch', currentId: meeting.id, ...neighbors, onOpen: id => onOpenMeeting(id, tab) })
   const [showAnnotations, setShowAnnotations] = useState(false)
   const page = useRef(null)
   useReadingPosition(meeting.id + '.page.' + tab, page)

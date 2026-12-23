@@ -1291,6 +1291,34 @@ await check('editing position follows the field ID, stays local and ignores chan
   cleanup()
 })
 
+await check('meeting picker shows only dates and titles and opens a different meeting once', async () => {
+  const source = await fs.readFile(path.join(root, 'src/client/75-meeting-detail.js'), 'utf8')
+  const element = (props, ...children) => ({ props, children })
+  const opened = []
+  const state = []
+  let hook = 0
+  const picker = vm.runInNewContext(source.slice(source.indexOf('function MeetingSwitch'), source.indexOf('function MeetingDetail')) + '\nMeetingSwitch', {
+    D: element, Btn: element, Span: element, h: (_, props) => element(props), Icon: {}, IconButton: {},
+    useRef: () => ({ current: { focus() {} } }), useLayoutEffect() {},
+    useState(initial) { const i = hook++; return [state[i] ?? initial, value => { state[i] = value }] },
+  })
+  const ordered = [{ id: 'a', date: '2026-06-01', title: '例会' }, { id: 'b', date: '2026-06-02', title: '评审' }]
+  function render() {
+    hook = 0
+    return picker({ ordered, currentId: 'a', onOpen: id => opened.push(id) }).children[1].children
+  }
+  render()[0].props.onClick()
+  const rows = render()[1].children[0]
+  assert.equal(rows[0].props['aria-current'], 'true')
+  assert.deepEqual(rows[1].children.map(cell => cell.children[0]), ['2026-06-02', '评审'])
+  await rows[0].props.onClick()
+  assert.equal(render()[1], false)
+  assert.deepEqual(opened, [])
+  render()[0].props.onClick()
+  await render()[1].children[0][1].props.onClick()
+  assert.deepEqual(opened, ['b'])
+})
+
 await check('adjacent meetings use timeline order, live edits and separate archive boundaries', async () => {
   const files = ['00-base', '40-home-calendar', '75-meeting-detail']
   const code = await Promise.all(files.map(name => fs.readFile(path.join(root, 'src/client', name + '.js'), 'utf8')))
@@ -1302,6 +1330,9 @@ await check('adjacent meetings use timeline order, live edits and separate archi
   const archived = { id: 'd', date, startTime: '14:00', status: 'archived' }
   const removed = { id: 'e', date, startTime: '09:00', deletedAt: date }
   const rows = [later, archived, evening, removed, morning]
+  assert.deepEqual(Array.from(adjacent(rows, evening).ordered), [morning, evening, later])
+  assert.deepEqual(Array.from(adjacent(rows, archived).ordered), [archived])
+  assert.equal(adjacent(rows, { ...evening, title: '修改后的名称' }).ordered[1].title, '修改后的名称')
   assert.equal(adjacent(rows, morning).previous, undefined)
   assert.equal(adjacent(rows, evening).previous, morning)
   assert.equal(adjacent(rows, evening).next, later)

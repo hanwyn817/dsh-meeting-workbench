@@ -27,6 +27,20 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
 .mw-detail:has(.mw-focus-root) .mw-record-head .mw-meeting-switch { display: none; }
 .mw-meeting-switch { display: inline-flex; flex: none; gap: 2px; border: 1px solid var(--line); border-radius: 7px; }
 .mw-meeting-switch button:disabled { opacity: .32; }
+.mw-switch-picker { position: relative; display: flex; }
+.mw-switch-list {
+  position: absolute; z-index: 30; top: calc(100% + 5px); left: 0; width: 330px; max-height: min(280px, 45vh);
+  overflow: auto; overscroll-behavior: contain; padding: 4px; border: 1px solid var(--line);
+  border-radius: 9px; background: var(--dsw-alias-bg-layer-1); box-shadow: 0 6px 24px #0002;
+}
+.mw-switch-list button {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 7px 9px; text-align: left;
+  background: transparent; border: 0; border-radius: var(--radius); white-space: nowrap; outline-offset: -2px;
+}
+.mw-switch-list button span:first-child { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.mw-switch-list button span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.mw-switch-list button:hover { background: var(--hover); }
+.mw-switch-list button[aria-current], .mw-switch-picker button[aria-expanded=true] { background: var(--mw-tint); color: var(--mw-accent); }
 .mw-body-focus .mw-body-heading strong { max-width: min(42%, 480px); }
 .mw-detail .mw-record-title { font-size: 18px; font-weight: 600; }
 .mw-detail .mw-save-state { color: var(--muted); font-size: 12px; }
