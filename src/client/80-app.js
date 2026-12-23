@@ -78,6 +78,15 @@ function saveNavigation(view) {
 
 const MW_PAGE_IDS = ['home', 'meetings', 'knowledge', 'calendar', 'import', 'followups', 'settings']
 
+function pageNavigation(current, page, payload = {}) {
+  const resume = current.page === 'meeting' ? { id: current.id, tab: current.tab } : current.resumeMeeting
+  if (page === 'meetings' && payload.topNav && current.page !== 'meeting' && resume?.id) {
+    return { page: 'meeting', ...resume }
+  }
+  if (page === 'meetings' || payload.back || !resume?.id) return { page }
+  return { page, resumeMeeting: resume }
+}
+
 function MeetingWorkbenchApp() {
   const [loadingBoot, setLoadingBoot] = useState(true)
   const [bootError, setBootError] = useState('')
@@ -362,7 +371,7 @@ function MeetingWorkbenchApp() {
       const last = readViewSetting(id + '.tab', null)
       const restored = ['info', 'record', 'minutes', 'actions', 'followups'].includes(last) && last
       const defaultTab = tab || restored || options.fallbackTab || (meeting.minutes?.data ? 'minutes' : (meeting.record?.plainText ? 'record' : (meeting.status === 'recording' || meeting.status === 'to-organize' ? 'record' : 'info')))
-      setView({ page: 'meeting', id, tab: defaultTab, fromCalendar: calendarOrigin() })
+      setView({ page: 'meeting', id, tab: defaultTab, fromCalendar: options.fromCalendar ?? calendarOrigin() })
       drafts.current = recoverySession(meeting)
       setRecovery(drafts.current.find())
       setMeetingLoading(false)
@@ -387,6 +396,11 @@ function MeetingWorkbenchApp() {
       return
     }
     if (page === 'meeting') { await openMeeting(payload.id, payload.tab); return }
+    const next = pageNavigation(viewRef.current, page, payload)
+    if (next.page === 'meeting') {
+      await openMeeting(next.id, next.tab, { fromCalendar: false })
+      return
+    }
     if (viewRef.current.page === 'meeting' && activeRef.current) {
       try { await flushActive() }
       catch (error) {
@@ -400,7 +414,6 @@ function MeetingWorkbenchApp() {
     openSeq.current++
     setMeetingLoading(false)
     if (!MW_PAGE_IDS.includes(page)) { setView({ page: 'home' }); return }
-    const next = { page }
     if (page === 'settings' && payload.section) next.section = payload.section
     if (page === 'import' && payload.icsText) { next.initialIcs = { text: payload.icsText, name: payload.icsFileName || '导入的 ICS 文件' }; next.nonce = Date.now() }
     setView(next)
@@ -429,7 +442,7 @@ function MeetingWorkbenchApp() {
         restored = await openMeeting(nav.id, nav.tab || undefined, { skipFlush: true, restoreGuard: true })
       }
       if (!restored) {
-        if (nav && MW_PAGE_IDS.includes(nav.page)) setView(nav.page === 'settings' && nav.section ? { page: 'settings', section: nav.section } : { page: nav.page })
+        if (nav && MW_PAGE_IDS.includes(nav.page)) setView({ ...pageNavigation(nav, nav.page), ...(nav.page === 'settings' && nav.section ? { section: nav.section } : {}) })
         else setView({ page: 'home' })
       }
       if (data.loadWarnings?.length) notify(`数据加载提示：${data.loadWarnings.join('；')}`, 'info', 7000)
@@ -618,7 +631,7 @@ function MeetingWorkbenchApp() {
     else content = h(MeetingDetail, {
       key: active.id, meeting: active, workspace, meetings, tab: view.tab || 'info',
       onSetTab: tab => setView(v => ({ ...v, tab })), updateMeeting: mutateActive, onOpenMeeting: openMeeting,
-      fromCalendar: view.fromCalendar, onBack: () => { void navigate(view.fromCalendar ? 'calendar' : 'meetings') }, onSaveNow: () => { saveBlockedRef.current = false; void saveNow() }, onFlush: flushActive, onCheckpoint: checkpoint,
+      fromCalendar: view.fromCalendar, onBack: () => { void navigate(view.fromCalendar ? 'calendar' : 'meetings', { back: true }) }, onSaveNow: () => { saveBlockedRef.current = false; void saveNow() }, onFlush: flushActive, onCheckpoint: checkpoint,
       saveState, lastSavedAt, saveError, onReloadActive: reloadActiveFromServer,
       recovery, onRestoreRecovery: restoreRecovery, onDiscardRecovery: discardRecovery,
       onApplySaved: adoptServerMeeting, notify, onGo: (page, payload) => void navigate(page, payload),
@@ -644,7 +657,7 @@ function MeetingWorkbenchApp() {
     h('style', { key: 'style' }, MW_STYLE),
     D({ key: 'topbar', className: 'mw-topbar' }, [
       D({ key: 'brand', className: 'mw-brand' }, [h('span', { key: 'm', className: 'mw-brand-mark' }, h(SidebarPanelIcon, { size: 18 })), h('span', { key: 't' }, '会议工作台')]),
-      D({ key: 'nav', className: 'mw-nav', role: 'navigation', 'aria-label': '会议工作台导航' }, navItems.map(item => Btn({ key: item.id, type: 'button', 'aria-current': activePageNav === item.id ? 'page' : undefined, className: `mw-navbtn ${activePageNav === item.id ? 'mw-active' : ''}`, onClick: () => void navigate(item.page) }, [h('span', { key: 'i', style: { marginRight: 4, verticalAlign: 'middle' } }, h(Icon, { name: item.icon, size: 16 })), item.label]))),
+      D({ key: 'nav', className: 'mw-nav', role: 'navigation', 'aria-label': '会议工作台导航' }, navItems.map(item => Btn({ key: item.id, type: 'button', 'aria-current': activePageNav === item.id ? 'page' : undefined, className: `mw-navbtn ${activePageNav === item.id ? 'mw-active' : ''}`, onClick: () => void navigate(item.page, { topNav: true }) }, [h('span', { key: 'i', style: { marginRight: 4, verticalAlign: 'middle' } }, h(Icon, { name: item.icon, size: 16 })), item.label]))),
       h('span', { key: 'sp', className: 'mw-topspacer' }),
       h(Button, { key: 'new', tone: 'primary', onClick: () => handleNewMeeting(view.page === 'calendar' ? { initial: { date: calendarDay } } : {}) }, [h(Icon, { key: 'i', name: 'plus', size: 13 }), '新建会议']),
     ]),
