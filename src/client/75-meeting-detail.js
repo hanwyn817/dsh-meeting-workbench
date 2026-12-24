@@ -91,23 +91,28 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
   useFieldPosition(meeting.id + '.field.' + tab, page)
   const tabs = [
     { id: 'info', label: '会议信息' }, { id: 'record', label: '会议记录' },
-    { id: 'actions', label: '行动事项', badge: meeting.actionItems.length },
-    { id: 'followups', label: '需跟进事项', badge: meeting.followUps.filter(f => !f.completed).length },
-    { id: 'minutes', label: '会议纪要输出', badge: meeting.minutes.data ? '已有纪要' : undefined },
+    { id: 'actions', label: '行动事项', badge: meeting.actionItems.length || undefined },
+    { id: 'followups', label: '需跟进事项', badge: meeting.followUps.filter(f => !f.completed).length || undefined },
+    { id: 'minutes', label: '会议纪要', badge: meeting.minutes.data ? Span({ title: '已有纪要', 'aria-label': '已有纪要', className: 'mw-save-dot' }) : undefined },
   ]
   function setTitle(value) { updateMeeting(m => ({ ...m, title: value })) }
   function setStatus(value) {
     updateMeeting(m => ({ ...m, status: value, ...(value === 'archived' ? { archivedAt: m.archivedAt || nowIso(), archivedFrom: m.status === 'archived' ? m.archivedFrom : m.status } : {}) }))
   }
-  return D({ className: 'mw-root mw-detail' }, [
+  return D({ className: 'mw-root mw-detail', onKeyDown: e => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 's' || e.target.closest('[role=dialog]')) return
+    e.preventDefault()
+    if (!e.repeat) onSaveNow()
+  } }, [
     D({ key: 'head', className: 'mw-record-head' },
       D({ className: 'mw-record-title-row' }, [
         h(IconButton, { key: 'back', icon: 'back', title: fromCalendar ? '返回会议日历' : '返回会议管理', onClick: onBack }),
         meetingSwitch,
         h('input', { key: 'title', className: 'mw-record-title', value: meeting.title || '', placeholder: '未命名会议', 'aria-label': '会议名称', onChange: e => setTitle(e.target.value) }),
         h('select', { key: 'status', className: 'mw-select', style: { width: 112, minHeight: 28 }, value: meeting.status, onChange: e => setStatus(e.target.value), title: '会议状态' }, STATUS_ORDER.map(s => h('option', { key: s, value: s }, STATUS_META[s].label))),
-        h(SaveIndicator, { key: 'sv', state: saveState, lastSavedAt, error: saveError }),
-        h(Button, { key: 'save', size: 'sm', onClick: onSaveNow, disabled: saveState === 'saving' }, '立即保存'),
+        Btn({ key: 'save', type: 'button', className: 'mw-toolbtn', onClick: onSaveNow,
+          title: '立即保存 (Ctrl / ⌘ + S)', 'aria-label': '立即保存', disabled: saveState === 'saving' },
+          h(SaveIndicator, { state: saveState, lastSavedAt, error: saveError })),
       ])),
     h(Tabs, { key: 'tabs', value: tab, onChange: next => { setShowAnnotations(false); onSetTab(next) }, items: tabs, className: 'mw-detail-tabs', style: { margin: 0 } }),
     saveState === 'error' ? h(Notice, { key: 'saveerr', tone: 'error', style: { margin: '8px 14px 0', flex: '0 0 auto' } }, [

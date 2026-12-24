@@ -199,3 +199,43 @@ function useConfirmState() {
   }, h('div', { className: 'mw-wrap' }, request.message), request.detail ? h('div', { className: 'mw-muted mw-small', style: { marginTop: 8 } }, request.detail) : null) : null
   return { ask, dialog }
 }
+
+function ToolMenu({ label, trigger, children }) {
+  const root = useRef(null)
+  const [open, setOpen] = useState(false)
+  useLayoutEffect(() => {
+    if (!open) return
+    const menu = root.current.lastElementChild
+    const bounds = root.current.closest('.mw-draft-scroll, .mw-root').getBoundingClientRect()
+    const trigger = root.current.getBoundingClientRect()
+    const below = bounds.bottom - trigger.bottom
+    const above = trigger.top - bounds.top
+    const flip = below < menu.offsetHeight + 6 && above > below
+    menu.style.top = flip ? 'auto' : ''
+    menu.style.bottom = flip ? 'calc(100% + 4px)' : ''
+    menu.style.maxHeight = Math.max(40, (flip ? above : below) - 8) + 'px'
+  }, [open])
+  useEffect(() => {
+    if (!open) return
+    const dismiss = e => { if (!root.current?.contains(e.target)) setOpen(false) }
+    document.addEventListener('pointerdown', dismiss)
+    document.addEventListener('focusin', dismiss)
+    return () => {
+      document.removeEventListener('pointerdown', dismiss)
+      document.removeEventListener('focusin', dismiss)
+    }
+  }, [open])
+  return D({ ref: root, className: 'mw-tool-menu', onMouseDown: e => e.preventDefault(),
+    onKeyDown: e => {
+      if (open && e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        setOpen(false)
+        root.current.firstElementChild.focus({preventScroll:true})
+      }
+    } },
+    Btn({ type: 'button', className: 'mw-toolbtn', title: label, 'aria-label': label,
+      'aria-expanded': open, onClick: () => setOpen(!open) }, trigger),
+    D({ className: 'mw-tool-options', hidden: !open, style: {right:0},
+      onClick: e => { if (e.target.closest('button')) setOpen(false) } }, children))
+}

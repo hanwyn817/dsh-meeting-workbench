@@ -193,9 +193,9 @@ const MW_BASE_STYLE = `
 .mw-editor { flex: 1 1 auto; min-height: 160px; overflow: auto; padding: 18px 24px 80px; outline: none; }
 :is(.mw-editor, .mw-source-content) { font-size: 14px; line-height: 1.85; white-space: pre-wrap; overflow-wrap: anywhere; }
 .mw-editor:empty::before { content: attr(data-placeholder); color: var(--dsw-alias-state-idle-primary); pointer-events: none; }
-:is(.mw-editor, .mw-source-content) h1 { font-size: 21px; line-height: 1.4; margin: 14px 0 7px; }
-:is(.mw-editor, .mw-source-content) h2 { font-size: 18px; line-height: 1.4; margin: 13px 0 6px; }
-:is(.mw-editor, .mw-source-content) h3 { font-size: 15px; line-height: 1.4; margin: 12px 0 5px; }
+:is(.mw-editor, .mw-source-content, .mw-body-prose:where([contenteditable])) h1 { font-size: 21px; line-height: 1.4; margin: 14px 0 7px; }
+:is(.mw-editor, .mw-source-content, .mw-body-prose:where([contenteditable])) h2 { font-size: 18px; line-height: 1.4; margin: 13px 0 6px; }
+:is(.mw-editor, .mw-source-content, .mw-body-prose:where([contenteditable])) h3 { font-size: 15px; line-height: 1.4; margin: 12px 0 5px; }
 :is(.mw-editor, .mw-source-content) p { margin: 0 0 6px; }
 :is(.mw-editor, .mw-source-content) :is(ul, ol) { padding-left: 25px; margin: 5px 0 9px; }
 :is(.mw-editor, .mw-source-content) li { margin: 2px 0; }
@@ -306,7 +306,7 @@ const MW_BASE_STYLE = `
   .mw-meeting-list td:nth-child(4), .mw-meeting-list td:last-child { grid-column: 1 / -1; }
 }
 @container workbench (max-width: 560px) {
-  .mw-nav { display: grid; grid-template-columns: repeat(3, 1fr); }
+  .mw-nav { padding: 0; }
   .mw-navbtn { padding: 5px 2px; }
   .mw-dashboard .mw-page-head { margin: 0 0 14px; }
   .mw-dashboard .mw-page-head > .mw-row { width: 100%; }

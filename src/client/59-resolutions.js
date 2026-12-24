@@ -222,24 +222,22 @@ function ResolutionEditor({meetingSwitch, meetingTitle, meetingId, body, onChang
       onMouseDown: event => event.preventDefault(), onClick: () => rewrite(selected),
     }, selected ? (active.selected ? '润色选中 ' + active.selected + ' 字' : '润色选中内容') : '润色全文')
   }
+  const levels = ['正文', '一级标题', '二级标题', '三级标题']
   return D({ className: focused ? 'mw-body-edit mw-body-focus' : 'mw-body-edit' },
-    D({ className: 'mw-body-heading mw-row' },
-      focused && meetingSwitch,
-      h('strong', { className: 'mw-ellipsis', title: focused ? meetingTitle : undefined },
-        focused && meetingTitle ? meetingTitle + ' · 会议决议' : '会议决议'),
-      Span({ className: 'mw-xs mw-muted mw-grow' }, count + ' 字'),
-      h(ViewZoom, { label: '会议决议', value: zoom, onChange: setZoom }),
-      focused && Btn({
+    focused && D({ className: 'mw-body-heading mw-row' },
+      meetingSwitch,
+      h('strong', { className: 'mw-ellipsis', title: meetingTitle },
+        meetingTitle ? meetingTitle + ' · 会议决议' : '会议决议'),
+      Span({ className: 'mw-grow' }),
+      Btn({
         type: 'button', className: 'mw-toolbtn', 'aria-pressed': sourceOpen,
         onMouseDown: event => event.preventDefault(), onClick: toggleSource,
       }, h(Icon, {name: 'panel'}), '原始记录')),
     D({ className: 'mw-body-tools', role: 'group', 'aria-label': '会议决议编辑工具' },
-      D({ className: 'mw-body-group' },
-        ...['正文', '一级标题', '二级标题', '三级标题'].map((label, index) => {
+      D({ className: 'mw-body-group mw-body-levels', role: 'group', 'aria-label': '段落样式' },
+        ...levels.map((label, index) => {
           const tag = index ? 'H' + index : 'P'
-          const content = index ? h(Fragment, null, Span({className:'mw-level-name'}, label),
-            Span({className:'mw-level-short'}, tag)) : label
-          return tool(label, content, () => format('formatBlock', tag.toLowerCase()), active.block === tag)
+          return tool(label, label, () => format('formatBlock', tag.toLowerCase()), (active.block || 'P') === tag)
         })),
       D({ className: 'mw-body-group' },
         tool('加粗', h('b', {style:{fontSize:15}}, 'B'), () => format('bold'), !!active.bold),
@@ -250,11 +248,11 @@ function ResolutionEditor({meetingSwitch, meetingTitle, meetingId, body, onChang
       D({ className: 'mw-body-group mw-body-actions' },
         Btn({
           type: 'button', className: 'mw-toolbtn', 'aria-expanded': focused,
-          title: focused ? '退出专注编辑（Esc）' : '放大会议决议编辑框',
+          'aria-label': focused ? '退出专注编辑' : '专注编辑', title: focused ? '退出专注编辑（Esc）' : '专注编辑',
           onMouseDown: event => event.preventDefault(), onClick: toggleFocus,
-        }, h(Icon, {name: focused ? 'shrink' : 'expand'}), focused ? '退出专注编辑' : '专注编辑'),
-        D({ className: 'mw-body-group mw-body-ai' },
-          h(Icon, {name:'sparkles', size:16}), 'AI',
+        }, h(Icon, {name: focused ? 'shrink' : 'expand' })),
+        active.selected > 0 && polish(true),
+        h(ToolMenu, { label:'AI 润色', trigger:h(Fragment,null,h(Icon,{name:'sparkles',size:16}),'AI 润色',h(Icon,{name:'chevronDown',size:12})) },
           polish(true), polish(false)))),
     D({ref:paperRef, className:'mw-body-paper'},
       !count && !body && Span({className:'mw-body-placeholder', style:{zoom:zoom / 100}, 'aria-hidden':true}, '在这里输入或粘贴会议决议…'),
@@ -267,5 +265,8 @@ function ResolutionEditor({meetingSwitch, meetingTitle, meetingId, body, onChang
           event.preventDefault()
           format('insertText', event.clipboardData.getData('text/plain'))
         },
-      })))
+      })),
+    D({ className:'mw-editor-footer' },
+      Span({className:'mw-grow'}, '会议决议 · ' + count + ' 字'),
+      h(ViewZoom, { label:'会议决议', value:zoom, onChange:setZoom })))
 }

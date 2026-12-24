@@ -104,6 +104,10 @@ function MeetingWorkbenchApp() {
   const [view, setView] = useState({ page: 'home' })
   const [active, setActive] = useState(null)
   const [meetingLoading, setMeetingLoading] = useState(false)
+  const contentRef = useRef(null)
+  useLayoutEffect(() => {
+    if (contentRef.current) contentRef.current.inert = meetingLoading
+  }, [meetingLoading])
   const [saveState, setSaveState] = useState('saved')
   const [lastSavedAt, setLastSavedAt] = useState(null)
   const [saveError, setSaveError] = useState('')
@@ -354,7 +358,9 @@ function MeetingWorkbenchApp() {
       }
     }
     if (viewRef.current.page === 'meeting') {
-      activeRef.current = null; setActive(null); dirtyRef.current = false
+      // Keep the focused editor mounted and inert until the next meeting replaces it.
+      if (!contentRef.current?.querySelector('.mw-body-focus')) setActive(null)
+      activeRef.current = null; dirtyRef.current = false
       clearTimeout(saveTimerRef.current)
     }
     const request = ++openSeq.current
@@ -378,6 +384,7 @@ function MeetingWorkbenchApp() {
       return true
     } catch (error) {
       if (request !== openSeq.current) return false
+      setActive(null)
       setMeetingLoading(false)
       notify(`打开会议失败：${errorMessage(error)}`)
       setView({ page: calendarOrigin() ? 'calendar' : 'meetings' })
@@ -612,19 +619,18 @@ function MeetingWorkbenchApp() {
     ])
   }
 
-  const activePageNav = view.page === 'meeting' ? (view.fromCalendar ? 'calendar' : 'meetings') : view.page
+  const activePageNav = view.page === 'meeting' ? (view.fromCalendar ? 'calendar' : 'meetings') : view.page === 'import' ? 'calendar' : view.page
   const navItems = [
     { id: 'home', label: '首页', page: 'home', icon: 'home' },
     { id: 'meetings', label: '会议管理', page: 'meetings', icon: 'list' },
     { id: 'knowledge', label: '会议知识库', page: 'knowledge', icon: 'book' },
     { id: 'calendar', label: '会议日历', page: 'calendar', icon: 'calendar' },
-    { id: 'import', label: '日历导入', page: 'import', icon: 'import' },
     { id: 'followups', label: '我的跟进', page: 'followups', icon: 'followup' },
     { id: 'settings', label: '设置', page: 'settings', icon: 'settings' },
   ]
 
   let content = null
-  if (meetingLoading) {
+  if (meetingLoading && !active) {
     content = D({ key: 'ml', className: 'mw-page', style: { display: 'grid', placeItems: 'center' } }, [h(Spinner, { key: 's' }), D({ key: 't', style: { marginTop: 8 } }, '正在打开会议…')])
   } else if (view.page === 'meeting') {
     if (!active) content = D({ key: 'ml', className: 'mw-page', style: { display: 'grid', placeItems: 'center' } }, '未找到可编辑的会议。')
@@ -642,7 +648,7 @@ function MeetingWorkbenchApp() {
   } else if (view.page === 'knowledge') {
     content = h(KnowledgeView, { key: 'knowledge', notify })
   } else if (view.page === 'calendar') {
-    content = h(CalendarView, { key: 'calendar', meetings, selectedDay: calendarDay, onSelectDay: setCalendarDay, onOpenMeeting: openMeeting, onNewMeeting: date => handleNewMeeting({ initial: { date } }) })
+    content = h(CalendarView, { key: 'calendar', onImport: () => void navigate('import', { topNav: true }), meetings, selectedDay: calendarDay, onSelectDay: setCalendarDay, onOpenMeeting: openMeeting, onNewMeeting: date => handleNewMeeting({ initial: { date } }) })
   } else if (view.page === 'import') {
     content = h(ImportView, { key: `import-${view.nonce || 0}`, coremail, onRefreshSummaries: refreshDataStable, onOpenMeeting: openMeeting, onGo: (page, payload) => void navigate(page, payload), initialIcs: view.initialIcs })
   } else if (view.page === 'followups') {
@@ -657,11 +663,11 @@ function MeetingWorkbenchApp() {
     h('style', { key: 'style' }, MW_STYLE),
     D({ key: 'topbar', className: 'mw-topbar' }, [
       D({ key: 'brand', className: 'mw-brand' }, [h('span', { key: 'm', className: 'mw-brand-mark' }, h(SidebarPanelIcon, { size: 18 })), h('span', { key: 't' }, '会议工作台')]),
-      D({ key: 'nav', className: 'mw-nav', role: 'navigation', 'aria-label': '会议工作台导航' }, navItems.map(item => Btn({ key: item.id, type: 'button', 'aria-current': activePageNav === item.id ? 'page' : undefined, className: `mw-navbtn ${activePageNav === item.id ? 'mw-active' : ''}`, onClick: () => void navigate(item.page, { topNav: true }) }, [h('span', { key: 'i', style: { marginRight: 4, verticalAlign: 'middle' } }, h(Icon, { name: item.icon, size: 16 })), item.label]))),
+      D({ key: 'nav', className: 'mw-nav', role: 'navigation', 'aria-label': '会议工作台导航' }, navItems.map(item => Btn({ key: item.id, type: 'button', title: item.label, 'aria-label': item.label, 'aria-current': activePageNav === item.id ? 'page' : undefined, className: `mw-navbtn ${activePageNav === item.id ? 'mw-active' : ''}`, onClick: () => void navigate(item.page, { topNav: true }) }, [h('span', { key: 'i', style: { marginRight: 4, verticalAlign: 'middle' } }, h(Icon, { name: item.icon, size: 16 })), item.id === 'settings' ? null : item.label]))),
       h('span', { key: 'sp', className: 'mw-topspacer' }),
-      h(Button, { key: 'new', tone: 'primary', onClick: () => handleNewMeeting(view.page === 'calendar' ? { initial: { date: calendarDay } } : {}) }, [h(Icon, { key: 'i', name: 'plus', size: 13 }), '新建会议']),
+      h(Button, { key: 'new', tone: view.page === 'meeting' ? 'ghost' : 'primary', onClick: () => handleNewMeeting(view.page === 'calendar' ? { initial: { date: calendarDay } } : {}) }, [h(Icon, { key: 'i', name: 'plus', size: 13 }), '新建会议']),
     ]),
-    D({ key: 'content', style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, content),
+    D({ key: 'content', ref: contentRef, 'aria-busy': meetingLoading, style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, content),
     h(Toast, { key: 'toast', value: toast, onClose: clearToast }),
     createSeed ? h(CreateMeetingModal, { key: 'create-modal', onClose: handleCreateSeedClose, onCreate: createMeeting, quick: createSeed.quick, initial: createSeed.initial || {}, notify }) : null,
   ])

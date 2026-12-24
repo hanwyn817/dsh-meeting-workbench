@@ -9,7 +9,7 @@ const MW_CALENDAR_STYLE = MW_ITEM_STYLE + `
 }
 .mw-calendar-main { display: flex; flex: 1; min-width: 0; flex-direction: column; padding: 0 20px 20px; overflow: auto; }
 .mw-calendar-head, .mw-agenda-head { display: flex; align-items: center; gap: 6px; min-height: 76px; flex: none; }
-.mw-calendar-head { position: sticky; top: 0; z-index: 2; background: var(--dsw-alias-bg-base); }
+.mw-calendar-head { flex-wrap:wrap; position: sticky; top: 0; z-index: 2; background: var(--dsw-alias-bg-base); }
 .mw-calendar :is(.mw-btn,.mw-iconbtn) { height: 28px; border-radius: var(--cal-radius); }
 .mw-calendar .mw-iconbtn { width: 28px; }
 .mw-calendar .mw-btn {

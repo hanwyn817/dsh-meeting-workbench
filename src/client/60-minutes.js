@@ -124,6 +124,7 @@ function MinutesVersionModal({ onCheckpoint, onSnapshots, meeting, workspace, up
 }
 
 function ExportDialog({ meeting, workspace, onClose, onFlush, onExported, notify }) {
+  const [previewOpen, setPreviewOpen] = useState(false)
   const [precheck, setPrecheck] = useState(null)
   const [error, setError] = useState('')
   const [fileName, setFileName] = useState(`${(meeting.date || '').replaceAll('-', '') || '会议'}_${(meeting.title || '未命名会议')}_会议纪要.docx`)
@@ -163,6 +164,12 @@ function ExportDialog({ meeting, workspace, onClose, onFlush, onExported, notify
   }
   const errors = precheck?.errors || []
   const canExport = precheck?.ok && !busy
+  if (previewOpen) {
+    const back = () => setPreviewOpen(false)
+    return h(Modal, { key: 'preview', title: '会议纪要预览', width: 900, onClose: back,
+      footer: h(Button, { onClick: back }, '返回导出设置') },
+      h(MinutesPreview, { data: meeting.minutes.data, meeting }))
+  }
   return h(Modal, {
     title: result ? 'Word 导出完成' : '导出 Word 文档', width: 760, onClose,
     footer: result ? [
@@ -172,6 +179,8 @@ function ExportDialog({ meeting, workspace, onClose, onFlush, onExported, notify
       h(Button, { key: 'close', tone: 'primary', onClick: onClose }, '关闭'),
     ] : [
       h(Button, { key: 'close', onClick: onClose }, '取消'),
+      h(Button, { key: 'preview', onClick: () => setPreviewOpen(true), disabled: busy },
+        h(Icon, { name: 'eye' }), '预览'),
       h(Button, { key: 'export', tone: 'primary', onClick: doExport, disabled: !canExport, busy }, [h(Icon, { key: 'i', name: 'download', size: 13 }), '导出 Word']),
     ],
   }, result ? [
@@ -248,21 +257,22 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
   const [focusChoice, setFocused] = useViewSetting('minutes.focus', false)
   const focused = focusChoice && !!meeting.minutes.data
   const [focusSource, setFocusSource] = useViewSetting('focusSource', false)
-  const [sourceWidth, setSourceWidth] = useViewSetting('sourceWidth', 360)
+  const [sourceWidth, setSourceWidth] = useViewSetting('sourceWidth', null)
   useReadingPosition(meeting.id + '.draft', draft, !focused)
   useFieldPosition(meeting.id + '.minutes.field', draft)
   const sourceOpen = focused ? focusSource : sourceChoice ?? !narrow
   const setSourceOpen = focused ? setFocusSource : setSourceChoice
   const drawer = focused ? width < 600 : narrow
-  const split = focused && sourceOpen && !drawer
+  const split = sourceOpen && !drawer
   const maxWidth = Math.max(220, width - 360)
-  const paneWidth = Math.min(sourceWidth, maxWidth)
+  const paneWidth = Math.min(sourceWidth ?? Math.round(width * .32), maxWidth)
   function resizeSource(value) {
     setSourceWidth(Math.max(220, Math.min(value, maxWidth)))
   }
   useEffect(() => {
     if (!focused) return
     function exitOnEscape(event) {
+      if (shell.current?.closest('[inert]')) return
       if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
       if (event.target.closest?.('[role="dialog"]')) return
       if (drawer && sourceOpen) setFocusSource(false)
@@ -298,7 +308,6 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
   const [proposal,setProposal] = useState(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
-  const [previewOpen, setPreviewOpen] = useState(false)
   const [rewrite, setRewrite] = useState(null)
   const data = meeting.minutes.data
 
@@ -384,17 +393,20 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
     D({ key: 'head', className: 'mw-minutes-bar' },
       Btn({ type: 'button', className: 'mw-toolbtn', 'aria-pressed': sourceOpen,
         onClick: () => setSourceChoice(!sourceOpen) }, h(Icon, { name: 'panel' }), '原始记录'),
-      Span({ className: 'mw-grow' }),
-      !data && h(Button, {size:'sm', onClick:()=>setHistoryOpen(true)}, '历史版本'),
-      data && h(Fragment, null,
-        h(Button, { size: 'sm', tone: 'ghost', onClick: generate, busy: busy === 'ai' }, h(RegenerateMinutesIcon), 'AI 重新生成'),
-        h(IconButton, { icon: 'save', title: '保存版本', onClick: saveVersion }),
+      data && D({ className: 'mw-sections', role: 'navigation', 'aria-label': '纪要章节' },
+        ...[['base', '基本信息'], ['res', '会议决议'], ['pub', '发布信息'], ['act', '行动事项']].map(([id, label]) =>
+          Btn({ key: id, type: 'button', className: 'mw-toolbtn', 'aria-current': section === id ? 'location' : undefined,
+            onClick: () => jumpTo(id) }, label))),
+      D({ className: 'mw-minutes-actions' }, data ? h(Fragment, null,
+        h(Button, { size:'sm', tone:'ghost', title:'AI 重新生成', onClick: generate, busy: busy === 'ai' }, h(RegenerateMinutesIcon), Span({className:'mw-action-label'}, 'AI 重新生成')),
         h(IconButton, { icon: 'clock', title: '历史版本与对比', onClick: () => setHistoryOpen(true) }),
         Span({ className: 'mw-toolsep' }),
-        h(Button, { size: 'sm', tone: 'ghost', onClick: () => setPreviewOpen(true) }, h(Icon, { name: 'eye' }), '预览'),
-        h(CollectMinutes, { meeting, onFlush, notify }),
+        h(ToolMenu, { label: '更多纪要操作', trigger: h('strong', {style:{fontSize:16}}, '···') },
+          h(Button, { size:'sm', tone:'ghost', onClick: saveVersion }, h(Icon, {name:'save'}), '保存版本'),
+          h(CollectMinutes, { meeting, onFlush, notify })),
         h(Button, { size: 'sm', tone: 'primary', onClick: () => setExportOpen(true), disabled: !!busy },
-          h(Icon, { name: 'download' }), '导出 Word'))),
+          h(Icon, { name: 'download' }), '导出 Word'))
+        : h(Button, { size:'sm', onClick:()=>setHistoryOpen(true) }, '历史版本'))),
     busy === 'ai' ? h(Notice, { key: 'busy', style: { marginBottom: 8 } }, [h('span', { key: 's', className: 'mw-spinner', style: { marginRight: 6 } }), 'AI 正在整理纪要与核查结构；原始会议记录、已有草稿备份和所有个人事项不受影响。']) : null,
     error ? h(Notice, { key: 'error', tone: 'error', style: { marginBottom: 8 } }, [h('div', { key: 'm' }, error), h(Button, { key: 'r', size: 'sm', onClick: annotationError ? onReviewAnnotations : generate, style: { marginTop: 5 }, disabled: busy === 'ai' }, annotationError ? '核对标注' : '重试 AI 生成')]) : null,
     proposal ? h(Modal,{key:'proposal',title:'核对 AI 纪要草稿',width:940,onClose:()=>setProposal(null),
@@ -431,10 +443,6 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
         },
       }),
       D({ key: 'right', className: 'mw-draft' },
-        data && D({ className: 'mw-sections', role: 'navigation', 'aria-label': '纪要章节' },
-          ...[['base', '基本信息'], ['res', '会议决议'], ['pub', '发布信息'], ['act', '行动事项']].map(([id, label]) =>
-            Btn({ key: id, type: 'button', className: 'mw-toolbtn', 'aria-current': section === id ? 'location' : undefined,
-              onClick: () => jumpTo(id) }, label))),
         D({ ref: draft, className: 'mw-draft-scroll mw-scroll', onScroll: trackSection }, data ? [
         D({ key: 'base', 'data-section': 'base', tabIndex: -1 }, [
           D({ key: 'top', className: 'mw-row mw-row-wrap mw-doc-heading' },
@@ -486,7 +494,6 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
       onBack:()=>setHistoryOpen(true), onClose:()=>setHistoryOpen(false),
     }) : historyOpen ? h(MinutesVersionModal, { onCheckpoint, onSnapshots:()=>setHistoryOpen('auto'), key: 'hist', meeting, workspace, updateMeeting, onClose: () => setHistoryOpen(false), notify }) : null,
     exportOpen ? h(ExportDialog, { key: 'exp', meeting, workspace, onClose: () => setExportOpen(false), onFlush, notify, onExported: value => onOpenExport?.(value) }) : null,
-    previewOpen ? h(Modal, { key: 'prev', title: '会议纪要预览', width: 900, onClose: () => setPreviewOpen(false), footer: h(Button, { key: 'x', onClick: () => setPreviewOpen(false) }, '关闭') }, h(MinutesPreview, { data, meeting })) : null,
     rewrite ? h(MinutesRewriteDialog, { key: 'rw', rewrite, onClose: () => setRewrite(null), onApply: applyRewrite, onFlush, notify }) : null,
   ])
 }

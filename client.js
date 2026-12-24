@@ -498,9 +498,9 @@ const MW_BASE_STYLE = `
 .mw-editor { flex: 1 1 auto; min-height: 160px; overflow: auto; padding: 18px 24px 80px; outline: none; }
 :is(.mw-editor, .mw-source-content) { font-size: 14px; line-height: 1.85; white-space: pre-wrap; overflow-wrap: anywhere; }
 .mw-editor:empty::before { content: attr(data-placeholder); color: var(--dsw-alias-state-idle-primary); pointer-events: none; }
-:is(.mw-editor, .mw-source-content) h1 { font-size: 21px; line-height: 1.4; margin: 14px 0 7px; }
-:is(.mw-editor, .mw-source-content) h2 { font-size: 18px; line-height: 1.4; margin: 13px 0 6px; }
-:is(.mw-editor, .mw-source-content) h3 { font-size: 15px; line-height: 1.4; margin: 12px 0 5px; }
+:is(.mw-editor, .mw-source-content, .mw-body-prose:where([contenteditable])) h1 { font-size: 21px; line-height: 1.4; margin: 14px 0 7px; }
+:is(.mw-editor, .mw-source-content, .mw-body-prose:where([contenteditable])) h2 { font-size: 18px; line-height: 1.4; margin: 13px 0 6px; }
+:is(.mw-editor, .mw-source-content, .mw-body-prose:where([contenteditable])) h3 { font-size: 15px; line-height: 1.4; margin: 12px 0 5px; }
 :is(.mw-editor, .mw-source-content) p { margin: 0 0 6px; }
 :is(.mw-editor, .mw-source-content) :is(ul, ol) { padding-left: 25px; margin: 5px 0 9px; }
 :is(.mw-editor, .mw-source-content) li { margin: 2px 0; }
@@ -611,7 +611,7 @@ const MW_BASE_STYLE = `
   .mw-meeting-list td:nth-child(4), .mw-meeting-list td:last-child { grid-column: 1 / -1; }
 }
 @container workbench (max-width: 560px) {
-  .mw-nav { display: grid; grid-template-columns: repeat(3, 1fr); }
+  .mw-nav { padding: 0; }
   .mw-navbtn { padding: 5px 2px; }
   .mw-dashboard .mw-page-head { margin: 0 0 14px; }
   .mw-dashboard .mw-page-head > .mw-row { width: 100%; }
@@ -652,7 +652,7 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
 .mw-detail :is(.mw-input,.mw-textarea,.mw-select):focus { border-color: var(--mw-accent); box-shadow: 0 0 0 2px var(--mw-tint); }
 .mw-detail .mw-badge-gray { color: var(--muted); background: var(--surface); }
 .mw-detail .mw-toolbtn:focus-visible { outline-offset: -2px; }
-.mw-detail .mw-record-head { border: none; padding: 12px 18px 4px; }
+.mw-detail .mw-record-head { border: none; padding: 6px 16px 0; }
 .mw-detail:has(.mw-focus-root) .mw-record-head .mw-meeting-switch { display: none; }
 .mw-meeting-switch { display: inline-flex; flex: none; gap: 2px; border: 1px solid var(--line); border-radius: 7px; }
 .mw-meeting-switch button:disabled { opacity: .32; }
@@ -674,7 +674,7 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
 .mw-detail .mw-record-title { font-size: 18px; font-weight: 600; }
 .mw-detail .mw-save-state { color: var(--muted); font-size: 12px; }
 .mw-detail-tabs { padding: 0 16px; flex: none; border-color: var(--line); }
-.mw-detail-tabs .mw-tab { font-size: 13px; padding: 9px 12px; white-space: nowrap; }
+.mw-detail-tabs .mw-tab { font-size: 13px; padding: 6px 12px; white-space: nowrap; }
 .mw-detail-tabs .mw-tab.mw-active { font-weight: 500; }
 .mw-detail-tabs .mw-tab:hover { background: var(--hover); border-radius: var(--radius) var(--radius) 0 0; }
 .mw-record-body, .mw-minutes-layout { position: relative; }
@@ -734,23 +734,24 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
 .mw-body-tools, .mw-body-group { display: flex; align-items: center; gap: 2px; }
 .mw-body-tools {
   position: sticky; top: 0; z-index: 1; flex-wrap: wrap; gap: 6px;
-  background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--line);
-  border-radius: 10px 10px 0 0; padding: 6px 8px;
+  background: var(--dsw-alias-bg-layer-1); border-bottom: 1px solid var(--line); padding: 5px 0;
 }
 .mw-body-group:first-child { border-right: 1px solid var(--line); padding-right: 6px; }
 .mw-body-actions { margin-left: auto; flex-wrap: wrap; gap: 6px; }
-.mw-body-ai { border-left: 1px solid var(--line); padding-left: 6px; color: var(--mw-accent); font-size: 12px; font-weight: 600; }
-.mw-body-ai .mw-toolbtn { color: inherit; font-weight: 500; }
-.mw-body-ai .mw-toolbtn:disabled { color: var(--muted); opacity: .55; cursor: default; background: transparent; }
+.mw-tool-menu { position: relative; }
+.mw-tool-options:not([hidden]) {
+  display: grid; position: absolute; top: calc(100% + 4px); z-index: 6; min-width: 126px;
+  border: 1px solid var(--line); border-radius: 8px; padding: 4px; background: var(--dsw-alias-bg-layer-1);
+  box-shadow: 0 6px 20px #0002; max-height: 35vh; overflow: auto;
+}
+.mw-detail .mw-tool-options button { justify-content: flex-start; white-space: nowrap; }
 .mw-detail .mw-body-tools .mw-toolbtn[aria-pressed=true] {
   color: var(--mw-accent); background: var(--mw-tint); font-weight: 600;
 }
 .mw-body-paper {
-  position: relative; background: var(--surface); border: 1px solid var(--line);
-  border-top: none; border-radius: 0 0 10px 10px; --inset: clamp(14px, 4cqi, 30px);
+  position: relative; --inset: 0px;
 }
-.mw-body-edit:focus-within :is(.mw-body-paper,.mw-body-tools) { border-color: var(--mw-accent); }
-.mw-body-edit:focus-within .mw-body-tools { border-bottom-color: var(--line); }
+.mw-body-edit:focus-within .mw-body-tools { border-color: var(--mw-accent); }
 .mw-body-prose { font-size: 14px; line-height: 1.9; white-space: pre-wrap; overflow-wrap: anywhere; }
 .mw-body-prose[contenteditable] {
   padding: 20px var(--inset) 32px; min-height: clamp(280px, 40vh, 480px);
@@ -759,31 +760,58 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
 .mw-body-placeholder { position: absolute; top: 20px; left: var(--inset); pointer-events: none;
   color: var(--muted); font-size: 14px; line-height: 1.9; }
 .mw-body-paper .mw-body-prose > :first-child { margin-top: 0; }
-.mw-level-short { display: none; }
-@container resolution (width < 760px) {
-  .mw-level-name { display: none; }
-  .mw-level-short { display: inline; }
+.mw-body-levels { flex-wrap: wrap; }
+@container resolution (width < 680px) {
+  .mw-body-levels:first-child { flex-basis: 100%; border-right: 0; padding: 0; }
 }
-@container resolution (width < 530px) {
-  .mw-body-actions { flex-basis: 100%; border-top: 1px solid var(--line); padding-top: 4px; }
+@container resolution (width < 430px) {
+  .mw-body-actions { gap: 2px; }
+  .mw-body-actions > .mw-toolbtn + .mw-toolbtn { display:none; }
+  .mw-detail .mw-body-tools .mw-toolbtn { padding-inline: 3px; }
 }
 .mw-body-prose p, .mw-body-prose div { margin: 0 0 6px; }
-.mw-body-prose :is(h1,h2,h3) { margin: 12px 0 6px; font-weight: 650; line-height: 1.6; }
-.mw-body-prose h1 { font-size: 18px; }
-.mw-body-prose h2 { font-size: 16px; }
-.mw-body-prose h3 { font-size: 14px; }
+.mw-body-prose:not([contenteditable]) :is(h1,h2,h3) { margin: 12px 0 6px; font-weight: 650; line-height: 1.6; }
+.mw-body-prose:not([contenteditable]) h1 { font-size: 18px; }
+.mw-body-prose:not([contenteditable]) h2 { font-size: 16px; }
+.mw-body-prose:not([contenteditable]) h3 { font-size: 14px; }
 .mw-minutes, .mw-draft { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
-.mw-minutes-bar { flex-wrap: wrap; }
+.mw-minutes-bar {
+  display: grid; grid-template-columns: 1fr minmax(0, 340px) 1fr;
+  padding-block: 4px;
+}
+.mw-minutes-bar > .mw-toolbtn { justify-self: start; }
+.mw-minutes-actions {
+  grid-column: 3; justify-self: end; display: flex; align-items: center; gap: 6px;
+}
+@container workbench (width < 1040px) {
+  .mw-minutes-actions .mw-action-label { display: none; }
+}
+.mw-minutes-bar .mw-tool-menu { z-index: 5; }
+.mw-minutes-layout .mw-editor-footer { gap: 4px; padding: 3px 0; background: transparent; }
+.mw-body-edit:not(.mw-body-focus) > .mw-editor-footer { background: var(--dsw-alias-bg-layer-1); }
+@container draft (width >= 480px) {
+  .mw-body-edit:not(.mw-body-focus) > .mw-editor-footer { position: sticky; bottom: 0; }
+}
+.mw-draft .mw-draft-scroll > [data-section=res] { padding-block: 0; border-top: 0; }
+.mw-draft-scroll, .mw-body-paper { scroll-padding-block: 50px 42px; }
+.mw-detail-tabs .mw-save-dot { display:inline-block; vertical-align:middle; background:var(--dsw-alias-state-success-primary,#25a36a); }
+.mw-detail .mw-source-content, .mw-detail .mw-body-prose[contenteditable] { line-height: 1.8; }
+.mw-source-content > :first-child { margin-top: 0; }
+.mw-source-scroll { flex: 1; padding: 20px 0; color: color-mix(in srgb, var(--dsw-alias-label-primary) 78%, var(--muted)); }
+.mw-source-title > .mw-row { gap: 2px; }
+.mw-source-title strong { white-space:nowrap; }
+.mw-source-title .mw-iconbtn[aria-pressed=true] { background: var(--mw-tint); color: var(--mw-accent); }
+
 .mw-minutes > .mw-notice { margin: 6px 12px 0 !important; max-height: 18%; overflow: auto; flex-shrink: 1; }
 .mw-minutes-layout { flex: 1 0 45%; min-height: 0; display: flex; }
-.mw-source { flex: none; width: clamp(290px, 32%, 480px); padding: 0 20px 24px; border-right: 1px solid var(--line); background: var(--dsw-alias-bg-layer-1); overflow-wrap: anywhere; }
+.mw-source { display:flex; flex-direction:column; flex:none; width: clamp(290px, 32%, 480px); padding: 0 12px; border-right: 1px solid var(--line); background: var(--surface); overflow-wrap: anywhere; }
 .mw-source.mw-source-split { position: static; padding-inline: 14px; }
 .mw-resizer.mw-source-divider { flex-basis: 8px; touch-action: none; }
 .mw-source-divider::after {
   content: ""; position: absolute; left: 2px; top: calc(50% - 20px);
   width: 4px; height: 40px; border-radius: 2px; background: var(--muted);
 }
-.mw-source-title { position: sticky; top: 0; z-index: 1; background: var(--dsw-alias-bg-layer-1, Canvas); padding: 8px 0; }
+.mw-source-title { padding: 5px 0; border-bottom: 1px solid var(--line); }
 .mw-source-search { gap: 2px; margin: 5px 0; }
 .mw-source-search .mw-input { flex: 1; min-width: 0; width: 0; padding: 4px 6px; }
 .mw-source-search .mw-xs { white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -793,9 +821,10 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
 .mw-detail .mw-zoom .mw-toolbtn { padding: 0 3px; min-width: 24px; font-size: 16px; }
 .mw-detail .mw-zoom .mw-toolbtn:nth-child(2) { min-width: 42px; font-size: 12px; }
 .mw-editor-footer { flex-wrap: wrap; }
-.mw-draft { container: draft / inline-size; }
-.mw-sections { margin: 12px auto 4px; width: min(410px, 96%); }
-.mw-draft-scroll { position: relative; padding: 0 max(22px, (100% - 840px) / 2) 32px; }
+.mw-draft { background: var(--dsw-alias-bg-layer-1); container: draft / inline-size; }
+.mw-sections { width: min(340px, 100%); }
+.mw-draft-scroll { position: relative; padding: 0 max(22px, (100% - 840px) / 2); }
+.mw-draft .mw-draft-scroll > [data-section=act] { padding-bottom: 52px; }
 .mw-draft-scroll > [data-section] { padding: 20px 0; outline: none; }
 .mw-draft-scroll > [data-section] + [data-section] { border-top: 1px solid var(--line); }
 .mw-doc-heading, .mw-draft .mw-section-title, [data-section=res] > .mw-row:first-child { margin-bottom: 14px; font-size: 15px; }
@@ -815,9 +844,12 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
   .mw-draft-scroll { padding-inline: 14px; }
   .mw-draft .mw-grid2, .mw-draft .mw-grid3 { grid-template-columns: minmax(0,1fr); }
   .mw-draft :is(.mw-action-top-grid,.mw-action-short-grid) { grid-template-columns: minmax(0,1fr) !important; }
-  .mw-sections .mw-toolbtn { padding: 0 3px; }
 }
 @container workbench (width < 900px) {
+  .mw-minutes-bar { grid-template-columns: auto 1fr; }
+  .mw-minutes-actions { grid-column: 2; gap: 3px; }
+  .mw-sections { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
+  .mw-detail .mw-sections .mw-toolbtn { padding: 0 3px; }
   .mw-source { position: absolute; inset: 0 auto 0 0; width: min(100%, 420px); z-index: 4; }
 }
 @container workbench (width < 800px) {
@@ -831,10 +863,13 @@ const MW_EDITOR_STYLE = MW_BASE_STYLE + `
   .mw-minutes-bar { padding: 5px 8px; gap: 3px; }
 }
 @container workbench (width < 560px) {
-  .mw-detail .mw-record-title { flex-basis: calc(100% - 106px); }
+  .mw-detail .mw-record-title { flex-basis: calc(100% - 134px); }
+  .mw-minutes-actions > .mw-btn-ghost { padding-inline:5px; }
+  .mw-minutes-actions > .mw-btn-primary { padding-inline:7px; }
+  .mw-detail-tabs .mw-tab { padding: 6px; }
   .mw-detail .mw-save-state { margin-left: auto; }
   .mw-minutes-bar .mw-toolsep { display: none; }
-  .mw-minutes-bar .mw-grow { flex-basis: 0; }
+  .mw-minutes-actions { flex-wrap: wrap; justify-content: flex-end; }
 }
 `
 
@@ -928,7 +963,7 @@ const MW_CALENDAR_STYLE = MW_ITEM_STYLE + `
 }
 .mw-calendar-main { display: flex; flex: 1; min-width: 0; flex-direction: column; padding: 0 20px 20px; overflow: auto; }
 .mw-calendar-head, .mw-agenda-head { display: flex; align-items: center; gap: 6px; min-height: 76px; flex: none; }
-.mw-calendar-head { position: sticky; top: 0; z-index: 2; background: var(--dsw-alias-bg-base); }
+.mw-calendar-head { flex-wrap:wrap; position: sticky; top: 0; z-index: 2; background: var(--dsw-alias-bg-base); }
 .mw-calendar :is(.mw-btn,.mw-iconbtn) { height: 28px; border-radius: var(--cal-radius); }
 .mw-calendar .mw-iconbtn { width: 28px; }
 .mw-calendar .mw-btn {
@@ -1502,6 +1537,46 @@ function useConfirmState() {
     ],
   }, h('div', { className: 'mw-wrap' }, request.message), request.detail ? h('div', { className: 'mw-muted mw-small', style: { marginTop: 8 } }, request.detail) : null) : null
   return { ask, dialog }
+}
+
+function ToolMenu({ label, trigger, children }) {
+  const root = useRef(null)
+  const [open, setOpen] = useState(false)
+  useLayoutEffect(() => {
+    if (!open) return
+    const menu = root.current.lastElementChild
+    const bounds = root.current.closest('.mw-draft-scroll, .mw-root').getBoundingClientRect()
+    const trigger = root.current.getBoundingClientRect()
+    const below = bounds.bottom - trigger.bottom
+    const above = trigger.top - bounds.top
+    const flip = below < menu.offsetHeight + 6 && above > below
+    menu.style.top = flip ? 'auto' : ''
+    menu.style.bottom = flip ? 'calc(100% + 4px)' : ''
+    menu.style.maxHeight = Math.max(40, (flip ? above : below) - 8) + 'px'
+  }, [open])
+  useEffect(() => {
+    if (!open) return
+    const dismiss = e => { if (!root.current?.contains(e.target)) setOpen(false) }
+    document.addEventListener('pointerdown', dismiss)
+    document.addEventListener('focusin', dismiss)
+    return () => {
+      document.removeEventListener('pointerdown', dismiss)
+      document.removeEventListener('focusin', dismiss)
+    }
+  }, [open])
+  return D({ ref: root, className: 'mw-tool-menu', onMouseDown: e => e.preventDefault(),
+    onKeyDown: e => {
+      if (open && e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        setOpen(false)
+        root.current.firstElementChild.focus({preventScroll:true})
+      }
+    } },
+    Btn({ type: 'button', className: 'mw-toolbtn', title: label, 'aria-label': label,
+      'aria-expanded': open, onClick: () => setOpen(!open) }, trigger),
+    D({ className: 'mw-tool-options', hidden: !open, style: {right:0},
+      onClick: e => { if (e.target.closest('button')) setOpen(false) } }, children))
 }
 
 
@@ -2255,7 +2330,7 @@ function MonthPicker({ date, onPick }) {
           } }, i + 1 + '月')))))
 }
 
-function CalendarView({ meetings, selectedDay, onSelectDay, onOpenMeeting, onNewMeeting }) {
+function CalendarView({ onImport, meetings, selectedDay, onSelectDay, onOpenMeeting, onNewMeeting }) {
   const today = localDateStr()
   const date = new Date(selectedDay + 'T12:00:00')
   const year = date.getFullYear(), month = date.getMonth()
@@ -2331,6 +2406,7 @@ function CalendarView({ meetings, selectedDay, onSelectDay, onOpenMeeting, onNew
         h(MonthPicker, { date, onPick: select }),
         Span({ className: 'mw-cal-total' }, monthCount + ' 场会议'),
         Span({ className: 'mw-grow' }),
+        h(Button, { size: 'sm', onClick: onImport }, h(Icon, {name:'import'}), '日历导入'),
         h(IconButton, { icon: 'chevronLeft', title: '上个月', onClick: () => select(calendarMonth(date, -1)) }),
         h(Button, { size: 'sm', onClick: () => onSelectDay(today), title: '回到今天' }, '今天'),
         h(IconButton, { icon: 'chevronRight', title: '下个月', onClick: () => select(calendarMonth(date, 1)) })),
@@ -3204,6 +3280,7 @@ function SourcePanel({ meeting, open, paneWidth, close, edit }) {
   const { id, record, annotations } = meeting
   const [zoom, setZoom] = useViewSetting('zoom.source', 100)
   const [filtered, setFiltered] = useViewSetting('source.filtered', false)
+  const [searching, setSearching] = useState(false)
   const [query, setQuery] = useState('')
   const [current, setCurrent] = useState(0)
   const [total, setTotal] = useState(0)
@@ -3240,42 +3317,45 @@ function SourcePanel({ meeting, open, paneWidth, close, edit }) {
   }, [current, total, keyword, filtered, marks, record.html, record.plainText])
   function centerMatch(mark) {
     const box = panel.current
-    const top = box.firstElementChild.getBoundingClientRect().bottom
+    const top = box.getBoundingClientRect().top
     box.scrollTop += mark.getBoundingClientRect().top - (top + box.getBoundingClientRect().bottom) / 2
   }
   function jump(step) {
     if (total === 1) centerMatch(hits.current[0][0])
     else if (total) setCurrent(i => (i + total + step) % total)
   }
-  return D({ ref: panel, className: 'mw-source mw-scroll' + (paneWidth ? ' mw-source-split' : ''),
+  return D({ className: 'mw-source' + (paneWidth ? ' mw-source-split' : ''),
     style: { width: paneWidth, display: open ? undefined : 'none' } },
     D({ className: 'mw-source-title' },
       D({ className: 'mw-row' }, h('strong', { className: 'mw-grow' }, '原始记录'),
+        Btn({ type:'button', className:'mw-iconbtn', title:'搜索原文', 'aria-label':'搜索原文', 'aria-expanded': searching,
+          onClick: () => { setSearching(!searching); setQuery('') } }, h(Icon, {name:'search'})),
+        Btn({ type:'button', className:'mw-iconbtn', 'aria-pressed': filtered,
+          title: filtered ? '显示全部内容' : '隐藏不相关内容', 'aria-label': filtered ? '显示全部内容' : '隐藏不相关内容',
+          onClick: () => setFiltered(v => !v) }, h(Icon, {name:filtered ? 'eye' : 'eyeOff'})),
         h(IconButton, { icon: 'edit', title: '编辑原始记录', onClick: edit }),
         h(IconButton, { icon: 'close', title: '收起原始记录', onClick: close })),
-      D({ className: 'mw-row mw-source-search' },
-        Inp({ type: 'search', className: 'mw-input', placeholder: '搜索原文', 'aria-label': '搜索原文',
+      searching && D({ className: 'mw-row mw-source-search' },
+        Inp({ autoFocus:true, type: 'search', className: 'mw-input', placeholder: '搜索原文', 'aria-label': '搜索原文',
           value: query, onChange: e => setQuery(e.target.value), onKeyDown: e => {
             if (e.nativeEvent.isComposing) return
             if (e.key === 'Enter') { e.preventDefault(); jump(e.shiftKey ? -1 : 1) }
-            if (e.key === 'Escape' && query) { e.preventDefault(); e.stopPropagation(); setQuery('') }
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (query) setQuery(''); else setSearching(false) }
           } }),
         keyword && Span({ className: 'mw-xs', role: 'status' }, total ? (current + 1) + '/' + total : '0/0'),
         h(IconButton, { icon: 'chevronUp', title: '上一处', disabled: !total, onClick: () => jump(-1) }),
         h(IconButton, { icon: 'chevronDown', title: '下一处', disabled: !total, onClick: () => jump(1) })),
-      D({ className: 'mw-row mw-row-wrap' },
-        Btn({ type: 'button', className: 'mw-toolbtn', 'aria-pressed': filtered,
-          title: filtered ? '显示全部内容' : '隐藏不相关内容', onClick: () => setFiltered(v => !v) },
-          h(Icon, { name: filtered ? 'eye' : 'eyeOff' }), filtered ? '显示全部' : '隐藏不相关'),
-        Span({ className: 'mw-grow' }), h(ViewZoom, { label: '原始记录', value: zoom, onChange: setZoom })),
       missing > 0 && Span({ className: 'mw-xs' }, missing + ' 处不相关标注无法定位')),
-    D({ className: 'mw-xs mw-muted' }, (record.plainText || '').length + ' 字 · ' + annotations.length + ' 条标注 · ' + meeting.actionItems.length + ' 条行动事项'),
-    D({ ref: original, hidden: true }, preview || record.plainText),
-    D({ ref: content, className: 'mw-source-content', style: { zoom: zoom / 100 } }),
-    !filtered && irrelevant.length > 0 && D({ className: 'mw-section' },
-      D({ className: 'mw-section-title' }, '不相关标注'),
-      ...irrelevant.map(a => D({ key: a.id, className: 'mw-small' }, clipText(a.quote, 100))),
-      D({ className: 'mw-xs mw-muted' }, '生成纪要时会排除「不相关」的原文。若这类标注无法唯一定位，请在会议记录中核对。')))
+    D({ ref: panel, className:'mw-source-scroll mw-scroll' },
+      D({ ref: original, hidden: true }, preview || record.plainText),
+      D({ ref: content, className: 'mw-source-content', style: { zoom: zoom / 100 } }),
+      !filtered && irrelevant.length > 0 && D({ className: 'mw-section' },
+        D({ className: 'mw-section-title' }, '不相关标注'),
+        ...irrelevant.map(a => D({ key: a.id, className: 'mw-small' }, clipText(a.quote, 100))),
+        D({ className: 'mw-xs mw-muted' }, '生成纪要时会排除「不相关」的原文。若这类标注无法唯一定位，请在会议记录中核对。'))),
+    D({ className:'mw-editor-footer' },
+      Span({className:'mw-grow'}, (record.plainText || '').length + ' 字 · ' + annotations.length + ' 条标注 · ' + meeting.actionItems.length + ' 条行动事项'),
+      h(ViewZoom, { label:'原始记录', value:zoom, onChange:setZoom })))
 }
 
 
@@ -3504,24 +3584,22 @@ function ResolutionEditor({meetingSwitch, meetingTitle, meetingId, body, onChang
       onMouseDown: event => event.preventDefault(), onClick: () => rewrite(selected),
     }, selected ? (active.selected ? '润色选中 ' + active.selected + ' 字' : '润色选中内容') : '润色全文')
   }
+  const levels = ['正文', '一级标题', '二级标题', '三级标题']
   return D({ className: focused ? 'mw-body-edit mw-body-focus' : 'mw-body-edit' },
-    D({ className: 'mw-body-heading mw-row' },
-      focused && meetingSwitch,
-      h('strong', { className: 'mw-ellipsis', title: focused ? meetingTitle : undefined },
-        focused && meetingTitle ? meetingTitle + ' · 会议决议' : '会议决议'),
-      Span({ className: 'mw-xs mw-muted mw-grow' }, count + ' 字'),
-      h(ViewZoom, { label: '会议决议', value: zoom, onChange: setZoom }),
-      focused && Btn({
+    focused && D({ className: 'mw-body-heading mw-row' },
+      meetingSwitch,
+      h('strong', { className: 'mw-ellipsis', title: meetingTitle },
+        meetingTitle ? meetingTitle + ' · 会议决议' : '会议决议'),
+      Span({ className: 'mw-grow' }),
+      Btn({
         type: 'button', className: 'mw-toolbtn', 'aria-pressed': sourceOpen,
         onMouseDown: event => event.preventDefault(), onClick: toggleSource,
       }, h(Icon, {name: 'panel'}), '原始记录')),
     D({ className: 'mw-body-tools', role: 'group', 'aria-label': '会议决议编辑工具' },
-      D({ className: 'mw-body-group' },
-        ...['正文', '一级标题', '二级标题', '三级标题'].map((label, index) => {
+      D({ className: 'mw-body-group mw-body-levels', role: 'group', 'aria-label': '段落样式' },
+        ...levels.map((label, index) => {
           const tag = index ? 'H' + index : 'P'
-          const content = index ? h(Fragment, null, Span({className:'mw-level-name'}, label),
-            Span({className:'mw-level-short'}, tag)) : label
-          return tool(label, content, () => format('formatBlock', tag.toLowerCase()), active.block === tag)
+          return tool(label, label, () => format('formatBlock', tag.toLowerCase()), (active.block || 'P') === tag)
         })),
       D({ className: 'mw-body-group' },
         tool('加粗', h('b', {style:{fontSize:15}}, 'B'), () => format('bold'), !!active.bold),
@@ -3532,11 +3610,11 @@ function ResolutionEditor({meetingSwitch, meetingTitle, meetingId, body, onChang
       D({ className: 'mw-body-group mw-body-actions' },
         Btn({
           type: 'button', className: 'mw-toolbtn', 'aria-expanded': focused,
-          title: focused ? '退出专注编辑（Esc）' : '放大会议决议编辑框',
+          'aria-label': focused ? '退出专注编辑' : '专注编辑', title: focused ? '退出专注编辑（Esc）' : '专注编辑',
           onMouseDown: event => event.preventDefault(), onClick: toggleFocus,
-        }, h(Icon, {name: focused ? 'shrink' : 'expand'}), focused ? '退出专注编辑' : '专注编辑'),
-        D({ className: 'mw-body-group mw-body-ai' },
-          h(Icon, {name:'sparkles', size:16}), 'AI',
+        }, h(Icon, {name: focused ? 'shrink' : 'expand' })),
+        active.selected > 0 && polish(true),
+        h(ToolMenu, { label:'AI 润色', trigger:h(Fragment,null,h(Icon,{name:'sparkles',size:16}),'AI 润色',h(Icon,{name:'chevronDown',size:12})) },
           polish(true), polish(false)))),
     D({ref:paperRef, className:'mw-body-paper'},
       !count && !body && Span({className:'mw-body-placeholder', style:{zoom:zoom / 100}, 'aria-hidden':true}, '在这里输入或粘贴会议决议…'),
@@ -3549,7 +3627,10 @@ function ResolutionEditor({meetingSwitch, meetingTitle, meetingId, body, onChang
           event.preventDefault()
           format('insertText', event.clipboardData.getData('text/plain'))
         },
-      })))
+      })),
+    D({ className:'mw-editor-footer' },
+      Span({className:'mw-grow'}, '会议决议 · ' + count + ' 字'),
+      h(ViewZoom, { label:'会议决议', value:zoom, onChange:setZoom })))
 }
 
 
@@ -3680,6 +3761,7 @@ function MinutesVersionModal({ onCheckpoint, onSnapshots, meeting, workspace, up
 }
 
 function ExportDialog({ meeting, workspace, onClose, onFlush, onExported, notify }) {
+  const [previewOpen, setPreviewOpen] = useState(false)
   const [precheck, setPrecheck] = useState(null)
   const [error, setError] = useState('')
   const [fileName, setFileName] = useState(`${(meeting.date || '').replaceAll('-', '') || '会议'}_${(meeting.title || '未命名会议')}_会议纪要.docx`)
@@ -3719,6 +3801,12 @@ function ExportDialog({ meeting, workspace, onClose, onFlush, onExported, notify
   }
   const errors = precheck?.errors || []
   const canExport = precheck?.ok && !busy
+  if (previewOpen) {
+    const back = () => setPreviewOpen(false)
+    return h(Modal, { key: 'preview', title: '会议纪要预览', width: 900, onClose: back,
+      footer: h(Button, { onClick: back }, '返回导出设置') },
+      h(MinutesPreview, { data: meeting.minutes.data, meeting }))
+  }
   return h(Modal, {
     title: result ? 'Word 导出完成' : '导出 Word 文档', width: 760, onClose,
     footer: result ? [
@@ -3728,6 +3816,8 @@ function ExportDialog({ meeting, workspace, onClose, onFlush, onExported, notify
       h(Button, { key: 'close', tone: 'primary', onClick: onClose }, '关闭'),
     ] : [
       h(Button, { key: 'close', onClick: onClose }, '取消'),
+      h(Button, { key: 'preview', onClick: () => setPreviewOpen(true), disabled: busy },
+        h(Icon, { name: 'eye' }), '预览'),
       h(Button, { key: 'export', tone: 'primary', onClick: doExport, disabled: !canExport, busy }, [h(Icon, { key: 'i', name: 'download', size: 13 }), '导出 Word']),
     ],
   }, result ? [
@@ -3804,21 +3894,22 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
   const [focusChoice, setFocused] = useViewSetting('minutes.focus', false)
   const focused = focusChoice && !!meeting.minutes.data
   const [focusSource, setFocusSource] = useViewSetting('focusSource', false)
-  const [sourceWidth, setSourceWidth] = useViewSetting('sourceWidth', 360)
+  const [sourceWidth, setSourceWidth] = useViewSetting('sourceWidth', null)
   useReadingPosition(meeting.id + '.draft', draft, !focused)
   useFieldPosition(meeting.id + '.minutes.field', draft)
   const sourceOpen = focused ? focusSource : sourceChoice ?? !narrow
   const setSourceOpen = focused ? setFocusSource : setSourceChoice
   const drawer = focused ? width < 600 : narrow
-  const split = focused && sourceOpen && !drawer
+  const split = sourceOpen && !drawer
   const maxWidth = Math.max(220, width - 360)
-  const paneWidth = Math.min(sourceWidth, maxWidth)
+  const paneWidth = Math.min(sourceWidth ?? Math.round(width * .32), maxWidth)
   function resizeSource(value) {
     setSourceWidth(Math.max(220, Math.min(value, maxWidth)))
   }
   useEffect(() => {
     if (!focused) return
     function exitOnEscape(event) {
+      if (shell.current?.closest('[inert]')) return
       if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
       if (event.target.closest?.('[role="dialog"]')) return
       if (drawer && sourceOpen) setFocusSource(false)
@@ -3854,7 +3945,6 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
   const [proposal,setProposal] = useState(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
-  const [previewOpen, setPreviewOpen] = useState(false)
   const [rewrite, setRewrite] = useState(null)
   const data = meeting.minutes.data
 
@@ -3940,17 +4030,20 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
     D({ key: 'head', className: 'mw-minutes-bar' },
       Btn({ type: 'button', className: 'mw-toolbtn', 'aria-pressed': sourceOpen,
         onClick: () => setSourceChoice(!sourceOpen) }, h(Icon, { name: 'panel' }), '原始记录'),
-      Span({ className: 'mw-grow' }),
-      !data && h(Button, {size:'sm', onClick:()=>setHistoryOpen(true)}, '历史版本'),
-      data && h(Fragment, null,
-        h(Button, { size: 'sm', tone: 'ghost', onClick: generate, busy: busy === 'ai' }, h(RegenerateMinutesIcon), 'AI 重新生成'),
-        h(IconButton, { icon: 'save', title: '保存版本', onClick: saveVersion }),
+      data && D({ className: 'mw-sections', role: 'navigation', 'aria-label': '纪要章节' },
+        ...[['base', '基本信息'], ['res', '会议决议'], ['pub', '发布信息'], ['act', '行动事项']].map(([id, label]) =>
+          Btn({ key: id, type: 'button', className: 'mw-toolbtn', 'aria-current': section === id ? 'location' : undefined,
+            onClick: () => jumpTo(id) }, label))),
+      D({ className: 'mw-minutes-actions' }, data ? h(Fragment, null,
+        h(Button, { size:'sm', tone:'ghost', title:'AI 重新生成', onClick: generate, busy: busy === 'ai' }, h(RegenerateMinutesIcon), Span({className:'mw-action-label'}, 'AI 重新生成')),
         h(IconButton, { icon: 'clock', title: '历史版本与对比', onClick: () => setHistoryOpen(true) }),
         Span({ className: 'mw-toolsep' }),
-        h(Button, { size: 'sm', tone: 'ghost', onClick: () => setPreviewOpen(true) }, h(Icon, { name: 'eye' }), '预览'),
-        h(CollectMinutes, { meeting, onFlush, notify }),
+        h(ToolMenu, { label: '更多纪要操作', trigger: h('strong', {style:{fontSize:16}}, '···') },
+          h(Button, { size:'sm', tone:'ghost', onClick: saveVersion }, h(Icon, {name:'save'}), '保存版本'),
+          h(CollectMinutes, { meeting, onFlush, notify })),
         h(Button, { size: 'sm', tone: 'primary', onClick: () => setExportOpen(true), disabled: !!busy },
-          h(Icon, { name: 'download' }), '导出 Word'))),
+          h(Icon, { name: 'download' }), '导出 Word'))
+        : h(Button, { size:'sm', onClick:()=>setHistoryOpen(true) }, '历史版本'))),
     busy === 'ai' ? h(Notice, { key: 'busy', style: { marginBottom: 8 } }, [h('span', { key: 's', className: 'mw-spinner', style: { marginRight: 6 } }), 'AI 正在整理纪要与核查结构；原始会议记录、已有草稿备份和所有个人事项不受影响。']) : null,
     error ? h(Notice, { key: 'error', tone: 'error', style: { marginBottom: 8 } }, [h('div', { key: 'm' }, error), h(Button, { key: 'r', size: 'sm', onClick: annotationError ? onReviewAnnotations : generate, style: { marginTop: 5 }, disabled: busy === 'ai' }, annotationError ? '核对标注' : '重试 AI 生成')]) : null,
     proposal ? h(Modal,{key:'proposal',title:'核对 AI 纪要草稿',width:940,onClose:()=>setProposal(null),
@@ -3987,10 +4080,6 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
         },
       }),
       D({ key: 'right', className: 'mw-draft' },
-        data && D({ className: 'mw-sections', role: 'navigation', 'aria-label': '纪要章节' },
-          ...[['base', '基本信息'], ['res', '会议决议'], ['pub', '发布信息'], ['act', '行动事项']].map(([id, label]) =>
-            Btn({ key: id, type: 'button', className: 'mw-toolbtn', 'aria-current': section === id ? 'location' : undefined,
-              onClick: () => jumpTo(id) }, label))),
         D({ ref: draft, className: 'mw-draft-scroll mw-scroll', onScroll: trackSection }, data ? [
         D({ key: 'base', 'data-section': 'base', tabIndex: -1 }, [
           D({ key: 'top', className: 'mw-row mw-row-wrap mw-doc-heading' },
@@ -4042,7 +4131,6 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
       onBack:()=>setHistoryOpen(true), onClose:()=>setHistoryOpen(false),
     }) : historyOpen ? h(MinutesVersionModal, { onCheckpoint, onSnapshots:()=>setHistoryOpen('auto'), key: 'hist', meeting, workspace, updateMeeting, onClose: () => setHistoryOpen(false), notify }) : null,
     exportOpen ? h(ExportDialog, { key: 'exp', meeting, workspace, onClose: () => setExportOpen(false), onFlush, notify, onExported: value => onOpenExport?.(value) }) : null,
-    previewOpen ? h(Modal, { key: 'prev', title: '会议纪要预览', width: 900, onClose: () => setPreviewOpen(false), footer: h(Button, { key: 'x', onClick: () => setPreviewOpen(false) }, '关闭') }, h(MinutesPreview, { data, meeting })) : null,
     rewrite ? h(MinutesRewriteDialog, { key: 'rw', rewrite, onClose: () => setRewrite(null), onApply: applyRewrite, onFlush, notify }) : null,
   ])
 }
@@ -5273,23 +5361,28 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
   useFieldPosition(meeting.id + '.field.' + tab, page)
   const tabs = [
     { id: 'info', label: '会议信息' }, { id: 'record', label: '会议记录' },
-    { id: 'actions', label: '行动事项', badge: meeting.actionItems.length },
-    { id: 'followups', label: '需跟进事项', badge: meeting.followUps.filter(f => !f.completed).length },
-    { id: 'minutes', label: '会议纪要输出', badge: meeting.minutes.data ? '已有纪要' : undefined },
+    { id: 'actions', label: '行动事项', badge: meeting.actionItems.length || undefined },
+    { id: 'followups', label: '需跟进事项', badge: meeting.followUps.filter(f => !f.completed).length || undefined },
+    { id: 'minutes', label: '会议纪要', badge: meeting.minutes.data ? Span({ title: '已有纪要', 'aria-label': '已有纪要', className: 'mw-save-dot' }) : undefined },
   ]
   function setTitle(value) { updateMeeting(m => ({ ...m, title: value })) }
   function setStatus(value) {
     updateMeeting(m => ({ ...m, status: value, ...(value === 'archived' ? { archivedAt: m.archivedAt || nowIso(), archivedFrom: m.status === 'archived' ? m.archivedFrom : m.status } : {}) }))
   }
-  return D({ className: 'mw-root mw-detail' }, [
+  return D({ className: 'mw-root mw-detail', onKeyDown: e => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 's' || e.target.closest('[role=dialog]')) return
+    e.preventDefault()
+    if (!e.repeat) onSaveNow()
+  } }, [
     D({ key: 'head', className: 'mw-record-head' },
       D({ className: 'mw-record-title-row' }, [
         h(IconButton, { key: 'back', icon: 'back', title: fromCalendar ? '返回会议日历' : '返回会议管理', onClick: onBack }),
         meetingSwitch,
         h('input', { key: 'title', className: 'mw-record-title', value: meeting.title || '', placeholder: '未命名会议', 'aria-label': '会议名称', onChange: e => setTitle(e.target.value) }),
         h('select', { key: 'status', className: 'mw-select', style: { width: 112, minHeight: 28 }, value: meeting.status, onChange: e => setStatus(e.target.value), title: '会议状态' }, STATUS_ORDER.map(s => h('option', { key: s, value: s }, STATUS_META[s].label))),
-        h(SaveIndicator, { key: 'sv', state: saveState, lastSavedAt, error: saveError }),
-        h(Button, { key: 'save', size: 'sm', onClick: onSaveNow, disabled: saveState === 'saving' }, '立即保存'),
+        Btn({ key: 'save', type: 'button', className: 'mw-toolbtn', onClick: onSaveNow,
+          title: '立即保存 (Ctrl / ⌘ + S)', 'aria-label': '立即保存', disabled: saveState === 'saving' },
+          h(SaveIndicator, { state: saveState, lastSavedAt, error: saveError })),
       ])),
     h(Tabs, { key: 'tabs', value: tab, onChange: next => { setShowAnnotations(false); onSetTab(next) }, items: tabs, className: 'mw-detail-tabs', style: { margin: 0 } }),
     saveState === 'error' ? h(Notice, { key: 'saveerr', tone: 'error', style: { margin: '8px 14px 0', flex: '0 0 auto' } }, [
@@ -5436,6 +5529,10 @@ function MeetingWorkbenchApp() {
   const [view, setView] = useState({ page: 'home' })
   const [active, setActive] = useState(null)
   const [meetingLoading, setMeetingLoading] = useState(false)
+  const contentRef = useRef(null)
+  useLayoutEffect(() => {
+    if (contentRef.current) contentRef.current.inert = meetingLoading
+  }, [meetingLoading])
   const [saveState, setSaveState] = useState('saved')
   const [lastSavedAt, setLastSavedAt] = useState(null)
   const [saveError, setSaveError] = useState('')
@@ -5686,7 +5783,9 @@ function MeetingWorkbenchApp() {
       }
     }
     if (viewRef.current.page === 'meeting') {
-      activeRef.current = null; setActive(null); dirtyRef.current = false
+      // Keep the focused editor mounted and inert until the next meeting replaces it.
+      if (!contentRef.current?.querySelector('.mw-body-focus')) setActive(null)
+      activeRef.current = null; dirtyRef.current = false
       clearTimeout(saveTimerRef.current)
     }
     const request = ++openSeq.current
@@ -5710,6 +5809,7 @@ function MeetingWorkbenchApp() {
       return true
     } catch (error) {
       if (request !== openSeq.current) return false
+      setActive(null)
       setMeetingLoading(false)
       notify(`打开会议失败：${errorMessage(error)}`)
       setView({ page: calendarOrigin() ? 'calendar' : 'meetings' })
@@ -5944,19 +6044,18 @@ function MeetingWorkbenchApp() {
     ])
   }
 
-  const activePageNav = view.page === 'meeting' ? (view.fromCalendar ? 'calendar' : 'meetings') : view.page
+  const activePageNav = view.page === 'meeting' ? (view.fromCalendar ? 'calendar' : 'meetings') : view.page === 'import' ? 'calendar' : view.page
   const navItems = [
     { id: 'home', label: '首页', page: 'home', icon: 'home' },
     { id: 'meetings', label: '会议管理', page: 'meetings', icon: 'list' },
     { id: 'knowledge', label: '会议知识库', page: 'knowledge', icon: 'book' },
     { id: 'calendar', label: '会议日历', page: 'calendar', icon: 'calendar' },
-    { id: 'import', label: '日历导入', page: 'import', icon: 'import' },
     { id: 'followups', label: '我的跟进', page: 'followups', icon: 'followup' },
     { id: 'settings', label: '设置', page: 'settings', icon: 'settings' },
   ]
 
   let content = null
-  if (meetingLoading) {
+  if (meetingLoading && !active) {
     content = D({ key: 'ml', className: 'mw-page', style: { display: 'grid', placeItems: 'center' } }, [h(Spinner, { key: 's' }), D({ key: 't', style: { marginTop: 8 } }, '正在打开会议…')])
   } else if (view.page === 'meeting') {
     if (!active) content = D({ key: 'ml', className: 'mw-page', style: { display: 'grid', placeItems: 'center' } }, '未找到可编辑的会议。')
@@ -5974,7 +6073,7 @@ function MeetingWorkbenchApp() {
   } else if (view.page === 'knowledge') {
     content = h(KnowledgeView, { key: 'knowledge', notify })
   } else if (view.page === 'calendar') {
-    content = h(CalendarView, { key: 'calendar', meetings, selectedDay: calendarDay, onSelectDay: setCalendarDay, onOpenMeeting: openMeeting, onNewMeeting: date => handleNewMeeting({ initial: { date } }) })
+    content = h(CalendarView, { key: 'calendar', onImport: () => void navigate('import', { topNav: true }), meetings, selectedDay: calendarDay, onSelectDay: setCalendarDay, onOpenMeeting: openMeeting, onNewMeeting: date => handleNewMeeting({ initial: { date } }) })
   } else if (view.page === 'import') {
     content = h(ImportView, { key: `import-${view.nonce || 0}`, coremail, onRefreshSummaries: refreshDataStable, onOpenMeeting: openMeeting, onGo: (page, payload) => void navigate(page, payload), initialIcs: view.initialIcs })
   } else if (view.page === 'followups') {
@@ -5989,11 +6088,11 @@ function MeetingWorkbenchApp() {
     h('style', { key: 'style' }, MW_STYLE),
     D({ key: 'topbar', className: 'mw-topbar' }, [
       D({ key: 'brand', className: 'mw-brand' }, [h('span', { key: 'm', className: 'mw-brand-mark' }, h(SidebarPanelIcon, { size: 18 })), h('span', { key: 't' }, '会议工作台')]),
-      D({ key: 'nav', className: 'mw-nav', role: 'navigation', 'aria-label': '会议工作台导航' }, navItems.map(item => Btn({ key: item.id, type: 'button', 'aria-current': activePageNav === item.id ? 'page' : undefined, className: `mw-navbtn ${activePageNav === item.id ? 'mw-active' : ''}`, onClick: () => void navigate(item.page, { topNav: true }) }, [h('span', { key: 'i', style: { marginRight: 4, verticalAlign: 'middle' } }, h(Icon, { name: item.icon, size: 16 })), item.label]))),
+      D({ key: 'nav', className: 'mw-nav', role: 'navigation', 'aria-label': '会议工作台导航' }, navItems.map(item => Btn({ key: item.id, type: 'button', title: item.label, 'aria-label': item.label, 'aria-current': activePageNav === item.id ? 'page' : undefined, className: `mw-navbtn ${activePageNav === item.id ? 'mw-active' : ''}`, onClick: () => void navigate(item.page, { topNav: true }) }, [h('span', { key: 'i', style: { marginRight: 4, verticalAlign: 'middle' } }, h(Icon, { name: item.icon, size: 16 })), item.id === 'settings' ? null : item.label]))),
       h('span', { key: 'sp', className: 'mw-topspacer' }),
-      h(Button, { key: 'new', tone: 'primary', onClick: () => handleNewMeeting(view.page === 'calendar' ? { initial: { date: calendarDay } } : {}) }, [h(Icon, { key: 'i', name: 'plus', size: 13 }), '新建会议']),
+      h(Button, { key: 'new', tone: view.page === 'meeting' ? 'ghost' : 'primary', onClick: () => handleNewMeeting(view.page === 'calendar' ? { initial: { date: calendarDay } } : {}) }, [h(Icon, { key: 'i', name: 'plus', size: 13 }), '新建会议']),
     ]),
-    D({ key: 'content', style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, content),
+    D({ key: 'content', ref: contentRef, 'aria-busy': meetingLoading, style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, content),
     h(Toast, { key: 'toast', value: toast, onClose: clearToast }),
     createSeed ? h(CreateMeetingModal, { key: 'create-modal', onClose: handleCreateSeedClose, onCreate: createMeeting, quick: createSeed.quick, initial: createSeed.initial || {}, notify }) : null,
   ])

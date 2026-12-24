@@ -139,7 +139,7 @@ function MonthPicker({ date, onPick }) {
           } }, i + 1 + '月')))))
 }
 
-function CalendarView({ meetings, selectedDay, onSelectDay, onOpenMeeting, onNewMeeting }) {
+function CalendarView({ onImport, meetings, selectedDay, onSelectDay, onOpenMeeting, onNewMeeting }) {
   const today = localDateStr()
   const date = new Date(selectedDay + 'T12:00:00')
   const year = date.getFullYear(), month = date.getMonth()
@@ -215,6 +215,7 @@ function CalendarView({ meetings, selectedDay, onSelectDay, onOpenMeeting, onNew
         h(MonthPicker, { date, onPick: select }),
         Span({ className: 'mw-cal-total' }, monthCount + ' 场会议'),
         Span({ className: 'mw-grow' }),
+        h(Button, { size: 'sm', onClick: onImport }, h(Icon, {name:'import'}), '日历导入'),
         h(IconButton, { icon: 'chevronLeft', title: '上个月', onClick: () => select(calendarMonth(date, -1)) }),
         h(Button, { size: 'sm', onClick: () => onSelectDay(today), title: '回到今天' }, '今天'),
         h(IconButton, { icon: 'chevronRight', title: '下个月', onClick: () => select(calendarMonth(date, 1)) })),
