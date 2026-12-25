@@ -1417,6 +1417,36 @@ await check('ZIP limits apply before allocation and during inflation', () => {
   assert.throws(() => readZip(zip), { code: 'ERR_BUFFER_TOO_LARGE' })
 })
 
+await check('My follow-ups shows meeting dates and hides completed items until reopened', async () => {
+  const source = await fs.readFile(path.join(root, 'src/client/65-followups.js'), 'utf8')
+  const node = (props, ...children) => ({ props, children: children.flat() })
+  const render = vm.runInNewContext(source + '\nFollowupsView', {
+    D: node, Span: node, Btn: node, Inp: node, TA: node, Fragment: 'fragment', Icon: 'icon', EmptyState: 'empty',
+    h: (type, props, ...children) => typeof type === 'function' ? type(props) : { type, ...node(props, ...children) },
+  })
+  const item = { id: 'a', meetingId: 'm', meetingTitle: '例会', meetingDate: '2026-03-09' }
+  const view = () => render({
+    followUps: [item, { ...item, id: 'b', completed: true }],
+    onPatch(id, meetingId, patch) {
+      assert.equal(id, item.id)
+      assert.equal(meetingId, item.meetingId)
+      Object.assign(item, patch)
+    },
+  })
+  function find(tree, match) {
+    if (!tree?.children) return []
+    return [...(match(tree) ? [tree] : []), ...tree.children.flatMap(child => find(child, match))]
+  }
+  const boxes = tree => find(tree, n => n.props?.type === 'checkbox')
+  const page = view()
+  assert.equal(boxes(page).length, 1)
+  assert.equal(find(page, n => n.type === 'time')[0].children[0], item.meetingDate)
+  boxes(page)[0].props.onChange({ target: { checked: true } })
+  assert.equal(item.completed, true)
+  assert.equal(boxes(view()).length, 0)
+  item.completed = false
+  assert.equal(boxes(view()).length, 1)
+})
 await check('follow-up drafts survive failure, respect workspace and serialize overlapping edits', async () => {
   const source = await fs.readFile(path.join(root, 'src/client/64-followup-queue.js'), 'utf8')
   const entries = new Map()

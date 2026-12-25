@@ -64,6 +64,8 @@ body[data-ds-dark-theme] :is(.mw-follow-page,.mw-action-editor,.mw-follow-local)
 .mw-root .mw-follow-text { width: 100%; font-size: 14px; line-height: 1.65; resize: none; field-sizing: content; overflow-wrap: anywhere; }
 .mw-follow-row[data-done=true] .mw-follow-text:not(:focus) { text-decoration: line-through; color: var(--dsw-alias-label-secondary); }
 .mw-follow-link { display: flex; gap: 6px; align-items: center; color: var(--dsw-alias-label-secondary); text-align: left; }
+.mw-follow-source { display: grid; min-width: 0; gap: 2px; }
+.mw-follow-source time { font-size: 12px; }
 .mw-follow-text:hover, .mw-follow-link:hover { background: var(--dsw-alias-interactive-bg-hover, var(--mw-tint)); }
 .mw-follow-text:focus { outline: none; border-color: var(--dsw-alias-border-l3); box-shadow: 0 0 0 2px var(--mw-tint); }
 @container checklist (width < 560px) {
