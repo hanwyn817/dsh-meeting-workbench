@@ -6,7 +6,7 @@ import { resolutionBlocks, resolutionBody } from '../resolutions.js'
 
 function fail(message) { throw new StoreError('invalid_request', message) }
 
-function fields(raw) {
+export function fields(raw) {
   const title = typeof raw?.title === 'string' ? raw.title.trim() : ''
   const body = typeof raw?.body === 'string' ? raw.body : ''
   const match = typeof raw?.date === 'string' && raw.date.trim().match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/)
@@ -51,7 +51,7 @@ export function previewKnowledge(records, rows) {
   })
 }
 
-async function readLibrary(file) {
+export async function readLibrary(file) {
   let raw
   try { raw = await fs.readFile(file, 'utf8') }
   catch (error) {
@@ -135,11 +135,13 @@ export function knowledgeRequest(store, method, params = {}) {
     } else if (method === 'knowledge.delete') {
       const old = byId(params.id)
       if (!old) fail('纪要已不存在。')
+      await store.markDeletion('k-' + old.id)
       records.splice(records.indexOf(old), 1)
     } else fail('未知知识库操作。')
     lib.revision++
     await fs.mkdir(dir, { recursive: true, mode: 0o700 })
     await store.atomicWrite(file, JSON.stringify(lib))
+    store.onChange?.()
     if (method === 'knowledge.collect') return { status: 'saved', id: selected }
     return { ...summary(), selected, count }
   })

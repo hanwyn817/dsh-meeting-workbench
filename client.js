@@ -4943,6 +4943,7 @@ const SETTINGS_SECTIONS = [
   ['publication', '默认发布信息', 'followup', '发布'],
   ['ai', 'AI 写作偏好', 'sparkles', 'AI 写作'],
   ['template', 'Word 模板', 'copy', '模板'],
+  ['sync', '远程同步', 'refresh', '同步'],
   ['data', '数据、快照与导出', 'folder', '数据与快照'],
 ]
 
@@ -4953,7 +4954,7 @@ function SettingsGroup({ title, hint, action, children }) {
     children)
 }
 
-function SettingsView({ workspace, templates, models, coremail, defaults, dataDir, loadWarnings, updateWorkspace, refreshData, initialSection, leaveRef }) {
+function SettingsView({ sync = {}, setSync, workspace, templates, models, coremail, defaults, dataDir, loadWarnings, updateWorkspace, refreshData, initialSection, leaveRef }) {
   const [section, setSection] = useState(() => SETTINGS_SECTIONS.some(([id]) => id === initialSection) ? initialSection : 'coremail')
   const [drafts, setDrafts] = useState({})
   const [rewriteMode, setRewriteMode] = useState('polish')
@@ -4972,6 +4973,7 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
     },
     publication: settings.defaultPublication,
     ai: { ...ai, apiKey: '' },
+    sync: { account: sync.account || '', secret: '', phrase: '', confirm: '' },
     data: { exportDir: settings.exportDir || '' },
   }
   const draft = drafts[section] || saved[section]
@@ -5230,6 +5232,49 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
             button(t.source === 'builtin' ? '恢复默认模板' : '使用', () => activate(t), '', 'use-' + t.id),
           t.source !== 'builtin' && button('删除', () => remove(t), 'ghost', 'delete-' + t.id)))))
   }
+  function synchronization() {
+    const locked = busy || sync.busy
+    const password = { type: 'password', autoComplete: 'new-password', spellCheck: false }
+    const act = op => run(op, async () => {
+      if (['configure', 'test'].includes(op) && window.isSecureContext === false)
+        throw new Error('请使用本机 localhost 或 HTTPS 打开 DSH 后再提交凭据。')
+      const params = op === 'configure' ? draft : op === 'test' ? { account: draft.account, secret: draft.secret } : {}
+      try {
+        const result = await mwApi('sync.' + op, params)
+        setSync(result)
+        if (op === 'test') return '已通过坚果云登录验证。'
+        if (op === 'disable') return '本机已暂停同步，云端数据保留。'
+        if (op === 'configure') discard()
+        await refreshData()
+        return result.last?.pending ? '本批已完成，剩余数据将分批续传。' : '同步完成。'
+      } catch (e) {
+        setSync(await mwApi('sync.status').catch(() => sync))
+        throw e
+      }
+    })
+    const last = sync.last
+    return h(Fragment, null,
+      group('坚果云 WebDAV', '同步会议、纪要、个人跟进、知识库和上传的 Word 模板。导出文件、附件原件、自动快照和其他服务凭据仅保留在本机。', null,
+        D({ className: 'mw-pref-line mw-pref-surface' },
+          D({ className: 'mw-grow', role: 'status' },
+            h('strong', null, sync.busy ? '正在同步…' : sync.enabled ? '自动同步已开启' : sync.account ? '已暂停' : '尚未连接'),
+            h('p', null, last ? '上次成功 ' + new Date(last.at).toLocaleString() + ' · 上传 ' + last.uploaded + ' 项 · 本机更新 ' + last.applied + ' 项' : '云端目录 /MeetingWorkbench/')),
+          sync.enabled && button('立即同步', () => act('run'), 'primary', 'run', locked, 'refresh'),
+          sync.account && button(sync.enabled ? '暂停' : '恢复同步', () => act(sync.enabled ? 'disable' : 'resume'), '', '', locked)),
+        sync.error && h(Notice, { tone: 'warn' }, sync.error),
+        !!last?.pending && h(Notice, null, '还有 ' + last.pending + ' 项待同步。每 5 分钟自动续传，也可点击「立即同步」。'),
+        !!last?.conflicts && h(Notice, { tone: 'warn' }, '发现 ' + last.conflicts + ' 项冲突。并发编辑已保留为「【同步冲突】」副本，删除与编辑冲突时保留编辑。'),
+        h('p', { className: 'mw-muted' }, '启动时、停止修改 30 秒后和每 5 分钟自动同步。删除也会同步，首次连接前请备份两台设备的数据。')),
+      group(sync.account ? '更新连接凭据' : '连接与端到端加密', '在坚果云网页版「账户信息 → 安全选项 → 第三方应用管理」生成专用密码。两台电脑使用同一邮箱和加密口令。', null,
+        grid(field('account', '坚果云邮箱', '输入账号邮箱', { type: 'email', readOnly: !!sync.account }),
+          field('secret', '应用专用密码', '由坚果云生成', password)),
+        grid(field('phrase', '加密口令', '至少 16 个字符', password),
+          field('confirm', '确认加密口令', '再次输入相同口令', password)),
+        h(Notice, null, '请用密码管理器生成并保存独立口令。遗失后无法在新设备上解密。应用密码和派生密钥保存在本机 DSH 凭据库，本机会议文件仍为明文。'),
+        line(cancel(), button('测试连接', () => act('test'), '', 'test', locked || !draft.account || !draft.secret),
+          button(sync.account ? '更新并同步' : '启用并同步', () => ask('确认双向同步', '将加密上传本机数据，并合并云端记录和删除操作。请确认已备份数据和加密口令。', '确认并同步', () => act('configure')),
+            'primary', 'configure', locked || !draft.account || !draft.secret || !draft.phrase || !draft.confirm))))
+  }
   function storage() {
     const choose = () => run('choose', async () => {
       const picked = await runtimeCtx.uiWorkspace.pickDirectory()
@@ -5248,8 +5293,8 @@ function SettingsView({ workspace, templates, models, coremail, defaults, dataDi
           button('打开数据目录', open, '', 'open', false, 'folder')),
         !!loadWarnings?.length && h(Notice, { tone: 'warn' }, loadWarnings.join('\n'))))
   }
-  const render = { coremail: connection, publication, ai: writing, template: word, data: storage }
-  const showSave = section !== 'template' && section !== 'coremail'
+  const render = { sync: synchronization, coremail: connection, publication, ai: writing, template: word, data: storage }
+  const showSave = section !== 'sync' && section !== 'template' && section !== 'coremail'
   return D({ className: 'mw-settings mw-scroll', ref: scroll },
     D({ className: 'mw-pref-layout' },
       h('nav', { className: 'mw-pref-nav', 'aria-label': '设置分组' },
@@ -5522,6 +5567,11 @@ function pageNavigation(current, page, payload = {}) {
 
 function MeetingWorkbenchApp() {
   const [loadingBoot, setLoadingBoot] = useState(true)
+  const [sync, setSync] = useState({})
+  const manualSync = useRef(false)
+  const lastAppliedSync = useRef(0)
+  const [sending, setSending] = useState(false)
+  const syncing = sending || sync.busy
   const [bootError, setBootError] = useState('')
   const [workspace, setWorkspace] = useState(null)
   const [meetings, setMeetings] = useState([])
@@ -5891,6 +5941,27 @@ function MeetingWorkbenchApp() {
     } finally { setLoadingBoot(false) }
   }
   useEffect(() => { void loadInitial() }, [])
+  useEffect(() => {
+    let stopped = false, timer
+    async function poll() {
+      try {
+        if (manualSync.current) return
+        const state = await mwApi('sync.status')
+        if (stopped || manualSync.current) return
+        setSync(state)
+        if (state.last?.applied && lastAppliedSync.current !== state.last.at) {
+          await refreshDataStable()
+          if (['meeting', 'knowledge'].includes(viewRef.current.page))
+            notify('收到远程更新。请先保留未保存的编辑，再重新打开当前内容查看。', 'info')
+        }
+        lastAppliedSync.current = state.last?.at
+      } catch {} finally {
+        if (!stopped) timer = setTimeout(poll, 5000)
+      }
+    }
+    void poll()
+    return () => { stopped = true; clearTimeout(timer) }
+  }, [refreshDataStable])
   useEffect(() => { if (!loadingBoot && workspace) saveNavigation(view) }, [view, loadingBoot, workspace])
   useEffect(() => {
     const flushPending = () => { void followupQueueRef.current.flush().catch(() => {}) }
@@ -6029,6 +6100,33 @@ function MeetingWorkbenchApp() {
     scheduleAutoSave()
     notify('已恢复本机未同步草稿，将重新保存。')
   }
+  async function syncNow() {
+    if (!sync.enabled || sync.busy || manualSync.current) return
+    manualSync.current = true
+    setSending(true)
+    try {
+      await flushActive()
+      await flushFollowupEdits()
+      const result = await mwApi('sync.run')
+      setSync(result)
+      const { at, applied, uploaded, conflicts, pending } = result.last
+      if (applied) {
+        await refreshDataStable()
+        lastAppliedSync.current = at
+      }
+      const messages = [pending ? '本批同步完成，剩余 ' + pending + ' 项待续传' : '同步完成']
+      if (uploaded || applied) messages.push('上传 ' + uploaded + ' 项，本机更新 ' + applied + ' 项')
+      if (conflicts) messages.push('发现 ' + conflicts + ' 项冲突，请核对保留的版本')
+      if (applied && ['meeting', 'knowledge'].includes(viewRef.current.page))
+        messages.push('请保留未保存的编辑，再重新打开当前内容查看更新')
+      notify(messages.join('。'), 'info', conflicts || applied ? 7000 : 3200)
+    } catch (error) {
+      notify('未能完成同步：' + errorMessage(error), 'error', 7000)
+    } finally {
+      manualSync.current = false
+      setSending(false)
+    }
+  }
   function discardRecovery() {
     if (!recovery || !window.confirm('确定丢弃这份未同步的本机草稿？')) return
     drafts.current.discard(recovery)
@@ -6087,7 +6185,7 @@ function MeetingWorkbenchApp() {
   } else if (view.page === 'followups') {
     content = h(FollowupsView, { key: 'followups', followUps, onOpenMeeting: openMeeting, onPatch: patchFollowupStable })
   } else if (view.page === 'settings') {
-    content = h(SettingsView, { key: `settings-${view.section || ''}`, workspace, templates, models, coremail, defaults, dataDir, loadWarnings, updateWorkspace, refreshData: refreshDataStable, leaveRef: settingsLeave, initialSection: view.section })
+    content = h(SettingsView, { sync, setSync, key: `settings-${view.section || ''}`, workspace, templates, models, coremail, defaults, dataDir, loadWarnings, updateWorkspace, refreshData: refreshDataStable, leaveRef: settingsLeave, initialSection: view.section })
   } else {
     content = h(HomeView, { key: 'home', meetings, followUps, onOpenMeeting: openMeeting, onGo: (page, payload) => void navigate(page, payload), onNewMeeting: date => handleNewMeeting({ initial: { date } }), onCompleteFollowUp: completeFollowupFromHome, today })
   }
@@ -6098,6 +6196,9 @@ function MeetingWorkbenchApp() {
       D({ key: 'brand', className: 'mw-brand' }, [h('span', { key: 'm', className: 'mw-brand-mark' }, h(SidebarPanelIcon, { size: 18 })), h('span', { key: 't' }, '会议工作台')]),
       D({ key: 'nav', className: 'mw-nav', role: 'navigation', 'aria-label': '会议工作台导航' }, navItems.map(item => Btn({ key: item.id, type: 'button', title: item.label, 'aria-label': item.label, 'aria-current': activePageNav === item.id ? 'page' : undefined, className: `mw-navbtn ${activePageNav === item.id ? 'mw-active' : ''}`, onClick: () => void navigate(item.page, { topNav: true }) }, [h('span', { key: 'i', style: { marginRight: 4, verticalAlign: 'middle' } }, h(Icon, { name: item.icon, size: 16 })), item.id === 'settings' ? null : item.label]))),
       h('span', { key: 'sp', className: 'mw-topspacer' }),
+      sync.enabled && h(Button, { key: 'sync', tone: 'ghost', size: 'sm', disabled: syncing,
+        title: syncing ? '正在同步' : sync.error ? '重试同步 · ' + sync.error : '立即同步已保存的数据',
+        onClick: syncNow }, h(Icon, { name: 'refresh', size: 14 }), syncing ? '同步中…' : '立即同步'),
       h(Button, { key: 'new', tone: view.page === 'meeting' ? 'ghost' : 'primary', onClick: () => handleNewMeeting(view.page === 'calendar' ? { initial: { date: calendarDay } } : {}) }, [h(Icon, { key: 'i', name: 'plus', size: 13 }), '新建会议']),
     ]),
     D({ key: 'content', ref: contentRef, 'aria-busy': meetingLoading, style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, content),

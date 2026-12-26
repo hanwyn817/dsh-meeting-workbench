@@ -1,3 +1,4 @@
+import { SyncService } from './sync.js'
 import { MeetingStore } from './store.js'
 import { createApiHandler } from './api.js'
 
@@ -9,6 +10,8 @@ import { createApiHandler } from './api.js'
 export async function apply(ctx, config = {}) {
   const store = new MeetingStore(ctx, config)
   await store.init()
+  store.sync = new SyncService(store, ctx)
+  ctx.effect(() => store.sync.start(), 'meeting-workbench.sync')
   ctx.effect(() => store.snapshots.start(), 'meeting-workbench.snapshots')
   const handler = createApiHandler(store, ctx)
   const route = {

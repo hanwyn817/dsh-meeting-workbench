@@ -1,8 +1,8 @@
 {
   "name": "dsh-meeting-workbench",
-  "version": "2.2.1",
+  "version": "3.0.0",
   "private": true,
-  "description": "会议记录、会议知识库、个人跟进、日历导入与 Word 纪要生成。",
+  "description": "会议记录、会议知识库、个人跟进、日历导入、Word 纪要生成与坚果云端到端加密同步。",
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -28,7 +28,7 @@
   },
   "scripts": {
     "build:client": "node scripts/build-client.mjs",
-    "test": "node tests/run-tests.mjs",
+    "test": "node tests/run-tests.mjs && node tests/sync.mjs",
     "index:release": "node scripts/update-index.mjs"
   },
   "dsh": {

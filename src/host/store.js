@@ -539,8 +539,21 @@ export class MeetingStore {
     await this.atomicWrite(this.workspaceFile, JSON.stringify(this.workspace, null, 2))
   }
 
-  async writeMeeting(meeting) {
+  async markDeletion(key) {
+    if (!/^[mkt]-[A-Za-z0-9_-]{1,120}$/.test(key)) throw new StoreError('invalid', '删除编号无效')
+    const dir = path.join(this.dataDir, 'sync-deletions')
+    await fs.mkdir(dir, { recursive: true, mode: 0o700 })
+    await fs.writeFile(path.join(dir, key), '', { mode: 0o600 })
+  }
+
+  async hasDeletion(key) {
+    try { await fs.access(path.join(this.dataDir, 'sync-deletions', key)); return true }
+    catch { return false }
+  }
+
+  async writeMeeting(meeting, notify = true) {
     await this.atomicWrite(path.join(this.meetingsDir, `${meeting.id}.json`), JSON.stringify(meeting, null, 2))
+    if (notify) this.onChange?.()
   }
 
   enqueue(fn) {
@@ -713,8 +726,10 @@ export class MeetingStore {
     return this.enqueue(async () => {
       const m = this.getMeeting(id)
       if (!m.deletedAt) throw new StoreError('not_in_trash', '只有回收站中的会议才能彻底删除')
+      await this.markDeletion('m-' + id)
       await this.snapshots.purge(m.id)
       this.meetings.delete(id)
+      this.onChange?.()
       try { await fs.unlink(path.join(this.meetingsDir, `${id}.json`)) } catch {}
       try { await fs.unlink(path.join(this.meetingsDir, `${id}.json.bak`)) } catch {}
       return { id }
@@ -825,6 +840,7 @@ export class MeetingStore {
       this.workspace.templates.push(meta)
       this.workspace.settings.templateId = id
       await this.writeWorkspace()
+      this.onChange?.()
       return { templates: this.listTemplates(), template: meta, report }
     })
   }
@@ -852,9 +868,11 @@ export class MeetingStore {
       if (id === BUILTIN_TEMPLATE_ID) throw new StoreError('builtin', '内置默认模板不可删除')
       const index = this.workspace.templates.findIndex(t => t.id === id)
       if (index < 0) throw new StoreError('template_missing', '模板不存在')
+      await this.markDeletion('t-' + id)
       const [removed] = this.workspace.templates.splice(index, 1)
       if (this.workspace.settings.templateId === id) this.workspace.settings.templateId = BUILTIN_TEMPLATE_ID
       await this.writeWorkspace()
+      this.onChange?.()
       try { await fs.unlink(path.join(this.templatesDir, removed.fileName)) } catch {}
       return this.listTemplates()
     })

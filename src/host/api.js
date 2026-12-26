@@ -152,6 +152,13 @@ export function createApiHandler(store, ctx) {
 
   async function dispatch(method, params) {
     switch (method) {
+      case 'sync.status':
+      case 'sync.test':
+      case 'sync.configure':
+      case 'sync.resume':
+      case 'sync.disable':
+      case 'sync.run':
+        return store.sync.dispatch(method, params)
       case 'bootstrap':
         return bootstrap()
       case 'knowledge.list':
@@ -329,6 +336,8 @@ export function createApiHandler(store, ctx) {
       const method = asString(body?.method)
       const params = isObject(body?.params) ? body.params : {}
       if (!method) throw new ApiError('bad_request', '缺少操作名')
+      if (method.startsWith('sync.') && !/^application\/json\b/i.test(req.headers?.['content-type'] || ''))
+        throw new ApiError('invalid', '同步操作需要 JSON 请求。')
       const data = await dispatch(method, params)
       sendJson(res, 200, { ok: true, data })
     } catch (error) {

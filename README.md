@@ -4,7 +4,7 @@
 
 ## 在 DeepSeek Harness 中安装
 
-插件 2.2.1 的兼容范围为 `^0.3.0-rc.4`。可以从 DeepSeek Harness 的官方发布页获取客户端。使用 Web 界面的用户可按官方仓库说明启动 DSH。安装插件时，运行 DSH 的设备需要能访问 GitHub。 [DeepSeek Harness Releases](https://github.com/deepseek-ai/deepseek-harness/releases) · [Web 启动说明](https://github.com/deepseek-ai/deepseek-harness#run)
+插件 3.0.0 的兼容范围为 `^0.3.0-rc.4`。可以从 DeepSeek Harness 的官方发布页获取客户端。使用 Web 界面的用户可按官方仓库说明启动 DSH。安装插件时，运行 DSH 的设备需要能访问 GitHub。 [DeepSeek Harness Releases](https://github.com/deepseek-ai/deepseek-harness/releases) · [Web 启动说明](https://github.com/deepseek-ai/deepseek-harness#run)
 
 1. 打开 DSH 左侧的「插件」，在「实验性插件」中启用「自定义插件索引」。
 2. 进入「发现 → 添加索引源」，在「源地址」中粘贴下方 Git 仓库地址。「索引文件路径」和「Git 引用」留空，使用默认分支根目录中的 `index.json`，然后点「添加」。
@@ -36,6 +36,17 @@
 ### 使用自定义模型
 
 在「设置 → AI 写作偏好 → 纪要整理模型」选择「自定义 · OpenAI / 兼容接口」，填写 HTTPS Base URL、支持 Chat Completions 的模型 ID 和 API Key。使用 OpenAI 时，Base URL 为 `https://api.openai.com/v1`。插件会在 Base URL 后追加 `/chat/completions`。保存修改后，可点击「测试已保存模型」。
+
+## v3.0.0 · 坚果云双向同步
+
+同步默认关闭。使用本地安装包时，在 DSH「插件 → 添加插件 → 安装第三方插件」中选择 v3.0.0 的 .tgz 文件，重载后打开「设置 → 远程同步」。
+
+1. 两台设备分别保存编辑、处理未同步草稿，备份完整数据目录。先在第一台设备上配置，完成后再连接第二台。
+2. 在[坚果云第三方应用管理](https://help.jianguoyun.com/?p=2064)生成应用专用密码。建议两台电脑分别授权，使用同一坚果云邮箱。在本机 DSH 或 HTTPS 页面填写邮箱和应用密码，点击「测试连接」。
+3. 用密码管理器生成并保存一条独立的高强度随机口令，至少 16 个字符。两次输入后点击「启用并同步」。确认同步完成且无待续传项目后，在另一台电脑使用**同一加密口令**连接。不要将口令保存在同步目录。
+4. 在两台设备上用一场测试会议验证双向更新。启用后，点击顶部导航栏的「立即同步」即可保存当前会议和跟进修改并同步，无需离开当前页面。离开电脑前请确认同步成功且没有待续传项目。若已有内容正在编辑，请先保留本地草稿，再重新打开以查看远端更新。
+
+只同步会议（含纪要、标注、跟进和回收站）、知识库记录和上传的 Word 模板。附件原件、导出文件、自动快照、连接凭据和本机偏好不参与同步。删除也会同步，暂停同步会保留云端数据和本机授权。并发修改可能产生带「【同步冲突】」前缀的副本，请核对后手动合并。详见[同步原理与恢复说明](docs/DETAIL.md)。
 
 ## 更新与备份
 

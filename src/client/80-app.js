@@ -89,6 +89,11 @@ function pageNavigation(current, page, payload = {}) {
 
 function MeetingWorkbenchApp() {
   const [loadingBoot, setLoadingBoot] = useState(true)
+  const [sync, setSync] = useState({})
+  const manualSync = useRef(false)
+  const lastAppliedSync = useRef(0)
+  const [sending, setSending] = useState(false)
+  const syncing = sending || sync.busy
   const [bootError, setBootError] = useState('')
   const [workspace, setWorkspace] = useState(null)
   const [meetings, setMeetings] = useState([])
@@ -458,6 +463,27 @@ function MeetingWorkbenchApp() {
     } finally { setLoadingBoot(false) }
   }
   useEffect(() => { void loadInitial() }, [])
+  useEffect(() => {
+    let stopped = false, timer
+    async function poll() {
+      try {
+        if (manualSync.current) return
+        const state = await mwApi('sync.status')
+        if (stopped || manualSync.current) return
+        setSync(state)
+        if (state.last?.applied && lastAppliedSync.current !== state.last.at) {
+          await refreshDataStable()
+          if (['meeting', 'knowledge'].includes(viewRef.current.page))
+            notify('收到远程更新。请先保留未保存的编辑，再重新打开当前内容查看。', 'info')
+        }
+        lastAppliedSync.current = state.last?.at
+      } catch {} finally {
+        if (!stopped) timer = setTimeout(poll, 5000)
+      }
+    }
+    void poll()
+    return () => { stopped = true; clearTimeout(timer) }
+  }, [refreshDataStable])
   useEffect(() => { if (!loadingBoot && workspace) saveNavigation(view) }, [view, loadingBoot, workspace])
   useEffect(() => {
     const flushPending = () => { void followupQueueRef.current.flush().catch(() => {}) }
@@ -596,6 +622,33 @@ function MeetingWorkbenchApp() {
     scheduleAutoSave()
     notify('已恢复本机未同步草稿，将重新保存。')
   }
+  async function syncNow() {
+    if (!sync.enabled || sync.busy || manualSync.current) return
+    manualSync.current = true
+    setSending(true)
+    try {
+      await flushActive()
+      await flushFollowupEdits()
+      const result = await mwApi('sync.run')
+      setSync(result)
+      const { at, applied, uploaded, conflicts, pending } = result.last
+      if (applied) {
+        await refreshDataStable()
+        lastAppliedSync.current = at
+      }
+      const messages = [pending ? '本批同步完成，剩余 ' + pending + ' 项待续传' : '同步完成']
+      if (uploaded || applied) messages.push('上传 ' + uploaded + ' 项，本机更新 ' + applied + ' 项')
+      if (conflicts) messages.push('发现 ' + conflicts + ' 项冲突，请核对保留的版本')
+      if (applied && ['meeting', 'knowledge'].includes(viewRef.current.page))
+        messages.push('请保留未保存的编辑，再重新打开当前内容查看更新')
+      notify(messages.join('。'), 'info', conflicts || applied ? 7000 : 3200)
+    } catch (error) {
+      notify('未能完成同步：' + errorMessage(error), 'error', 7000)
+    } finally {
+      manualSync.current = false
+      setSending(false)
+    }
+  }
   function discardRecovery() {
     if (!recovery || !window.confirm('确定丢弃这份未同步的本机草稿？')) return
     drafts.current.discard(recovery)
@@ -654,7 +707,7 @@ function MeetingWorkbenchApp() {
   } else if (view.page === 'followups') {
     content = h(FollowupsView, { key: 'followups', followUps, onOpenMeeting: openMeeting, onPatch: patchFollowupStable })
   } else if (view.page === 'settings') {
-    content = h(SettingsView, { key: `settings-${view.section || ''}`, workspace, templates, models, coremail, defaults, dataDir, loadWarnings, updateWorkspace, refreshData: refreshDataStable, leaveRef: settingsLeave, initialSection: view.section })
+    content = h(SettingsView, { sync, setSync, key: `settings-${view.section || ''}`, workspace, templates, models, coremail, defaults, dataDir, loadWarnings, updateWorkspace, refreshData: refreshDataStable, leaveRef: settingsLeave, initialSection: view.section })
   } else {
     content = h(HomeView, { key: 'home', meetings, followUps, onOpenMeeting: openMeeting, onGo: (page, payload) => void navigate(page, payload), onNewMeeting: date => handleNewMeeting({ initial: { date } }), onCompleteFollowUp: completeFollowupFromHome, today })
   }
@@ -665,6 +718,9 @@ function MeetingWorkbenchApp() {
       D({ key: 'brand', className: 'mw-brand' }, [h('span', { key: 'm', className: 'mw-brand-mark' }, h(SidebarPanelIcon, { size: 18 })), h('span', { key: 't' }, '会议工作台')]),
       D({ key: 'nav', className: 'mw-nav', role: 'navigation', 'aria-label': '会议工作台导航' }, navItems.map(item => Btn({ key: item.id, type: 'button', title: item.label, 'aria-label': item.label, 'aria-current': activePageNav === item.id ? 'page' : undefined, className: `mw-navbtn ${activePageNav === item.id ? 'mw-active' : ''}`, onClick: () => void navigate(item.page, { topNav: true }) }, [h('span', { key: 'i', style: { marginRight: 4, verticalAlign: 'middle' } }, h(Icon, { name: item.icon, size: 16 })), item.id === 'settings' ? null : item.label]))),
       h('span', { key: 'sp', className: 'mw-topspacer' }),
+      sync.enabled && h(Button, { key: 'sync', tone: 'ghost', size: 'sm', disabled: syncing,
+        title: syncing ? '正在同步' : sync.error ? '重试同步 · ' + sync.error : '立即同步已保存的数据',
+        onClick: syncNow }, h(Icon, { name: 'refresh', size: 14 }), syncing ? '同步中…' : '立即同步'),
       h(Button, { key: 'new', tone: view.page === 'meeting' ? 'ghost' : 'primary', onClick: () => handleNewMeeting(view.page === 'calendar' ? { initial: { date: calendarDay } } : {}) }, [h(Icon, { key: 'i', name: 'plus', size: 13 }), '新建会议']),
     ]),
     D({ key: 'content', ref: contentRef, 'aria-busy': meetingLoading, style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, content),
