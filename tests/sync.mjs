@@ -165,9 +165,12 @@ const render = vm.runInNewContext(source + '\nSettingsView', {
 })
 const page = JSON.stringify(render({ workspace: { settings: {} }, coremail: {}, initialSection: 'sync',
   sync: { enabled: true, account: 'test@example.invalid', last: { at: 1, pending: 3, conflicts: 2 } } }))
-for (const text of ['立即同步', '暂停', '测试连接', '更新并同步', '还有 3 项', '发现 2 项']) assert.ok(page.includes(text))
+for (const text of ['立即同步', '暂停', '更换账户', '解除绑定', '测试连接', '更新并同步', '还有 3 项', '发现 2 项']) assert.ok(page.includes(text))
 assert.equal(page.match(/"type":"password"/g).length, 3)
-console.log('PASS sync settings render and masked fields')
+const unbound = JSON.stringify(render({ workspace: { settings: {} }, coremail: {}, initialSection: 'sync', sync: {} }))
+for (const text of ['以本地为准', '以云端为准', '合并两端数据', '启用并同步']) assert.ok(unbound.includes(text))
+assert.ok(!unbound.includes('解除绑定'))
+console.log('PASS sync settings render, binding actions, migration modes and masked fields')
 
 // Nutstore's first-run lookup returns 409 for an absent ancestor, and 404
 // when only the last component is missing. A known workspace must not reset.

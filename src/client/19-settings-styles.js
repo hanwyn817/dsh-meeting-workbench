@@ -26,6 +26,7 @@ body[data-ds-dark-theme] .mw-settings { color-scheme: dark; }
 .mw-pref-group { display: flex; flex-direction: column; gap: 16px; padding: 24px 0; }
 .mw-pref-group + .mw-pref-group, .mw-pref-advanced, .mw-pref-footer { border-top: 1px solid var(--line); }
 .mw-pref-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.mw-pref-line .mw-mono { overflow-wrap: anywhere; }
 .mw-pref-line .mw-grow { min-width: 0; flex: 1 1 210px; }
 .mw-pref-body .mw-grid2 { gap: 16px; }
 .mw-pref-body .mw-field { gap: 7px; min-width: 0; }

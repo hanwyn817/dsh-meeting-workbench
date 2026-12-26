@@ -33,7 +33,7 @@ function SettingsView({ sync = {}, setSync, workspace, templates, models, corema
     },
     publication: settings.defaultPublication,
     ai: { ...ai, apiKey: '' },
-    sync: { account: sync.account || '', secret: '', phrase: '', confirm: '' },
+    sync: { account: sync.account || '', secret: '', phrase: '', confirm: '', mode: 'merge', switching: false },
     data: { exportDir: settings.exportDir || '' },
   }
   const draft = drafts[section] || saved[section]
@@ -294,25 +294,55 @@ function SettingsView({ sync = {}, setSync, workspace, templates, models, corema
   }
   function synchronization() {
     const locked = busy || sync.busy
+    const switching = draft.switching
+    const binding = switching || !sync.account
+    const operation = switching ? 'switch' : 'configure'
+    const modes = [
+      ['local', '以本地为准 · 迁入空账号'],
+      ['cloud', '以云端为准 · 恢复到本机'],
+      ['merge', '合并两端数据 · 保留冲突副本'],
+    ]
+    const explanation = {
+      local: '将本机数据用新口令加密上传。目标账号已有同步索引时会停止，避免覆盖。',
+      cloud: '云端内容将替换本机会议、知识库及上传的模板。本机独有的记录只保留在备份中。云端为空时不会替换。',
+      merge: '合并本机和云端数据。同一记录有不同内容时保留冲突副本。',
+    }[draft.mode]
+    const changeAccount = () => edit({ switching: true, mode: sync.incomplete ? 'merge' : 'local', account: '', secret: '', phrase: '', confirm: '' })
     const password = { type: 'password', autoComplete: 'new-password', spellCheck: false }
     const act = op => run(op, async () => {
-      if (['configure', 'test'].includes(op) && window.isSecureContext === false)
+      if (['configure', 'switch', 'test'].includes(op) && window.isSecureContext === false)
         throw new Error('请使用本机 localhost 或 HTTPS 打开 DSH 后再提交凭据。')
-      const params = op === 'configure' ? draft : op === 'test' ? { account: draft.account, secret: draft.secret } : {}
+      const params = ['configure', 'switch'].includes(op)
+        ? { ...draft, previousAccount: sync.account, confirmMode: draft.mode }
+        : op === 'test' ? { account: draft.account, secret: draft.secret }
+        : op === 'unlink' ? { previousAccount: sync.account } : {}
       try {
         const result = await mwApi('sync.' + op, params)
         setSync(result)
         if (op === 'test') return '已通过坚果云登录验证。'
         if (op === 'disable') return '本机已暂停同步，云端数据保留。'
-        if (op === 'configure') discard()
+        if (op === 'unlink') {
+          discard()
+          return '已解除本机绑定。本机会议和原云端文件均保留。'
+        }
+        if (op === 'configure' || op === 'switch') discard()
         await refreshData()
-        return result.last?.pending ? '本批已完成，剩余数据将分批续传。' : '同步完成。'
+        const prefix = op === 'switch' ? '已更换账户。' : ''
+        return prefix + (result.last?.pending ? '本批已完成，剩余数据将分批续传。' : '同步完成。')
       } catch (e) {
         setSync(await mwApi('sync.status').catch(() => sync))
         throw e
       }
     })
     const last = sync.last
+    const submit = () => {
+      const title = switching ? '确认更换账户' : binding ? '确认启用同步' : '确认更新凭据'
+      const message = binding
+        ? '目标账号为 ' + draft.account.trim() + '。' + explanation + '操作前将自动备份本机数据。请妥善保存加密口令。'
+        : '将更新应用密码并立即执行双向同步，删除操作也会同步。'
+      ask(title, message, binding && draft.mode === 'cloud' ? '备份并替换本机数据' : '确认并同步',
+        () => act(operation), binding && draft.mode === 'cloud')
+    }
     return h(Fragment, null,
       group('坚果云 WebDAV', '同步会议、纪要、个人跟进、知识库和上传的 Word 模板。导出文件、附件原件、自动快照和其他服务凭据仅保留在本机。', null,
         D({ className: 'mw-pref-line mw-pref-surface' },
@@ -320,20 +350,29 @@ function SettingsView({ sync = {}, setSync, workspace, templates, models, corema
             h('strong', null, sync.busy ? '正在同步…' : sync.enabled ? '自动同步已开启' : sync.account ? '已暂停' : '尚未连接'),
             h('p', null, last ? '上次成功 ' + new Date(last.at).toLocaleString() + ' · 上传 ' + last.uploaded + ' 项 · 本机更新 ' + last.applied + ' 项' : '云端目录 /MeetingWorkbench/')),
           sync.enabled && button('立即同步', () => act('run'), 'primary', 'run', locked, 'refresh'),
-          sync.account && button(sync.enabled ? '暂停' : '恢复同步', () => act(sync.enabled ? 'disable' : 'resume'), '', '', locked)),
+          sync.account && !sync.incomplete && button(sync.enabled ? '暂停' : '恢复同步', () => act(sync.enabled ? 'disable' : 'resume'), '', '', locked)),
+        sync.account && line(Span({ className: 'mw-grow mw-mono' }, sync.account),
+          !switching && button('更换账户', changeAccount, '', '', locked),
+          button('解除绑定', () => ask('解除本机绑定', '将删除本机保存的坚果云应用密码和派生密钥。不会删除本机会议或云端数据，其他设备不受影响。', '解除绑定', () => act('unlink'), true), 'ghost', 'unlink', locked)),
+        sync.incomplete && h(Notice, { tone: 'warn' }, '上次迁移未完成，自动同步已停用。请核对备份并通过「更换账户」重新合并或恢复。'),
+        sync.backup && line(Span({ className: 'mw-grow mw-mono' }, '迁移前备份 · ' + sync.backup),
+          button('打开数据目录', () => run('open', async () => { await mwApi('data.openDir') }), '', 'open', locked, 'folder')),
         sync.error && h(Notice, { tone: 'warn' }, sync.error),
         !!last?.pending && h(Notice, null, '还有 ' + last.pending + ' 项待同步。每 5 分钟自动续传，也可点击「立即同步」。'),
         !!last?.conflicts && h(Notice, { tone: 'warn' }, '发现 ' + last.conflicts + ' 项冲突。并发编辑已保留为「【同步冲突】」副本，删除与编辑冲突时保留编辑。'),
         h('p', { className: 'mw-muted' }, '启动时、停止修改 30 秒后和每 5 分钟自动同步。删除也会同步，首次连接前请备份两台设备的数据。')),
-      group(sync.account ? '更新连接凭据' : '连接与端到端加密', '在坚果云网页版「账户信息 → 安全选项 → 第三方应用管理」生成专用密码。两台电脑使用同一邮箱和加密口令。', null,
-        grid(field('account', '坚果云邮箱', '输入账号邮箱', { type: 'email', readOnly: !!sync.account }),
+      (!sync.incomplete || switching) && group(switching ? '更换坚果云账户' : binding ? '连接与端到端加密' : '更新连接凭据', '在坚果云网页版「账户信息 → 安全选项 → 第三方应用管理」生成专用密码。两台电脑使用同一邮箱和加密口令。', null,
+        switching && h('p', { className: 'mw-muted' }, '只需新账号的凭据，无需登录旧账号。换号不会删除原云端数据。'),
+        binding && select('mode', '首次同步方式', modes),
+        binding && h(Notice, { tone: draft.mode === 'cloud' ? 'warn' : 'info' }, explanation),
+        grid(field('account', switching ? '新账号邮箱' : '坚果云邮箱', '输入账号邮箱', { type: 'email', readOnly: !binding }),
           field('secret', '应用专用密码', '由坚果云生成', password)),
         grid(field('phrase', '加密口令', '至少 16 个字符', password),
           field('confirm', '确认加密口令', '再次输入相同口令', password)),
         h(Notice, null, '请用密码管理器生成并保存独立口令。遗失后无法在新设备上解密。应用密码和派生密钥保存在本机 DSH 凭据库，本机会议文件仍为明文。'),
-        line(cancel(), button('测试连接', () => act('test'), '', 'test', locked || !draft.account || !draft.secret),
-          button(sync.account ? '更新并同步' : '启用并同步', () => ask('确认双向同步', '将加密上传本机数据，并合并云端记录和删除操作。请确认已备份数据和加密口令。', '确认并同步', () => act('configure')),
-            'primary', 'configure', locked || !draft.account || !draft.secret || !draft.phrase || !draft.confirm))))
+        line(switching ? button('取消换号', discard, 'ghost') : cancel(), button('测试连接', () => act('test'), '', 'test', locked || !draft.account || !draft.secret),
+          button(switching ? '换号并同步' : binding ? '启用并同步' : '更新并同步', submit,
+            'primary', operation, locked || !draft.account || !draft.secret || !draft.phrase || !draft.confirm))))
   }
   function storage() {
     const choose = () => run('choose', async () => {

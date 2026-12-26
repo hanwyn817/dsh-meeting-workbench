@@ -1,6 +1,7 @@
 import { randomUUID, createHash } from 'node:crypto'
 import { Dav, derive, check, SyncError } from './webdav.js'
-import { indexes, synchronize } from './sync-engine.js'
+import { synchronize } from './sync-engine.js'
+import { backupForSync } from './sync-backup.js'
 
 export class SyncService {
   constructor(store, ctx) {
@@ -22,7 +23,39 @@ export class SyncService {
     const config = record?.kind === 'grant' ? record.payload : undefined
     this.status.enabled = !!config?.enabled
     this.status.account = config?.account || ''
+    this.status.backup = config?.backup || ''
+    this.status.incomplete = !!config?.incomplete
     return config
+  }
+
+  async saveConfig(config) {
+    await this.credentials().modifyRecord(this.record, async () => ({ kind: 'grant', payload: config }))
+    this.status.enabled = config.enabled
+    this.status.account = config.account
+    this.status.backup = config.backup || ''
+    this.status.incomplete = !!config.incomplete
+  }
+
+  async migrate(dav, key, account, secret, mode) {
+    const config = { account, secret, key: key.toString('base64'), device: randomUUID() }
+    // No requests to the former account. Keep its credentials until the target
+    // has accepted the encrypted index and the local snapshot is still current.
+    const result = await synchronize(this.store, dav, key, config.device, {
+      mode,
+      backup: async () => {
+        config.backup = await backupForSync(this.store)
+      },
+      beforeApply: async () => {
+        // A crash during local updates must not sync partially restored data
+        // to either account on restart.
+        await this.saveConfig({ ...config, enabled: false, incomplete: true })
+        clearTimeout(this.timer)
+        this.cache.clear()
+        this.status.last = null
+      },
+    })
+    await this.saveConfig({ ...config, enabled: true })
+    this.status.last = { ...result, at: Date.now() }
   }
 
   start() {
@@ -53,34 +86,50 @@ export class SyncService {
     try {
       const old = await this.config()
       if (method === 'sync.auto' && !old?.enabled) return
-      if (method === 'sync.disable') {
+      if (method === 'sync.unlink' || method === 'sync.switch') {
+        check(old && params.previousAccount === old.account, '绑定账号已变化，请刷新设置后重试。')
+      }
+      if (method === 'sync.unlink') {
+        const service = this.credentials()
+        check(service.deleteRecord, 'DSH 凭据库无法删除授权。')
+        await service.deleteRecord(this.record)
+        clearTimeout(this.timer)
+        this.cache.clear()
+        Object.assign(this.status, { account: '', enabled: false, incomplete: false, backup: '', last: null })
+      } else if (method === 'sync.disable') {
         if (old) await this.credentials().modifyRecord(this.record, async () => ({ kind: 'grant', payload: { ...old, enabled: false } }))
         this.status.enabled = false
         clearTimeout(this.timer)
-      } else if (method === 'sync.configure' || method === 'sync.test') {
+      } else if (['sync.configure', 'sync.switch', 'sync.test'].includes(method)) {
         const account = String(params.account || '').trim().toLowerCase()
         const secret = String(params.secret || '').trim()
         check(account.length <= 320 && secret.length <= 1024 && String(params.phrase || '').length <= 1024, '账号或密码长度超出限制。')
         check(/^[^\s:@]+@[^\s:@]+$/.test(account) && secret, '请输入坚果云邮箱和应用专用密码。')
         const dav = new Dav({ account, secret })
         await dav.test()
-        if (method === 'sync.configure') {
+        if (method !== 'sync.test') {
           const phrase = String(params.phrase || '')
           check(phrase.trim().length >= 16 && phrase.trim() !== secret && phrase === params.confirm,
             '请两次输入相同的独立加密口令，至少 16 个字符，不能使用应用密码。')
           const key = await derive(account, phrase)
-          const same = old?.account === account && old.key === key.toString('base64')
-          check(!old || same, '本机已绑定其他账号或口令，请核对后重试。')
-          if (!old) await indexes(dav, key)
-          const device = old?.device || randomUUID()
-          const config = { enabled: true, account, secret, device, key: key.toString('base64') }
-          await this.credentials().modifyRecord(this.record, async () => ({ kind: 'grant', payload: config }))
-          this.status.enabled = true
-          this.status.account = account
-          await this.run(config)
+          if (method === 'sync.switch' || !old) {
+            check(method !== 'sync.configure' || !params.previousAccount, '绑定账号已变化，请刷新设置后重试。')
+            const mode = params.mode ?? 'merge'
+            check(['local', 'cloud', 'merge'].includes(mode), '请选择数据处理方式。')
+            check(mode === 'merge' || params.confirmMode === mode, '请确认数据处理方式。')
+            check(!old || old.account !== account || old.incomplete, '相同账号请使用「更新连接凭据」。')
+            await this.migrate(dav, key, account, secret, mode)
+          } else {
+            check(!old.incomplete && old.account === account && old.key === key.toString('base64'),
+              '账号或口令与原绑定不一致，请使用「更换账户」。')
+            const config = { ...old, enabled: true, secret }
+            await this.saveConfig(config)
+            await this.run(config)
+          }
         }
       } else if (method === 'sync.resume') {
         check(old, '请先配置坚果云。')
+        check(!old.incomplete, '上次迁移未完成，请重新绑定并核对备份。')
         await this.credentials().modifyRecord(this.record, async () => ({ kind: 'grant', payload: { ...old, enabled: true } }))
         this.status.enabled = true
         await this.run(old)
@@ -91,7 +140,7 @@ export class SyncService {
       this.status.error = ''
     } catch (e) {
       const message = e instanceof SyncError ? e.message : '同步失败，请检查本机文件、凭据库和可用空间。'
-      if (method !== 'sync.test' && this.status.enabled) this.status.error = message
+      if (method !== 'sync.test' && method !== 'sync.switch' && this.status.enabled) this.status.error = message
       throw new SyncError(message)
     } finally { this.status.busy = false }
     return { ...this.status }

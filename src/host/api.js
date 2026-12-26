@@ -154,6 +154,8 @@ export function createApiHandler(store, ctx) {
     switch (method) {
       case 'sync.status':
       case 'sync.test':
+      case 'sync.unlink':
+      case 'sync.switch':
       case 'sync.configure':
       case 'sync.resume':
       case 'sync.disable':
