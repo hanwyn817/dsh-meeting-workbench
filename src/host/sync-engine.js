@@ -47,7 +47,7 @@ export async function synchronize(store, dav, key, device, migration = null) {
   check(!migration || !state)
   const remote = await indexes(dav, key, state?.seen)
   if (migration?.mode === 'local')
-    check(!remote.size, '目标账号已有同步索引。为避免覆盖，请改用「合并两端数据」或选择空账号。')
+    check(!remote.size, '目标目录已有同步索引。为避免覆盖，请改用「合并两端数据」或选择新目录。')
   if (restore) check(remote.size, '云端没有可恢复的数据，本机数据已保留。')
   const own = remote.get(device)
   const seq = (own?.seq || 0) + 1
@@ -167,7 +167,7 @@ export async function synchronize(store, dav, key, device, migration = null) {
     if (migration) {
       const latest = await indexes(dav, key, seen)
       check(latest.size === remote.size && [...latest].every(([id, index]) => index.seq === seen[id]),
-        '目标账号在迁移期间有新修改，请重新操作。')
+        '目标目录在迁移期间有新修改，请重新操作。')
     }
     const name = indexName(device)
     check(!own || own.etag, '坚果云没有返回版本标识，已停止写入。')

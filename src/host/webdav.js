@@ -34,10 +34,19 @@ export function unseal(key, name, data) {
   } catch { throw new SyncError('无法验证云端数据。请检查加密口令是否一致，或文件是否损坏。') }
 }
 
+// A single top-level directory, never a URL or an arbitrary WebDAV path.
+export function folderName(input = folder) {
+  check(typeof input === 'string', '请输入云端目录名称。')
+  const name = input.trim().normalize('NFC')
+  check(/^[\p{L}\p{N}_（）() -][\p{L}\p{M}\p{N}_（）() .-]*$/u.test(name) && !name.endsWith('.'),
+    '请填一个目录名，可用中文、字母、数字、空格、括号、点、横线和下划线，请勿填写路径或网址。')
+  return name
+}
+
 export class Dav {
-  constructor({ account, secret }, root = folder) {
-    check(/^[a-zA-Z0-9-]+$/.test(root))
-    this.root = root
+  constructor({ account, secret, folder: name }) {
+    this.folder = folderName(name)
+    this.root = encodeURIComponent(this.folder)
     this.auth = 'Basic ' + Buffer.from(account + ':' + secret).toString('base64')
     this.calls = 0
   }

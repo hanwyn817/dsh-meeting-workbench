@@ -17,14 +17,15 @@ let offline = false, failWrite = false
 const response = (status, body = null) => new Response(body, { status, headers: { etag: '"tag"' } })
 globalThis.fetch = async (url, { method, headers, body }) => {
   const account = Buffer.from(headers.Authorization.slice(6), 'base64').toString().split(':')[0]
-  const name = new URL(url).pathname.replace(/^\/dav\/(MeetingWorkbench\/)?/, '')
-  calls.push({ account, method, name })
+  const [folder, ...parts] = new URL(url).pathname.slice(5).split('/')
+  const name = parts.join('/')
+  calls.push({ account, method, name, folder })
   if (offline && account === old) return response(401)
-  const files = clouds.get(account)
+  const files = clouds.get(!folder || folder === 'MeetingWorkbench' ? account : account + '/' + folder)
   assert.ok(files)
   if (method === 'PROPFIND') {
     const names = [...files.keys()].filter(n => n.startsWith('devices/'))
-    const paths = ['devices/', ...names].map(n => '<d:href>/dav/MeetingWorkbench/' + n + '</d:href>')
+    const paths = ['devices/', ...names].map(n => '<d:href>/dav/' + folder + '/' + n + '</d:href>')
     return response(207, '<d:multistatus>' + paths.join('') + '</d:multistatus>')
   }
   if (method === 'GET') return files.has(name) ? response(200, files.get(name)) : response(404)
@@ -168,6 +169,42 @@ try {
   await e.sync.dispatch('sync.switch', params(fresh, 'cloud', fresh))
   assert.equal(e.credentials.record.payload.enabled, true)
   console.log('PASS failed backup prevents uploads and interrupted restore remains disabled until recovery')
+
+  const folder = '会议工作台 归档-01'
+  const encoded = encodeURIComponent(folder)
+  clouds.set(fresh + '/' + encoded, new Map())
+  const originalFiles = new Map(clouds.get(fresh))
+  const device = a.credentials.record.payload.device
+  delete a.credentials.record.payload.folder // pre-upgrade credential
+  assert.equal((await a.sync.config()).account, fresh)
+  assert.equal(a.sync.status.folder, 'MeetingWorkbench')
+  calls.length = 0
+  const target = { previousAccount: fresh, previousFolder: 'MeetingWorkbench', folder, mode: 'local', confirmMode: 'local' }
+  for (const name of [' ', '..', 'a/b', 'a%2Fb', 'https://example.invalid', 'a?x', 'a#x', 'a\\b'])
+    await assert.rejects(a.sync.dispatch('sync.folder', { ...target, folder: name }), /目录名/)
+  assert.equal(calls.length, 0)
+  const switched = await a.sync.dispatch('sync.folder', target)
+  assert.equal(switched.folder, folder)
+  assert.notEqual(a.credentials.record.payload.device, device)
+  assert.equal(a.credentials.record.payload.key, current.key)
+  assert.deepEqual(originalFiles, clouds.get(fresh))
+  await assert.rejects(a.sync.dispatch('sync.folder', target), /已变化/)
+  const restarted = new SyncService(a.store, { credentials: a.credentials })
+  await restarted.dispatch('sync.auto')
+  assert.equal(restarted.status.folder, folder)
+  assert.ok(calls.every(c => !c.folder || c.folder === encoded))
+  const second = await client()
+  const connect = { ...params(fresh, undefined), folder }
+  await assert.rejects(second.sync.dispatch('sync.configure', connect), /已有同步索引/)
+  assert.equal(second.credentials.record, undefined)
+  await second.sync.dispatch('sync.configure', { ...params(fresh, 'merge'), folder })
+  assert.equal(second.store.getMeeting(m.id).title, 'local revision')
+  await second.store.saveMeeting({ ...second.store.getMeeting(m.id), title: 'same folder' })
+  await second.sync.dispatch('sync.run')
+  await restarted.dispatch('sync.run')
+  assert.equal(a.store.getMeeting(m.id).title, 'same folder')
+  assert.deepEqual(originalFiles, clouds.get(fresh))
+  console.log('PASS legacy credentials, directory isolation, Unicode paths, safe first sync and two-device exchange')
 } finally {
   globalThis.fetch = original
   await fs.rm(root, { recursive: true, force: true })

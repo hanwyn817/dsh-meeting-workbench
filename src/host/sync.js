@@ -1,7 +1,14 @@
 import { randomUUID, createHash } from 'node:crypto'
-import { Dav, derive, check, SyncError } from './webdav.js'
+import { Dav, derive, check, SyncError, folder } from './webdav.js'
 import { synchronize } from './sync-engine.js'
 import { backupForSync } from './sync-backup.js'
+
+function initialMode(params) {
+  const mode = params.mode ?? 'local'
+  check(['local', 'cloud', 'merge'].includes(mode), '请选择数据处理方式。')
+  if (params.mode !== undefined && mode !== 'merge') check(params.confirmMode === mode, '请确认数据处理方式。')
+  return mode
+}
 
 export class SyncService {
   constructor(store, ctx) {
@@ -9,7 +16,7 @@ export class SyncService {
     this.store = store
     this.ctx = ctx
     this.record = 'meeting-workbench/nutstore-' + createHash('sha256').update(store.dataDir).digest('hex').slice(0, 20)
-    this.status = { enabled: false, busy: false, error: '', last: null }
+    this.status = { folder, enabled: false, busy: false, error: '', last: null }
   }
 
   credentials() {
@@ -23,6 +30,7 @@ export class SyncService {
     const config = record?.kind === 'grant' ? record.payload : undefined
     this.status.enabled = !!config?.enabled
     this.status.account = config?.account || ''
+    this.status.folder = config?.folder ?? folder
     this.status.backup = config?.backup || ''
     this.status.incomplete = !!config?.incomplete
     return config
@@ -32,12 +40,13 @@ export class SyncService {
     await this.credentials().modifyRecord(this.record, async () => ({ kind: 'grant', payload: config }))
     this.status.enabled = config.enabled
     this.status.account = config.account
+    this.status.folder = config.folder ?? folder
     this.status.backup = config.backup || ''
     this.status.incomplete = !!config.incomplete
   }
 
   async migrate(dav, key, account, secret, mode) {
-    const config = { account, secret, key: key.toString('base64'), device: randomUUID() }
+    const config = { account, secret, folder: dav.folder, key: key.toString('base64'), device: randomUUID() }
     // No requests to the former account. Keep its credentials until the target
     // has accepted the encrypted index and the local snapshot is still current.
     const result = await synchronize(this.store, dav, key, config.device, {
@@ -86,16 +95,24 @@ export class SyncService {
     try {
       const old = await this.config()
       if (method === 'sync.auto' && !old?.enabled) return
-      if (method === 'sync.unlink' || method === 'sync.switch') {
-        check(old && params.previousAccount === old.account, '绑定账号已变化，请刷新设置后重试。')
+      if (['sync.unlink', 'sync.switch', 'sync.folder'].includes(method)) {
+        check(old && params.previousAccount === old.account && (params.previousFolder ?? folder) === (old.folder ?? folder),
+          '绑定账号或目录已变化，请刷新设置后重试。')
       }
-      if (method === 'sync.unlink') {
+      if (method === 'sync.folder') {
+        check(!old.incomplete && params.folder, '请先完成上次迁移并填写新目录。')
+        const dav = new Dav({ ...old, folder: params.folder })
+        check(dav.folder !== (old.folder ?? folder), '请填写与当前目录不同的名称。')
+        const mode = initialMode(params)
+        await dav.test()
+        await this.migrate(dav, Buffer.from(old.key, 'base64'), old.account, old.secret, mode)
+      } else if (method === 'sync.unlink') {
         const service = this.credentials()
         check(service.deleteRecord, 'DSH 凭据库无法删除授权。')
         await service.deleteRecord(this.record)
         clearTimeout(this.timer)
         this.cache.clear()
-        Object.assign(this.status, { account: '', enabled: false, incomplete: false, backup: '', last: null })
+        Object.assign(this.status, { folder, account: '', enabled: false, incomplete: false, backup: '', last: null })
       } else if (method === 'sync.disable') {
         if (old) await this.credentials().modifyRecord(this.record, async () => ({ kind: 'grant', payload: { ...old, enabled: false } }))
         this.status.enabled = false
@@ -105,7 +122,7 @@ export class SyncService {
         const secret = String(params.secret || '').trim()
         check(account.length <= 320 && secret.length <= 1024 && String(params.phrase || '').length <= 1024, '账号或密码长度超出限制。')
         check(/^[^\s:@]+@[^\s:@]+$/.test(account) && secret, '请输入坚果云邮箱和应用专用密码。')
-        const dav = new Dav({ account, secret })
+        const dav = new Dav({ account, secret, folder: params.folder ?? old?.folder })
         await dav.test()
         if (method !== 'sync.test') {
           const phrase = String(params.phrase || '')
@@ -114,12 +131,11 @@ export class SyncService {
           const key = await derive(account, phrase)
           if (method === 'sync.switch' || !old) {
             check(method !== 'sync.configure' || !params.previousAccount, '绑定账号已变化，请刷新设置后重试。')
-            const mode = params.mode ?? 'merge'
-            check(['local', 'cloud', 'merge'].includes(mode), '请选择数据处理方式。')
-            check(mode === 'merge' || params.confirmMode === mode, '请确认数据处理方式。')
+            const mode = initialMode(params)
             check(!old || old.account !== account || old.incomplete, '相同账号请使用「更新连接凭据」。')
             await this.migrate(dav, key, account, secret, mode)
           } else {
+            check(dav.folder === (old.folder ?? folder), '请通过「更换目录」切换同步目录。')
             check(!old.incomplete && old.account === account && old.key === key.toString('base64'),
               '账号或口令与原绑定不一致，请使用「更换账户」。')
             const config = { ...old, enabled: true, secret }
@@ -140,7 +156,7 @@ export class SyncService {
       this.status.error = ''
     } catch (e) {
       const message = e instanceof SyncError ? e.message : '同步失败，请检查本机文件、凭据库和可用空间。'
-      if (method !== 'sync.test' && method !== 'sync.switch' && this.status.enabled) this.status.error = message
+      if (!['sync.test', 'sync.switch', 'sync.folder'].includes(method) && this.status.enabled) this.status.error = message
       throw new SyncError(message)
     } finally { this.status.busy = false }
     return { ...this.status }
