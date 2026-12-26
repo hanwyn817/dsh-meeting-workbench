@@ -1251,6 +1251,32 @@ await check('knowledge search filters inclusive dates, scope and all or any lite
   assert.equal(search(rows, '', {})[0].record, rows[1])
 })
 
+await check('selection lookup requires all terms in one title and body, excluding the current meeting across dates', async () => {
+  const sources = await Promise.all(['67-knowledge.js', '68-history.js'].map(name =>
+    fs.readFile(path.join(root, 'src/client', name), 'utf8')))
+  const { historyResults, historyParagraphs } = vm.runInNewContext(
+    sources.join('\n') + '\n;({ historyResults, historyParagraphs })')
+  const origin = { meetingId: 'm1', title: '例会', date: '2026-05-02' }
+  const rows = [
+    { id: 'linked', sourceMeetingId: 'm1', title: '旧名称', date: '2026-04-01', body: '项目A 注册' },
+    { id: 'import', title: '例会', date: origin.date, body: '项目A 注册' },
+    { id: 'next', title: '项目Ａ', date: '2026-05-03', body: '一、计划\r\n\r\n安排注册\n注册 C++' },
+    { id: 'past', title: '评审', date: '2026-05-01', body: '项目A\n注册' },
+    { id: 'other', sourceMeetingId: 'm2', title: '例会', date: origin.date, body: '项目A 注册' },
+    { id: 'partial', title: '项目A', date: origin.date, body: '计划' },
+  ]
+  const results = historyResults(rows, '项目a　 注册', origin)
+  assert.deepEqual(Array.from(results, r => r.record.id), ['next', 'other', 'past'])
+  assert.equal(historyResults(rows, ' ', origin).length, 0)
+  assert.equal(historyResults(rows, '项目A 注册', { recordId: 'next' }).some(r => r.record.id === 'next'), false)
+  assert.equal(historyResults(rows, 'Ｃ＋＋', origin)[0].count, 1)
+  assert.equal(historyResults(rows, '评审', origin)[0].content.length, 0)
+  const paragraphs = historyParagraphs(results[0])
+  assert.equal(paragraphs[0].section, '一、计划')
+  assert.equal(paragraphs[0].hits[0][0], 2)
+  assert.equal(paragraphs[1].first, 2)
+})
+
 await check('editing position follows the field ID, stays local and ignores changed text lengths', async () => {
   const code = await fs.readFile(path.join(root, 'src/client/33-reading.js'), 'utf8')
   const values = new Map()

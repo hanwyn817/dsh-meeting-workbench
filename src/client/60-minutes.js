@@ -260,7 +260,8 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
   const [sourceWidth, setSourceWidth] = useViewSetting('sourceWidth', null)
   useReadingPosition(meeting.id + '.draft', draft, !focused)
   useFieldPosition(meeting.id + '.minutes.field', draft)
-  const sourceOpen = focused ? focusSource : sourceChoice ?? !narrow
+  const lookup = useHistoryLookup()
+  const sourceOpen = !lookup.open && (focused ? focusSource : sourceChoice ?? !narrow)
   const setSourceOpen = focused ? setFocusSource : setSourceChoice
   const drawer = focused ? width < 600 : narrow
   const split = sourceOpen && !drawer
@@ -392,7 +393,7 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
   } }, [
     D({ key: 'head', className: 'mw-minutes-bar' },
       Btn({ type: 'button', className: 'mw-toolbtn', 'aria-pressed': sourceOpen,
-        onClick: () => setSourceChoice(!sourceOpen) }, h(Icon, { name: 'panel' }), '原始记录'),
+        onClick: () => { lookup.close(); setSourceChoice(!sourceOpen) } }, h(Icon, { name: 'panel' }), '原始记录'),
       data && D({ className: 'mw-sections', role: 'navigation', 'aria-label': '纪要章节' },
         ...[['base', '基本信息'], ['res', '会议决议'], ['pub', '发布信息'], ['act', '行动事项']].map(([id, label]) =>
           Btn({ key: id, type: 'button', className: 'mw-toolbtn', 'aria-current': section === id ? 'location' : undefined,
@@ -461,8 +462,8 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
           h(Field, { key: 'people', label: '参会人员', hint: '每行一个分组，按填写顺序输出。', style: { marginTop: 12 } }, h('textarea', { className: 'mw-textarea', rows: 4, value: (data.参会人员 || []).join('\n'), 'data-position': '参会人员', onChange: e => setField('参会人员', e.target.value.split(/\n/)) })),
         ]),
         D({ key: 'res', 'data-section': 'res', tabIndex: -1 }, [
-          h(ResolutionEditor, {key:meeting.id, meetingSwitch, meetingTitle: meeting.title, meetingId:meeting.id, body:resolutionBody(data), notify,
-            focused, setFocused, sourceOpen, toggleSource: () => setFocusSource(open => !open),
+          h(ResolutionEditor, {key:meeting.id, onLookup:lookup.show, meetingSwitch, meetingTitle: meeting.title, meetingId:meeting.id, body:resolutionBody(data), notify,
+            focused, setFocused, sourceOpen, toggleSource: () => { lookup.close(); setFocusSource(!sourceOpen) },
             onChange:value=>setField('会议决议正文',value),
             onRewrite:part=>setRewrite({...part,meetingId:meeting.id})}),
         ]),
@@ -488,6 +489,7 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
         h(Button, { key: 'manual', onClick: initManual }, '手动编写'),
       ]) })),
     ),
+      lookup.panel({ meetingId: meeting.id, title: data?.会议名称 || meeting.title, date: meeting.date }, notify),
       ]),
     historyOpen === 'auto' ? h(SnapshotHistory, {
       meeting, section:'minutes', updateMeeting, onCheckpoint, notify,

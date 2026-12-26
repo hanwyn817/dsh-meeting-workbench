@@ -1287,7 +1287,7 @@ body[data-ds-dark-theme] .mw-create-modal { color-scheme: dark; }
 
 
 /* ---- 19b-knowledge-styles.js ---- */
-const MW_STYLE = MW_CREATE_STYLE + `
+const MW_KNOWLEDGE_STYLE = MW_CREATE_STYLE + `
 .mw-kb {
   --kb-line: var(--dsw-alias-border-l1, #dedede);
   --kb-surface: var(--dsw-alias-bg-layer-1, Canvas);
@@ -1336,6 +1336,48 @@ const MW_STYLE = MW_CREATE_STYLE + `
   .mw-kb-import-row { grid-template-columns: 1fr 96px; }
   .mw-kb-import-row details { grid-column: 1/-1; }
 }
+`
+
+
+/* ---- 19c-history-styles.js ---- */
+const MW_STYLE = MW_KNOWLEDGE_STYLE + `
+.mw-record-body:has(> .mw-lookup) { display: flex; }
+.mw-record-body:has(> .mw-lookup) > .mw-center { flex: 1; }
+.mw-detail .mw-selection-bar { max-width: calc(100% - 8px); flex-wrap: wrap; }
+.mw-annbtn.mw-lookup-trigger { display: inline-flex; align-items: center; gap: 4px; color: var(--mw-accent); border-left: 1px solid var(--dsw-alias-border-l1); }
+.mw-kb-grid { position: relative; }
+.mw-kb-grid:has(> .mw-lookup) > :is(.mw-kb-list,.mw-source-divider) { display: none; }
+.mw-kb-tools .mw-toolbtn { display: inline-flex; align-items: center; gap: 4px; background: transparent; border: 0; }
+.mw-kb-tools .mw-toolbtn:not(:disabled) { color: var(--mw-accent); }
+.mw-lookup {
+  --edge: var(--dsw-alias-border-l1, #ddd);
+  position: relative; flex: none; display: flex; flex-direction: column; min-height: 0;
+  border-left: 1px solid var(--edge); background: var(--dsw-alias-bg-layer-1, Canvas);
+  color: var(--dsw-alias-label-primary, CanvasText); overflow-wrap: anywhere;
+}
+.mw-lookup.mw-lookup-drawer { position: absolute; inset: 0 0 0 auto; z-index: 85; box-shadow: -8px 0 24px #0002; }
+.mw-lookup-edge { position: absolute; cursor: col-resize; touch-action: none; inset: 0 auto 0 -4px; width: 8px; z-index: 1; }
+.mw-lookup-edge::after { content: ''; position: absolute; top: calc(50% - 20px); left: 2px; width: 4px; height: 40px; border-radius: 2px; background: var(--dsw-alias-label-tertiary,#bbb); }
+.mw-lookup-edge:hover::after, .mw-lookup-edge:focus-visible::after { background: var(--mw-accent); }
+.mw-lookup-head { padding: 11px 16px 12px; }
+.mw-lookup-head strong { font-size: 15px; }
+.mw-lookup-head form { margin-top: 10px; }
+.mw-lookup-head input { flex: 1; min-width: 0; }
+.mw-lookup-strip { flex-wrap: wrap; padding: 7px 16px; border-block: 1px solid var(--edge); }
+.mw-lookup-strip .mw-select { width: auto; font-size: 12px; min-height: 26px; padding: 3px 6px; }
+.mw-lookup-results:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.mw-lookup .mw-scroll { flex: 1; overscroll-behavior: contain; }
+.mw-lookup-group { padding: 14px 16px 9px; border-bottom: 1px solid var(--edge); }
+.mw-lookup-title { display: block; background: transparent; padding: 4px 0 8px; border: 0; width: 100%; text-align: left; font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+.mw-lookup-title:hover { color: var(--mw-accent); }
+.mw-lookup-excerpt { margin: 3px 0 8px; padding: 9px 11px 5px; border-radius: 6px; background: var(--dsw-alias-bg-layer-2, #8881); }
+.mw-lookup-excerpt .mw-row { margin-top: 4px; flex-wrap: wrap; gap: 4px; }
+.mw-lookup-body { white-space: pre-wrap; line-height: 1.8; user-select: text; }
+.mw-lookup article { padding: 20px 18px 48px; font-size: 14px; }
+.mw-lookup h3 { margin: 5px 0 18px; }
+.mw-lookup mark { color: #392807; background: #ffe298; border-radius: 2px; }
+.mw-lookup mark.mw-kb-hit { color: #1f1001; background: #ff983e; }
+.mw-lookup .mw-empty { margin: auto; padding: 20px; }
 `
 
 
@@ -2695,7 +2737,7 @@ function buildRecordPreview(editor, preview, marks) {
   return missing
 }
 
-function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate, notify, tools, footer, zoom }) {
+function RichEditor({ onLookup, meeting, updateMeeting, editorRef, annotations, onAnnotate, notify, tools, footer, zoom }) {
   const [previewId, setPreviewId] = useState(null)
   const previewing = previewId !== null && previewId === meeting.id
   const previewRef = useRef(null)
@@ -2818,7 +2860,7 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
       if (rect.bottom < bounds.top || rect.top > bounds.bottom) { setSelection(null); return }
       setSelection({
         quote, start, end: start + quote.length,
-        left: Math.max(bounds.left + 4, Math.min(bounds.right - 290, rect.left)),
+        left: Math.max(bounds.left + 4, Math.min(bounds.right - 368, rect.left)),
         top: Math.max(8, rect.top - 44),
       })
     }
@@ -2994,6 +3036,11 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
         key: type, type: 'button', className: 'mw-annbtn', title: `${meta.label}（Alt/Option+${meta.key}）`,
         onMouseDown: e => e.preventDefault(), onClick: () => chooseAnnotation(type),
       }, [h('span', { key: 'd', className: `mw-dot ${meta.tone}` }), meta.short])),
+      Btn({ key: 'lookup', type: 'button', className: 'mw-annbtn mw-lookup-trigger',
+        onMouseDown: e => e.preventDefault(), onClick: () => {
+          onLookup(window.getSelection()?.toString().trim() || selection.quote)
+          setSelection(null)
+        } }, h(Icon, { name: 'search', size: 13 }), '查历史'),
     ]) : null,
   )
 }
@@ -3006,7 +3053,8 @@ function RecordWorkspace({ meetingSwitch, onCheckpoint, meeting, workspace, show
   const [sideTab, setSideTab] = useViewSetting('record.tab', 'actions')
   const [sideChoice, setSideChoice] = useViewSetting('record.side', null)
   const [drawerOpen, setDrawerOpen] = useState(false)
-  const sideOpen = narrow ? drawerOpen : (sideChoice ?? width >= 980)
+  const lookup = useHistoryLookup()
+  const sideOpen = !lookup.open && (narrow ? drawerOpen : (sideChoice ?? width >= 980))
   const setSideOpen = narrow ? setDrawerOpen : setSideChoice
   const [rightWidth, setRightWidth] = useViewSetting('record.width', () => {
     try { return Number(localStorage.getItem('mw.rightWidth')) || 360 } catch { return 360 }
@@ -3118,14 +3166,14 @@ function RecordWorkspace({ meetingSwitch, onCheckpoint, meeting, workspace, show
     h(IconButton, { icon: 'clock', title: '历史版本', onClick: () => setHistoryOpen(true) }),
     !focusMode && h(IconButton, { icon: 'expand', title: '专注记录', onClick: () => setFocusMode(true) }),
     !focusMode && Btn({ type: 'button', className: 'mw-toolbtn', 'aria-pressed': sideOpen,
-      onClick: () => setSideOpen(!sideOpen), title: '事项面板' }, h(Icon, { name: 'panel' }), '事项'))
+      onClick: () => { lookup.close(); setSideOpen(!sideOpen) }, title: '事项面板' }, h(Icon, { name: 'panel' }), '事项'))
   const footer = D({ className: 'mw-editor-footer' },
     Span(null, charCount + ' 字'), Span({ className: 'mw-shortcuts' }, 'Alt / ⌥ + 1 行动 · 2 跟进 · 3 重点 · 4 不相关'),
     Span({ className: 'mw-grow' }),
     h(ViewZoom, { label: '会议记录', value: zoom, onChange: setZoom }),
     h(Button, { size: 'sm', tone: 'ghost', onClick: () => onSwitchTab('minutes') }, '整理纪要', h(Icon, { name: 'chevronRight' })))
   const center = D({ key: 'center', className: 'mw-center' },
-    h(RichEditor, { meeting, updateMeeting, editorRef, annotations: meeting.annotations, onAnnotate: annotate, notify, tools, footer, zoom }))
+    h(RichEditor, { onLookup: lookup.show, meeting, updateMeeting, editorRef, annotations: meeting.annotations, onAnnotate: annotate, notify, tools, footer, zoom }))
   const panelWidth = narrow ? Math.min(width, 380) : Math.max(260, Math.min(rightWidth, width - 500))
   const side = sideOpen && !focusMode ? [
     narrow ? Btn({ key: 'mask', className: 'mw-drawer-mask', 'aria-label': '关闭事项面板', onClick: () => setSideOpen(false) }) :
@@ -3188,7 +3236,7 @@ function RecordWorkspace({ meetingSwitch, onCheckpoint, meeting, workspace, show
           h(Button, { key: 'retry', size: 'sm', tone: 'primary', onClick: onSaveNow }, '重试保存'),
         ]),
       ]) : null,
-    D({ key: 'body', className: 'mw-record-body', style: { gridTemplateColumns: gridCols } }, [center, ...side]),
+    D({ key: 'body', className: 'mw-record-body', style: { gridTemplateColumns: gridCols } }, [center, ...side, lookup.panel({ meetingId: meeting.id, title: meeting.minutes.data?.会议名称 || meeting.title, date: meeting.date }, notify)]),
     historyModal,
   ])
 }
@@ -3452,7 +3500,7 @@ function selectedResolution(root, range) {
   return {before,text,after}
 }
 
-function ResolutionEditor({meetingSwitch, meetingTitle, meetingId, body, onChange, onRewrite, notify, focused, setFocused, sourceOpen, toggleSource}) {
+function ResolutionEditor({onLookup, meetingSwitch, meetingTitle, meetingId, body, onChange, onRewrite, notify, focused, setFocused, sourceOpen, toggleSource}) {
   const editor = useRef(null)
   const paperRef = useRef(null)
   const [zoom, setZoom] = useViewSetting('zoom.resolution', 100)
@@ -3616,6 +3664,8 @@ function ResolutionEditor({meetingSwitch, meetingTitle, meetingId, body, onChang
           'aria-label': focused ? '退出专注编辑' : '专注编辑', title: focused ? '退出专注编辑（Esc）' : '专注编辑',
           onMouseDown: event => event.preventDefault(), onClick: toggleFocus,
         }, h(Icon, {name: focused ? 'shrink' : 'expand' })),
+        active.selected > 0 && tool('查历史', h(Fragment, null, h(Icon, { name: 'search', size: 14 }), '查历史'),
+          () => { if (selection()) onLookup(window.getSelection().toString()) }),
         active.selected > 0 && polish(true),
         h(ToolMenu, { label:'AI 润色', trigger:h(Fragment,null,h(Icon,{name:'sparkles',size:16}),'AI 润色',h(Icon,{name:'chevronDown',size:12})) },
           polish(true), polish(false)))),
@@ -3900,7 +3950,8 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
   const [sourceWidth, setSourceWidth] = useViewSetting('sourceWidth', null)
   useReadingPosition(meeting.id + '.draft', draft, !focused)
   useFieldPosition(meeting.id + '.minutes.field', draft)
-  const sourceOpen = focused ? focusSource : sourceChoice ?? !narrow
+  const lookup = useHistoryLookup()
+  const sourceOpen = !lookup.open && (focused ? focusSource : sourceChoice ?? !narrow)
   const setSourceOpen = focused ? setFocusSource : setSourceChoice
   const drawer = focused ? width < 600 : narrow
   const split = sourceOpen && !drawer
@@ -4032,7 +4083,7 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
   } }, [
     D({ key: 'head', className: 'mw-minutes-bar' },
       Btn({ type: 'button', className: 'mw-toolbtn', 'aria-pressed': sourceOpen,
-        onClick: () => setSourceChoice(!sourceOpen) }, h(Icon, { name: 'panel' }), '原始记录'),
+        onClick: () => { lookup.close(); setSourceChoice(!sourceOpen) } }, h(Icon, { name: 'panel' }), '原始记录'),
       data && D({ className: 'mw-sections', role: 'navigation', 'aria-label': '纪要章节' },
         ...[['base', '基本信息'], ['res', '会议决议'], ['pub', '发布信息'], ['act', '行动事项']].map(([id, label]) =>
           Btn({ key: id, type: 'button', className: 'mw-toolbtn', 'aria-current': section === id ? 'location' : undefined,
@@ -4101,8 +4152,8 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
           h(Field, { key: 'people', label: '参会人员', hint: '每行一个分组，按填写顺序输出。', style: { marginTop: 12 } }, h('textarea', { className: 'mw-textarea', rows: 4, value: (data.参会人员 || []).join('\n'), 'data-position': '参会人员', onChange: e => setField('参会人员', e.target.value.split(/\n/)) })),
         ]),
         D({ key: 'res', 'data-section': 'res', tabIndex: -1 }, [
-          h(ResolutionEditor, {key:meeting.id, meetingSwitch, meetingTitle: meeting.title, meetingId:meeting.id, body:resolutionBody(data), notify,
-            focused, setFocused, sourceOpen, toggleSource: () => setFocusSource(open => !open),
+          h(ResolutionEditor, {key:meeting.id, onLookup:lookup.show, meetingSwitch, meetingTitle: meeting.title, meetingId:meeting.id, body:resolutionBody(data), notify,
+            focused, setFocused, sourceOpen, toggleSource: () => { lookup.close(); setFocusSource(!sourceOpen) },
             onChange:value=>setField('会议决议正文',value),
             onRewrite:part=>setRewrite({...part,meetingId:meeting.id})}),
         ]),
@@ -4128,6 +4179,7 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
         h(Button, { key: 'manual', onClick: initManual }, '手动编写'),
       ]) })),
     ),
+      lookup.panel({ meetingId: meeting.id, title: data?.会议名称 || meeting.title, date: meeting.date }, notify),
       ]),
     historyOpen === 'auto' ? h(SnapshotHistory, {
       meeting, section:'minutes', updateMeeting, onCheckpoint, notify,
@@ -4425,15 +4477,18 @@ function CollectMinutes({ meeting, onFlush, notify }) {
 
 
 /* ---- 67-knowledge.js ---- */
-function knowledgeResults(records, query, { from, to, mode, scope, order }) {
+function knowledgeResults(records, query, { from, to, mode, scope, order, foldWidth }) {
+  // Width folding keeps every UTF-16 offset valid in the original text.
+  const fold = text => foldWidth ? text.replace(/[！-～]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)) : text
+  query = fold(query)
   const terms = [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))]
   const pattern = terms.length && new RegExp(terms.slice().sort((a,b) => b.length - a.length)
     .map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi')
   const results = []
   for (const record of records) {
     if ((from && record.date < from) || (to && record.date > to)) continue
-    const title = scope === 'body' ? '' : record.title
-    const body = scope === 'title' ? '' : record.body
+    const title = scope === 'body' ? '' : fold(record.title)
+    const body = scope === 'title' ? '' : fold(record.body)
     const text = (title + '\n' + body).toLowerCase()
     if (terms.length && !terms[mode === 'any' ? 'some' : 'every'](term => text.includes(term))) continue
     const matches = value => pattern ? Array.from(value.matchAll(pattern), m => [m.index, m[0].length]) : []
@@ -4510,8 +4565,19 @@ function KnowledgeDivider() {
   })
 }
 
-function KnowledgeReader({ result, edit, remove, notify, back, compact, full, toggleFull }) {
+function KnowledgeReader({ result, edit, remove, notify, onLookup, back, compact, full, toggleFull }) {
   const { record, heading, content, count } = result
+  const lookup = useHistoryLookup()
+  const [chosen, setChosen] = useState('')
+  useEffect(() => {
+    function update() {
+      const sel = window.getSelection()
+      const range = sel?.rangeCount && sel.getRangeAt(0)
+      setChosen(range && scroll.current?.contains(range.commonAncestorContainer) ? sel.toString().trim() : '')
+    }
+    document.addEventListener('selectionchange', update)
+    return () => document.removeEventListener('selectionchange', update)
+  }, [])
   const [zoom, setZoom] = useViewSetting('zoom.knowledge', 100)
   const [current, setCurrent] = useState(0)
   const scroll = useRef(null)
@@ -4530,7 +4596,7 @@ function KnowledgeReader({ result, edit, remove, notify, back, compact, full, to
     try { await navigator.clipboard.writeText(record.body); notify('已复制纪要正文。') }
     catch { notify('复制失败，请选中正文后复制。', 'error') }
   }
-  return D({ className: 'mw-kb-reader' },
+  return h(Fragment, null, D({ className: 'mw-kb-reader' },
     D({ className: 'mw-kb-tools mw-row mw-row-wrap' },
       compact && !full && h(IconButton, { icon: 'back', title: '返回纪要列表', onClick: back }),
       h(Button, { size: 'sm', tone: 'ghost', onClick: toggleFull,
@@ -4541,6 +4607,9 @@ function KnowledgeReader({ result, edit, remove, notify, back, compact, full, to
         h(IconButton, { icon: 'chevronUp', title: '上一处', onClick: () => jump(-1) }),
         h(IconButton, { icon: 'chevronDown', title: '下一处', onClick: () => jump(1) })),
       Span({ className: 'mw-grow' }),
+      Btn({ type: 'button', className: 'mw-toolbtn', disabled: !chosen, title: '选中文字后查历史',
+        onMouseDown: e => e.preventDefault(), onClick: () => { onLookup(); lookup.show(chosen) } },
+        h(Icon, { name: 'search', size: 14 }), '查历史'),
       h(ViewZoom, { label: '知识库正文', value: zoom, onChange: setZoom }),
       h(IconButton, { title: '复制正文', icon: 'copy', onClick: copy }),
       h(IconButton, { title: '编辑纪要', icon: 'edit', onClick: edit }),
@@ -4549,7 +4618,8 @@ function KnowledgeReader({ result, edit, remove, notify, back, compact, full, to
       h('article', { style: { zoom: zoom / 100 } },
         h('h2', null, knowledgeText(record.title, heading, current)),
         D({ className: 'mw-muted mw-small' }, record.date + '　·　' + record.body.replace(/\s/g, '').length + ' 字'),
-        D({ className: 'mw-kb-text' }, knowledgeText(record.body, content, current, heading.length)))))
+        D({ className: 'mw-kb-text' }, knowledgeText(record.body, content, current, heading.length))))),
+    lookup.panel({ recordId: record.id }, notify))
 }
 
 const KB_DEFAULTS = { from: '', to: '', mode: 'all', scope: 'both', order: 'desc' }
@@ -4664,9 +4734,229 @@ function KnowledgeView({ notify }) {
       !compact && active && h(KnowledgeDivider),
       !active ? h(EmptyState, { title: '没有匹配的纪要', action: h(Button, { onClick: reset }, '清空搜索条件') }) :
         (full || !compact || reading) && h(KnowledgeReader, { key: JSON.stringify([active.id, query, filters.scope, filters.mode]),
-          result, notify, compact, full, toggleFull, back: () => setReading(false), edit: () => setDialog(active), remove })),
+          result, notify, compact, full, toggleFull, onLookup: () => setReading(true), back: () => setReading(false), edit: () => setDialog(active), remove })),
     dialog === 'import' ? h(KnowledgeImport, { records: lib.records, onClose: () => setDialog(null), onDone: done }) :
       dialog && h(KnowledgeEdit, { record: dialog === 'new' ? null : dialog, revision: lib.revision, onClose: () => setDialog(null), onDone: done }))
+}
+
+
+/* ---- 68-history.js ---- */
+// Selection searches stay in memory. Only the pane width is a local preference.
+function historyResults(records, query, origin, order = 'desc') {
+  if (!query.trim()) return []
+  const { recordId, meetingId, title, date } = origin
+  const others = records.filter(row => {
+    if (recordId) return row.id !== recordId
+    if (row.sourceMeetingId) return row.sourceMeetingId !== meetingId
+    // Older imports may predate sourceMeetingId. Use the library's date/title key.
+    return row.date !== date || !title || row.title.trim() !== title.trim()
+  })
+  return knowledgeResults(others, query, { scope: 'both', mode: 'all', order, foldWidth: true })
+}
+
+function historyParagraphs({ record, heading, content }) {
+  const rows = []
+  let section = '', index = 0
+  for (const line of record.body.matchAll(/[^\r\n]+/g)) {
+    if (index >= content.length) break
+    const text = line[0]
+    const isHeading = /^\s*(?:#{1,3}\s+|[一二三四五六七八九十百]+、|第[一二三四五六七八九十百\d]+[章节])/.test(text)
+    if (isHeading) section = text.trim()
+    const first = index
+    const hits = []
+    while (index < content.length && content[index][0] < line.index + text.length) {
+      const [pos, length] = content[index++]
+      hits.push([pos - line.index, length])
+    }
+    if (hits.length) rows.push({ text, section: isHeading ? '' : section, hits, first: heading.length + first })
+  }
+  return rows
+}
+
+function useHistoryLookup() {
+  const [request, setRequest] = useState(null)
+  function show(value) {
+    const text = value?.trim().replace(/\s+/g, ' ')
+    if (text) setRequest({ text })
+  }
+  const close = useCallback(() => setRequest(null), [])
+  return { show, close, open: !!request, panel: (origin, notify) =>
+    request && h(HistoryPane, { key: 'lookup', request, origin, notify, close }) }
+}
+
+function HistoryPane({ request, origin, notify, close }) {
+  const pane = useRef(null)
+  const [width, setWidth] = useViewSetting('history.width', 420)
+  const [available, setAvailable] = useState(0)
+  const [text, setText] = useState(request.text)
+  const [queries, setQueries] = useState({ list: [], at: -1 })
+  const [order, setOrder] = useState('desc')
+  const [serial, setSerial] = useState(0)
+  const max = Math.max(320, available - 440)
+  const clamp = value => Math.round(Math.max(320, Math.min(max, value)))
+  const drawer = available > 0 && available < 800
+  useLayoutEffect(() => {
+    const parent = pane.current.parentElement
+    const measure = () => setAvailable(parent.clientWidth)
+    const observer = new ResizeObserver(measure)
+    observer.observe(parent)
+    measure()
+    return () => observer.disconnect()
+  }, [])
+  useEffect(() => {
+    function escape(event) {
+      if (event.key !== 'Escape' || event.isComposing || event.target.closest?.('[role=dialog]')) return
+      event.preventDefault()
+      event.stopPropagation()
+      close()
+    }
+    document.addEventListener('keydown', escape, true)
+    return () => document.removeEventListener('keydown', escape, true)
+  }, [close])
+
+  function search(value) {
+    const q = value.trim().replace(/\s+/g, ' ')
+    if (!q) return
+    setText(q)
+    setQueries(prev => {
+      if (q === prev.list[prev.at]) return prev
+      const list = [...prev.list.slice(0, prev.at + 1), q].slice(-30)
+      return { list, at: list.length - 1 }
+    })
+    setSerial(n => n + 1)
+  }
+  useLayoutEffect(() => search(request.text), [request])
+  function move(step) {
+    const at = queries.at + step
+    setText(queries.list[at])
+    setQueries({ ...queries, at })
+    setSerial(n => n + 1)
+  }
+  const query = queries.list[queries.at]
+  return h('aside', { className: 'mw-lookup' + (drawer ? ' mw-lookup-drawer' : ''), ref: pane,
+    'aria-label': '查历史', style: { width: drawer ? 'min(100%, 420px)' : clamp(width) } },
+    !drawer && D({ className: 'mw-lookup-edge', role: 'separator', tabIndex: 0, 'aria-orientation': 'vertical',
+      'aria-label': '调整历史查询面板宽度', 'aria-valuemin': 320, 'aria-valuemax': max, 'aria-valuenow': clamp(width),
+      onPointerDown: e => { if (e.button === 0) { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId) } },
+      onPointerMove: e => {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) setWidth(clamp(pane.current.getBoundingClientRect().right - e.clientX))
+      },
+      onDoubleClick: () => setWidth(420),
+      onKeyDown: e => {
+        if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return
+        e.preventDefault()
+        setWidth(clamp(clamp(width) + (e.key === 'ArrowLeft' ? 20 : -20)))
+      } }),
+    D({ className: 'mw-lookup-head' },
+      D({ className: 'mw-row' }, h(Icon, { name: 'book', size: 17 }), h('strong', null, '查历史'),
+        Span({ className: 'mw-muted mw-xs mw-grow' }, '会议知识库'),
+        h(IconButton, { icon: 'chevronLeft', title: '上次查询', disabled: queries.at <= 0, onClick: () => move(-1) }),
+        h(IconButton, { icon: 'chevronRight', title: '下次查询', disabled: queries.at >= queries.list.length - 1, onClick: () => move(1) }),
+        h(IconButton, { icon: 'close', title: '关闭查历史', onClick: close })),
+      h('form', { className: 'mw-row', onSubmit: e => { e.preventDefault(); search(text) } },
+        Inp({ type: 'search', className: 'mw-input mw-grow', 'aria-label': '历史纪要关键词', placeholder: '多个关键词用空格隔开',
+          value: text, onChange: e => setText(e.target.value) }),
+        h(Button, { type: 'submit', tone: 'primary', disabled: !text.trim() }, '查询'))),
+    query && h(HistoryMatches, { key: serial, query, origin, order, setOrder, notify }))
+}
+
+function HistoryMatches({ query, origin, order, setOrder, notify }) {
+  const [records, setRecords] = useState(null)
+  const [error, setError] = useState('')
+  const [limit, setLimit] = useState(20)
+  const [reading, setReading] = useState(null)
+  const list = useRef(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    mwApi('knowledge.list', {}, controller.signal)
+      .then(data => { if (!controller.signal.aborted) setRecords(data.records) })
+      .catch(e => { if (!controller.signal.aborted) setError(errorMessage(e)) })
+    return () => controller.abort()
+  }, [])
+  const results = useMemo(() => historyResults(records || [], query, origin, order),
+    [records, query, origin.meetingId, origin.title, origin.date, origin.recordId, order])
+  async function copy(text) {
+    try { await navigator.clipboard.writeText(text); notify('已复制原文。') }
+    catch { notify('复制失败，请选中原文后复制。', 'error') }
+  }
+  if (error) return h(Notice, { tone: 'error' }, error)
+  if (!records) return h(Spinner)
+  if (!results.length) return h(EmptyState, { title: '未找到其他匹配纪要' },
+    '请缩短关键词。多个词须全部出现在同一篇的会议名称或正文中。')
+  const index = reading ? results.findIndex(r => r.record.id === reading.id) : -1
+  function read(i, hit = 0) { setReading({ id: results[i].record.id, hit }) }
+  return h(Fragment, null,
+    D({ className: 'mw-lookup-results', hidden: index >= 0 },
+      D({ className: 'mw-lookup-strip mw-row' },
+        Span({ className: 'mw-grow mw-small mw-muted', role: 'status' },
+          results.length + ' 份纪要 · ' + results.reduce((n, r) => n + r.count, 0) + ' 处匹配'),
+        Sel({ className: 'mw-select', 'aria-label': '历史结果排序', value: order,
+          onChange: e => { setOrder(e.target.value); list.current.scrollTop = 0 } },
+          Opt({ value: 'desc' }, '最近优先'), Opt({ value: 'asc' }, '最早优先'), Opt({ value: 'score' }, '匹配次数优先'))),
+      D({ className: 'mw-scroll', ref: list },
+        ...results.slice(0, limit).map((row, i) => h(HistoryGroup, { key: row.record.id, row, open: hit => read(i, hit) })),
+        results.length > limit && h(Button, { tone: 'ghost', onClick: () => setLimit(n => n + 20) }, '加载更多纪要'))),
+    index >= 0 && h(HistoryArticle, { key: reading.id, row: results[index], first: reading.hit, copy,
+      back: () => setReading(null), previous: index > 0 ? () => read(index - 1) : null,
+      next: index + 1 < results.length ? () => read(index + 1) : null }))
+}
+
+function HistoryGroup({ row, open }) {
+  const [expanded, setExpanded] = useState(false)
+  const paragraphs = useMemo(() => historyParagraphs(row), [row])
+  return h('section', { className: 'mw-lookup-group' },
+    D({ className: 'mw-row mw-xs mw-muted' }, Span({ className: 'mw-grow' }, row.record.date), row.count + ' 处匹配'),
+    Btn({ type: 'button', className: 'mw-lookup-title', onClick: () => open(0) }, knowledgeText(row.record.title, row.heading)),
+    !paragraphs.length && D({ className: 'mw-small mw-muted' }, '匹配会议名称'),
+    ...paragraphs.slice(0, expanded ? undefined : 2).map(p =>
+      h(HistoryExcerpt, { key: p.first, paragraph: p, open })),
+    D({ className: 'mw-row' }, paragraphs.length > 2 && h(Button, { tone: 'ghost', size: 'sm', onClick: () => setExpanded(!expanded) },
+      expanded ? '收起段落' : '展开其余 ' + (paragraphs.length - 2) + ' 段'),
+      Span({ className: 'mw-grow' }),
+      h(Button, { tone: 'ghost', size: 'sm', onClick: () => open(0) }, '查看全文', h(Icon, { name: 'chevronRight' }))))
+}
+
+function HistoryExcerpt({ paragraph, open }) {
+  const { text, hits, first, section } = paragraph
+  const [more, setMore] = useState(false)
+  const short = text.length > 300 && !more
+  const start = short ? Math.max(0, hits[0][0] - 90) : 0
+  const end = short ? Math.min(text.length, start + Math.max(260, hits[0][1] + 120)) : text.length
+  const visible = hits.filter(([i]) => i < end).map(([i, n]) => [i - start, Math.min(n, end - i)])
+  return D({ className: 'mw-lookup-excerpt' },
+    section && D({ className: 'mw-xs mw-muted' }, section),
+    D({ className: 'mw-lookup-body' }, start > 0 && '…', knowledgeText(text.slice(start, end), visible), end < text.length && '…'),
+    D({ className: 'mw-row' },
+      short && h(Button, { size: 'sm', tone: 'ghost', onClick: () => setMore(true) }, '展开完整段落'),
+      Span({ className: 'mw-grow' }),
+      h(Button, { size: 'sm', tone: 'ghost', onClick: () => open(first) }, '定位原文')))
+}
+
+function HistoryArticle({ row, first, back, previous, next, copy }) {
+  const [hit, setHit] = useState(first)
+  const paper = useRef(null)
+  function center() {
+    const el = paper.current
+    const mark = el.querySelector('.mw-kb-hit')
+    if (mark) el.scrollTop += mark.getBoundingClientRect().top - el.getBoundingClientRect().top - el.clientHeight / 3
+  }
+  useLayoutEffect(center, [hit])
+  const step = n => row.count === 1 ? center() : setHit((hit + n + row.count) % row.count)
+  return h(Fragment, null,
+    D({ className: 'mw-row mw-lookup-strip' },
+      h(Button, { tone: 'ghost', size: 'sm', onClick: back }, h(Icon, { name: 'back' }), '返回结果'),
+      Span({ className: 'mw-grow' }), Span({ className: 'mw-small' }, (hit + 1) + ' / ' + row.count),
+      h(IconButton, { icon: 'chevronUp', title: '上一处匹配', onClick: () => step(-1) }),
+      h(IconButton, { icon: 'chevronDown', title: '下一处匹配', onClick: () => step(1) })),
+    h('article', { className: 'mw-scroll', ref: paper },
+      Span({ className: 'mw-muted mw-small' }, row.record.date),
+      h('h3', null, knowledgeText(row.record.title, row.heading, hit)),
+      D({ className: 'mw-lookup-body' }, knowledgeText(row.record.body, row.content, hit, row.heading.length))),
+    D({ className: 'mw-row mw-lookup-strip' },
+      h(Button, { size: 'sm', tone: 'ghost', disabled: !previous, onClick: previous }, '上一场'),
+      h(Button, { size: 'sm', tone: 'ghost', disabled: !next, onClick: next }, '下一场'),
+      Span({ className: 'mw-grow' }),
+      h(Button, { size: 'sm', tone: 'ghost', onClick: () => copy(row.record.body) }, '复制全文')))
 }
 
 

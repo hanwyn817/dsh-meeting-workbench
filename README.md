@@ -4,7 +4,7 @@
 
 ## 在 DeepSeek Harness 中安装
 
-插件 3.0.2 的兼容范围为 `^0.3.0-rc.4`。可以从 DeepSeek Harness 的官方发布页获取客户端。使用 Web 界面的用户可按官方仓库说明启动 DSH。安装插件时，运行 DSH 的设备需要能访问 GitHub。 [DeepSeek Harness Releases](https://github.com/deepseek-ai/deepseek-harness/releases) · [Web 启动说明](https://github.com/deepseek-ai/deepseek-harness#run)
+插件 3.1.0 的兼容范围为 `^0.3.0-rc.4`。可以从 DeepSeek Harness 的官方发布页获取客户端。使用 Web 界面的用户可按官方仓库说明启动 DSH。安装插件时，运行 DSH 的设备需要能访问 GitHub。 [DeepSeek Harness Releases](https://github.com/deepseek-ai/deepseek-harness/releases) · [Web 启动说明](https://github.com/deepseek-ai/deepseek-harness#run)
 
 1. 打开 DSH 左侧的「插件」，在「实验性插件」中启用「自定义插件索引」。
 2. 进入「发现 → 添加索引源」，在「源地址」中粘贴下方 Git 仓库地址。「索引文件路径」和「Git 引用」留空，使用默认分支根目录中的 `index.json`，然后点「添加」。
@@ -37,9 +37,13 @@
 
 在「设置 → AI 写作偏好 → 纪要整理模型」选择「自定义 · OpenAI / 兼容接口」，填写 HTTPS Base URL、支持 Chat Completions 的模型 ID 和 API Key。使用 OpenAI 时，Base URL 为 `https://api.openai.com/v1`。插件会在 Base URL 后追加 `/chat/completions`。保存修改后，可点击「测试已保存模型」。
 
+## v3.1.0 · 选中文字查历史
+
+在会议记录、会议纪要正文或知识库阅读区选中文字，点击「查历史」。右侧面板只查会议知识库，排除当前会议，日期不限。用空格分隔关键词，按回车重新查询。例如搜索“项目A 注册”，会议名称中有“项目A”、正文中有“注册”即可命中。点击「定位原文」查看上下文，按 Esc 关闭面板。
+
 ## v3.0.2 · 坚果云双向同步
 
-同步默认关闭。使用本地安装包时，在 DSH「插件 → 添加插件 → 安装第三方插件」中选择 v3.0.2 的 .tgz 文件，重载后打开「设置 → 远程同步」。
+同步默认关闭。使用本地安装包时，在 DSH「插件 → 添加插件 → 安装第三方插件」中选择 v3.1.0 的 .tgz 文件，重载后打开「设置 → 远程同步」。
 
 1. 两台设备分别保存编辑、处理未同步草稿，备份完整数据目录。先在第一台设备上配置，完成后再连接第二台。
 2. 在[坚果云第三方应用管理](https://help.jianguoyun.com/?p=2064)生成应用专用密码。建议两台电脑分别授权，使用同一坚果云邮箱。在本机 DSH 或 HTTPS 页面填写邮箱和应用密码，点击「测试连接」。

@@ -90,7 +90,7 @@ function buildRecordPreview(editor, preview, marks) {
   return missing
 }
 
-function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate, notify, tools, footer, zoom }) {
+function RichEditor({ onLookup, meeting, updateMeeting, editorRef, annotations, onAnnotate, notify, tools, footer, zoom }) {
   const [previewId, setPreviewId] = useState(null)
   const previewing = previewId !== null && previewId === meeting.id
   const previewRef = useRef(null)
@@ -213,7 +213,7 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
       if (rect.bottom < bounds.top || rect.top > bounds.bottom) { setSelection(null); return }
       setSelection({
         quote, start, end: start + quote.length,
-        left: Math.max(bounds.left + 4, Math.min(bounds.right - 290, rect.left)),
+        left: Math.max(bounds.left + 4, Math.min(bounds.right - 368, rect.left)),
         top: Math.max(8, rect.top - 44),
       })
     }
@@ -389,6 +389,11 @@ function RichEditor({ meeting, updateMeeting, editorRef, annotations, onAnnotate
         key: type, type: 'button', className: 'mw-annbtn', title: `${meta.label}（Alt/Option+${meta.key}）`,
         onMouseDown: e => e.preventDefault(), onClick: () => chooseAnnotation(type),
       }, [h('span', { key: 'd', className: `mw-dot ${meta.tone}` }), meta.short])),
+      Btn({ key: 'lookup', type: 'button', className: 'mw-annbtn mw-lookup-trigger',
+        onMouseDown: e => e.preventDefault(), onClick: () => {
+          onLookup(window.getSelection()?.toString().trim() || selection.quote)
+          setSelection(null)
+        } }, h(Icon, { name: 'search', size: 13 }), '查历史'),
     ]) : null,
   )
 }
@@ -401,7 +406,8 @@ function RecordWorkspace({ meetingSwitch, onCheckpoint, meeting, workspace, show
   const [sideTab, setSideTab] = useViewSetting('record.tab', 'actions')
   const [sideChoice, setSideChoice] = useViewSetting('record.side', null)
   const [drawerOpen, setDrawerOpen] = useState(false)
-  const sideOpen = narrow ? drawerOpen : (sideChoice ?? width >= 980)
+  const lookup = useHistoryLookup()
+  const sideOpen = !lookup.open && (narrow ? drawerOpen : (sideChoice ?? width >= 980))
   const setSideOpen = narrow ? setDrawerOpen : setSideChoice
   const [rightWidth, setRightWidth] = useViewSetting('record.width', () => {
     try { return Number(localStorage.getItem('mw.rightWidth')) || 360 } catch { return 360 }
@@ -513,14 +519,14 @@ function RecordWorkspace({ meetingSwitch, onCheckpoint, meeting, workspace, show
     h(IconButton, { icon: 'clock', title: '历史版本', onClick: () => setHistoryOpen(true) }),
     !focusMode && h(IconButton, { icon: 'expand', title: '专注记录', onClick: () => setFocusMode(true) }),
     !focusMode && Btn({ type: 'button', className: 'mw-toolbtn', 'aria-pressed': sideOpen,
-      onClick: () => setSideOpen(!sideOpen), title: '事项面板' }, h(Icon, { name: 'panel' }), '事项'))
+      onClick: () => { lookup.close(); setSideOpen(!sideOpen) }, title: '事项面板' }, h(Icon, { name: 'panel' }), '事项'))
   const footer = D({ className: 'mw-editor-footer' },
     Span(null, charCount + ' 字'), Span({ className: 'mw-shortcuts' }, 'Alt / ⌥ + 1 行动 · 2 跟进 · 3 重点 · 4 不相关'),
     Span({ className: 'mw-grow' }),
     h(ViewZoom, { label: '会议记录', value: zoom, onChange: setZoom }),
     h(Button, { size: 'sm', tone: 'ghost', onClick: () => onSwitchTab('minutes') }, '整理纪要', h(Icon, { name: 'chevronRight' })))
   const center = D({ key: 'center', className: 'mw-center' },
-    h(RichEditor, { meeting, updateMeeting, editorRef, annotations: meeting.annotations, onAnnotate: annotate, notify, tools, footer, zoom }))
+    h(RichEditor, { onLookup: lookup.show, meeting, updateMeeting, editorRef, annotations: meeting.annotations, onAnnotate: annotate, notify, tools, footer, zoom }))
   const panelWidth = narrow ? Math.min(width, 380) : Math.max(260, Math.min(rightWidth, width - 500))
   const side = sideOpen && !focusMode ? [
     narrow ? Btn({ key: 'mask', className: 'mw-drawer-mask', 'aria-label': '关闭事项面板', onClick: () => setSideOpen(false) }) :
@@ -583,7 +589,7 @@ function RecordWorkspace({ meetingSwitch, onCheckpoint, meeting, workspace, show
           h(Button, { key: 'retry', size: 'sm', tone: 'primary', onClick: onSaveNow }, '重试保存'),
         ]),
       ]) : null,
-    D({ key: 'body', className: 'mw-record-body', style: { gridTemplateColumns: gridCols } }, [center, ...side]),
+    D({ key: 'body', className: 'mw-record-body', style: { gridTemplateColumns: gridCols } }, [center, ...side, lookup.panel({ meetingId: meeting.id, title: meeting.minutes.data?.会议名称 || meeting.title, date: meeting.date }, notify)]),
     historyModal,
   ])
 }

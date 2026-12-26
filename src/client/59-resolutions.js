@@ -87,7 +87,7 @@ function selectedResolution(root, range) {
   return {before,text,after}
 }
 
-function ResolutionEditor({meetingSwitch, meetingTitle, meetingId, body, onChange, onRewrite, notify, focused, setFocused, sourceOpen, toggleSource}) {
+function ResolutionEditor({onLookup, meetingSwitch, meetingTitle, meetingId, body, onChange, onRewrite, notify, focused, setFocused, sourceOpen, toggleSource}) {
   const editor = useRef(null)
   const paperRef = useRef(null)
   const [zoom, setZoom] = useViewSetting('zoom.resolution', 100)
@@ -251,6 +251,8 @@ function ResolutionEditor({meetingSwitch, meetingTitle, meetingId, body, onChang
           'aria-label': focused ? '退出专注编辑' : '专注编辑', title: focused ? '退出专注编辑（Esc）' : '专注编辑',
           onMouseDown: event => event.preventDefault(), onClick: toggleFocus,
         }, h(Icon, {name: focused ? 'shrink' : 'expand' })),
+        active.selected > 0 && tool('查历史', h(Fragment, null, h(Icon, { name: 'search', size: 14 }), '查历史'),
+          () => { if (selection()) onLookup(window.getSelection().toString()) }),
         active.selected > 0 && polish(true),
         h(ToolMenu, { label:'AI 润色', trigger:h(Fragment,null,h(Icon,{name:'sparkles',size:16}),'AI 润色',h(Icon,{name:'chevronDown',size:12})) },
           polish(true), polish(false)))),

@@ -1,4 +1,4 @@
-const MW_STYLE = MW_CREATE_STYLE + `
+const MW_KNOWLEDGE_STYLE = MW_CREATE_STYLE + `
 .mw-kb {
   --kb-line: var(--dsw-alias-border-l1, #dedede);
   --kb-surface: var(--dsw-alias-bg-layer-1, Canvas);

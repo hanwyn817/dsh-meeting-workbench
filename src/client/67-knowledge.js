@@ -1,12 +1,15 @@
-function knowledgeResults(records, query, { from, to, mode, scope, order }) {
+function knowledgeResults(records, query, { from, to, mode, scope, order, foldWidth }) {
+  // Width folding keeps every UTF-16 offset valid in the original text.
+  const fold = text => foldWidth ? text.replace(/[！-～]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)) : text
+  query = fold(query)
   const terms = [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))]
   const pattern = terms.length && new RegExp(terms.slice().sort((a,b) => b.length - a.length)
     .map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi')
   const results = []
   for (const record of records) {
     if ((from && record.date < from) || (to && record.date > to)) continue
-    const title = scope === 'body' ? '' : record.title
-    const body = scope === 'title' ? '' : record.body
+    const title = scope === 'body' ? '' : fold(record.title)
+    const body = scope === 'title' ? '' : fold(record.body)
     const text = (title + '\n' + body).toLowerCase()
     if (terms.length && !terms[mode === 'any' ? 'some' : 'every'](term => text.includes(term))) continue
     const matches = value => pattern ? Array.from(value.matchAll(pattern), m => [m.index, m[0].length]) : []
@@ -83,8 +86,19 @@ function KnowledgeDivider() {
   })
 }
 
-function KnowledgeReader({ result, edit, remove, notify, back, compact, full, toggleFull }) {
+function KnowledgeReader({ result, edit, remove, notify, onLookup, back, compact, full, toggleFull }) {
   const { record, heading, content, count } = result
+  const lookup = useHistoryLookup()
+  const [chosen, setChosen] = useState('')
+  useEffect(() => {
+    function update() {
+      const sel = window.getSelection()
+      const range = sel?.rangeCount && sel.getRangeAt(0)
+      setChosen(range && scroll.current?.contains(range.commonAncestorContainer) ? sel.toString().trim() : '')
+    }
+    document.addEventListener('selectionchange', update)
+    return () => document.removeEventListener('selectionchange', update)
+  }, [])
   const [zoom, setZoom] = useViewSetting('zoom.knowledge', 100)
   const [current, setCurrent] = useState(0)
   const scroll = useRef(null)
@@ -103,7 +117,7 @@ function KnowledgeReader({ result, edit, remove, notify, back, compact, full, to
     try { await navigator.clipboard.writeText(record.body); notify('已复制纪要正文。') }
     catch { notify('复制失败，请选中正文后复制。', 'error') }
   }
-  return D({ className: 'mw-kb-reader' },
+  return h(Fragment, null, D({ className: 'mw-kb-reader' },
     D({ className: 'mw-kb-tools mw-row mw-row-wrap' },
       compact && !full && h(IconButton, { icon: 'back', title: '返回纪要列表', onClick: back }),
       h(Button, { size: 'sm', tone: 'ghost', onClick: toggleFull,
@@ -114,6 +128,9 @@ function KnowledgeReader({ result, edit, remove, notify, back, compact, full, to
         h(IconButton, { icon: 'chevronUp', title: '上一处', onClick: () => jump(-1) }),
         h(IconButton, { icon: 'chevronDown', title: '下一处', onClick: () => jump(1) })),
       Span({ className: 'mw-grow' }),
+      Btn({ type: 'button', className: 'mw-toolbtn', disabled: !chosen, title: '选中文字后查历史',
+        onMouseDown: e => e.preventDefault(), onClick: () => { onLookup(); lookup.show(chosen) } },
+        h(Icon, { name: 'search', size: 14 }), '查历史'),
       h(ViewZoom, { label: '知识库正文', value: zoom, onChange: setZoom }),
       h(IconButton, { title: '复制正文', icon: 'copy', onClick: copy }),
       h(IconButton, { title: '编辑纪要', icon: 'edit', onClick: edit }),
@@ -122,7 +139,8 @@ function KnowledgeReader({ result, edit, remove, notify, back, compact, full, to
       h('article', { style: { zoom: zoom / 100 } },
         h('h2', null, knowledgeText(record.title, heading, current)),
         D({ className: 'mw-muted mw-small' }, record.date + '　·　' + record.body.replace(/\s/g, '').length + ' 字'),
-        D({ className: 'mw-kb-text' }, knowledgeText(record.body, content, current, heading.length)))))
+        D({ className: 'mw-kb-text' }, knowledgeText(record.body, content, current, heading.length))))),
+    lookup.panel({ recordId: record.id }, notify))
 }
 
 const KB_DEFAULTS = { from: '', to: '', mode: 'all', scope: 'both', order: 'desc' }
@@ -237,7 +255,7 @@ function KnowledgeView({ notify }) {
       !compact && active && h(KnowledgeDivider),
       !active ? h(EmptyState, { title: '没有匹配的纪要', action: h(Button, { onClick: reset }, '清空搜索条件') }) :
         (full || !compact || reading) && h(KnowledgeReader, { key: JSON.stringify([active.id, query, filters.scope, filters.mode]),
-          result, notify, compact, full, toggleFull, back: () => setReading(false), edit: () => setDialog(active), remove })),
+          result, notify, compact, full, toggleFull, onLookup: () => setReading(true), back: () => setReading(false), edit: () => setDialog(active), remove })),
     dialog === 'import' ? h(KnowledgeImport, { records: lib.records, onClose: () => setDialog(null), onDone: done }) :
       dialog && h(KnowledgeEdit, { record: dialog === 'new' ? null : dialog, revision: lib.revision, onClose: () => setDialog(null), onDone: done }))
 }
