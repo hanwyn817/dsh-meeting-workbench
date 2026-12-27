@@ -19,6 +19,18 @@
       },
       "versions": [
         {
+          "version": "3.1.1",
+          "publishTimestamp": 1798360797,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/hanwyn817/dsh-meeting-workbench",
+            "commit": "82b9b94c3098c3bb8c35d53bbae9e9ec36927d2c"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4 || ^0.4.0-rc.1"
+          }
+        },
+        {
           "version": "3.1.0",
           "publishTimestamp": 1798263892,
           "source": {
