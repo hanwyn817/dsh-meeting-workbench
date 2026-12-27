@@ -1,6 +1,6 @@
 {
   "name": "dsh-meeting-workbench",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "private": true,
   "description": "会议记录、会议知识库、个人跟进、日历导入、Word 纪要生成与坚果云端到端加密同步。",
   "type": "module",
@@ -24,7 +24,7 @@
     "assets/generic-template.dotx"
   ],
   "engines": {
-    "dsh": "^0.3.0-rc.4"
+    "dsh": "^0.3.0-rc.4 || ^0.4.0-rc.1"
   },
   "scripts": {
     "build:client": "node scripts/build-client.mjs",
