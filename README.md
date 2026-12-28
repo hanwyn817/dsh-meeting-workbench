@@ -99,6 +99,11 @@ npm pack
 
 将生成的 `.tgz` 安装到兼容的 DSH 中，启用后从侧边栏打开工作台。
 
-1. 更新 `package.json` 的版本号，构建并测试后提交代码，给该提交打上 `vX.Y.Z` 标签。
-2. 在该提交运行 `npm run index:release`，核对 `index.json` 的版本和完整提交 ID，再单独提交索引。
-3. 用 `git push --atomic origin main refs/tags/vX.Y.Z` 发布分支和标签。从标签对应的干净工作目录执行 `npm pack`，将安装包附到同名 GitHub Release，再验证线上索引和安装包。
+### 自动发布
+
+1. 更新 `package.json` 和 `package-lock.json` 的版本号，同步更新 README、版本说明及构建产物。提交前运行构建和测试。
+2. 将发布提交推送至 `main`，提交标题严格使用 `Release Meeting Workbench X.Y.Z`，其中版本号必须与包版本一致。也可将相同版本的 `vX.Y.Z` 标签推送到当前 main 的发布提交。两种触发方式任选其一。
+3. GitHub Actions 会构建、测试、检查正式安装包，并创建版本标签、更新 DSH 索引。发布任务以草稿上传安装包，下载并校验 SHA-256 后发布为 Latest。普通 main 提交及手动 Run workflow 只验证和打包。
+4. 在 Actions 中检查执行结果。中断后可重跑原任务。若已有同名标签指向不同提交，或已有附件校验失败，任务会停止，请核对后再处理。不要移动已发布标签。
+
+工作流使用 GitHub 自动签发的临时令牌。仅发布任务需要仓库内容写权限。仓库规则需允许该任务推送索引提交及标签。

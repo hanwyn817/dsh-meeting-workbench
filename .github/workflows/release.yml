@@ -1,0 +1,118 @@
+name: Meeting Workbench release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meeting-workbench-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+      tag: ${{ steps.plan.outputs.tag }}
+      digest: ${{ steps.pack.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - id: plan
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              [[ "$GITHUB_REF_NAME" == "$tag" ]]
+              echo 'publish=true' >> "$GITHUB_OUTPUT"
+            elif [[ "$(git log -1 --format=%s)" == "Release Meeting Workbench $version" ]]; then
+              echo 'publish=true' >> "$GITHUB_OUTPUT"
+            fi
+          fi
+      - run: npm ci
+      - run: npm run build:client
+      - run: git diff --exit-code -- client.js src/vendor
+      - run: npm test
+      - id: pack
+        run: |
+          asset=$(npm pack --silent --ignore-scripts)
+          [[ "$asset" == "dsh-meeting-workbench-$(node -p 'require("./package.json").version').tgz" ]]
+          mkdir "$RUNNER_TEMP/check"
+          tar -xzf "$asset" -C "$RUNNER_TEMP/check"
+          cd "$RUNNER_TEMP/check/package"
+          test ! -e src/host/demo.js
+          node --check client.js
+          node -e "require('node:assert/strict').equal(require('./package.json').name, 'dsh-meeting-workbench')"
+          node --input-type=module -e "import {apply} from './index.js'; if(typeof apply !== 'function') process.exit(1)"
+          cd "$GITHUB_WORKSPACE"
+          echo "digest=$(sha256sum "$asset" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-package
+          path: dsh-meeting-workbench-*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: verify
+    if: needs.verify.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-package
+      - name: Publish verified package and DSH index
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          DIGEST: ${{ needs.verify.outputs.digest }}
+        run: |
+          set -euo pipefail
+          asset="dsh-meeting-workbench-${TAG#v}.tgz"
+          echo "$DIGEST  $asset" | sha256sum -c -
+          commit=$(git rev-parse HEAD)
+          git fetch origin main --tags
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            [[ "$(git rev-parse "$TAG^{commit}")" == "$commit" ]]
+          else
+            git tag "$TAG" "$commit"
+          fi
+          if [[ "$(git rev-parse origin/main)" == "$commit" ]]; then
+            npm run index:release
+            git add index.json
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Publish DSH Git index for Meeting Workbench ${TAG#v}" -- index.json
+            git push --atomic origin HEAD:refs/heads/main "refs/tags/$TAG"
+          fi
+          git show origin/main:index.json > "$RUNNER_TEMP/index.json"
+          node -e 'const v=require(process.argv[1]).plugins[0].versions[0]; if("v"+v.version!==process.env.TAG || v.source.commit!==process.argv[2]) throw Error("Release target is stale or index differs")' "$RUNNER_TEMP/index.json" "$commit"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" "$asset" --verify-tag --draft --title "会议工作台 $TAG" --generate-notes
+          fi
+          mkdir "$RUNNER_TEMP/download"
+          gh release download "$TAG" --pattern "$asset" --dir "$RUNNER_TEMP/download"
+          echo "$DIGEST  $RUNNER_TEMP/download/$asset" | sha256sum -c -
+          if [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]; then
+            gh release edit "$TAG" --draft=false --latest
+          fi
+          gh release view "$TAG" --json url,isDraft --jq 'select(.isDraft == false) | .url' | grep '^https://github.com/'
