@@ -13,7 +13,7 @@ import {
 } from './defaults.js'
 import {
   sanitizeRecordHtml, htmlToPlainText, dateInTimeZone, formatChineseDateTime,
-  flattenMinutesText, uniqueStrings, normalizeComparable,
+  uniqueStrings, normalizeComparable,
 } from './text.js'
 import { inspectTemplate, fillTemplate, sampleFillData } from './word.js'
 
@@ -336,13 +336,6 @@ function participantLines(meeting) {
   return legacyParticipantText(meeting?.participants || []).split('\n').filter(Boolean)
 }
 
-function meetingSearchText(meeting) {
-  return [
-    meeting.title, meeting.location, meeting.theme, meeting.participantText,
-    meeting.record.plainText, flattenMinutesText(meeting.minutes.data),
-  ].filter(Boolean).join('\n')
-}
-
 export function meetingSummary(meeting) {
   const followPending = meeting.followUps.filter(f => !f.completed).length
   return {
@@ -368,7 +361,7 @@ export function meetingSummary(meeting) {
     followCompleted: meeting.followUps.length - followPending,
     hasMinutes: !!meeting.minutes.data,
     minutesUpdatedAt: meeting.minutes.updatedAt,
-    searchText: meetingSearchText(meeting),
+    recordText: meeting.record.plainText || '',
   }
 }
 

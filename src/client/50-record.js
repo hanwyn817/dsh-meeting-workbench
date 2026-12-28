@@ -90,13 +90,14 @@ function buildRecordPreview(editor, preview, marks) {
   return missing
 }
 
-function RichEditor({ onLookup, meeting, updateMeeting, editorRef, annotations, onAnnotate, notify, tools, footer, zoom }) {
+function RichEditor({ recordJump, onLookup, meeting, updateMeeting, editorRef, annotations, onAnnotate, notify, tools, footer, zoom }) {
   const [previewId, setPreviewId] = useState(null)
   const previewing = previewId !== null && previewId === meeting.id
   const previewRef = useRef(null)
   const [missing, setMissing] = useState(0)
   const hiddenMarks = JSON.stringify((annotations || []).filter(a => a.type === 'irrelevant')
     .map(({ start, quote, orphaned }) => ({ start, quote, orphaned })))
+  const [jump, setJump] = useState(recordJump)
   const [findOpen, setFindOpen] = useState(false)
   const [findText, setFindText] = useState('')
   const [replaceText, setReplaceText] = useState('')
@@ -355,6 +356,7 @@ function RichEditor({ onLookup, meeting, updateMeeting, editorRef, annotations, 
             setPreviewId(previewing ? null : meeting.id)
           } }),
         h(IconButton, { icon: 'search', title: '查找与替换', disabled: previewing, onClick: () => findOpen ? closeSearch() : setFindOpen(true) }), tools)),
+    jump && !findOpen && !previewing && h(RecordMatches, { jump, meeting, editorRef, zoom, onClose: () => setJump(null) }),
     findOpen && D({ className: 'mw-find' },
       Inp({ ref: searchRef, type: 'search', autoFocus: true, className: 'mw-input', value: findText, placeholder: '查找', 'aria-label': '查找内容',
         onChange: e => setFindText(e.target.value), onKeyDown: e => {
@@ -398,7 +400,7 @@ function RichEditor({ onLookup, meeting, updateMeeting, editorRef, annotations, 
   )
 }
 
-function RecordWorkspace({ meetingSwitch, onCheckpoint, meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab, notify, onFlush }) {
+function RecordWorkspace({ recordJump, meetingSwitch, onCheckpoint, meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab, notify, onFlush }) {
   const editorRef = useRef(null)
   const shell = useRef(null)
   const width = usePanelWidth(shell)
@@ -526,7 +528,7 @@ function RecordWorkspace({ meetingSwitch, onCheckpoint, meeting, workspace, show
     h(ViewZoom, { label: '会议记录', value: zoom, onChange: setZoom }),
     h(Button, { size: 'sm', tone: 'ghost', onClick: () => onSwitchTab('minutes') }, '整理纪要', h(Icon, { name: 'chevronRight' })))
   const center = D({ key: 'center', className: 'mw-center' },
-    h(RichEditor, { onLookup: lookup.show, meeting, updateMeeting, editorRef, annotations: meeting.annotations, onAnnotate: annotate, notify, tools, footer, zoom }))
+    h(RichEditor, { recordJump, onLookup: lookup.show, meeting, updateMeeting, editorRef, annotations: meeting.annotations, onAnnotate: annotate, notify, tools, footer, zoom }))
   const panelWidth = narrow ? Math.min(width, 380) : Math.max(260, Math.min(rightWidth, width - 500))
   const side = sideOpen && !focusMode ? [
     narrow ? Btn({ key: 'mask', className: 'mw-drawer-mask', 'aria-label': '关闭事项面板', onClick: () => setSideOpen(false) }) :

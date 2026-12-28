@@ -279,6 +279,9 @@ const MW_BASE_STYLE = `
 .mw-filters .mw-select { width: 150px; }
 .mw-filters input[type=date] { width: 128px; min-width: 0; }
 .mw-meeting-list { overflow: auto; }
+.mw-result-line { display:block; width:100%; margin:8px 0; padding:8px 12px; border:0; border-radius:6px; color:inherit; font:inherit; line-height:1.7; text-align:left; overflow-wrap:anywhere; background:var(--dsw-alias-bg-layer-2); }
+button.mw-result-line:hover { background:var(--mw-tint); cursor:pointer; }
+.mw-result-line mark { color:#402900; background:#ffe199; border-radius:3px; }
 .mw-meeting-list td { padding: 12px; vertical-align: middle; }
 .mw-meeting-list th { padding: 10px 12px; font-size: 12px; background: var(--dsw-alias-bg-layer-2); }
 .mw-meeting-list tbody tr:hover { background: var(--mw-tint); }

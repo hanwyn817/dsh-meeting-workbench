@@ -8,7 +8,7 @@ import { parseIcs } from '../src/host/ics.js'
 import { prepareMeetingSource } from '../src/host/ai.js'
 import { commitOccurrences, previewOccurrences } from '../src/host/calendar.js'
 import { expiredSnapshots } from '../src/host/snapshots.js'
-import { MeetingStore, normalizeMeeting } from '../src/host/store.js'
+import { MeetingStore, normalizeMeeting, meetingSummary } from '../src/host/store.js'
 import { DEFAULT_SAMPLE_JSON, DEFAULT_AI_PROMPT } from '../src/host/defaults.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -1146,7 +1146,82 @@ await check('meeting management orders by date and then time with missing values
   const list = vm.runInNewContext(base + '\n' + page + '\nfilterMeetingList', { require: () => ({}) })
   const date = '2026-12-22'
   const meetings = [{}, { date }, { date, startTime: '14:00' }, { date: '2026-12-21', startTime: '17:00' }, { date, startTime: '09:00' }]
-  assert.deepEqual(list(meetings, '', 'active', '', ''), [meetings[3], meetings[4], meetings[2], meetings[1], meetings[0]])
+  const mixed = [{id:'a', status:'completed'}, {id:'b', status:'archived'}, {id:'c', status:'archived', deletedAt:'2026-12-24'}]
+  assert.deepEqual(list(mixed, 'all'), mixed.slice(0,2))
+  assert.deepEqual(list(mixed, 'active'), [mixed[0]])
+  assert.deepEqual(list(mixed, 'archived'), [mixed[1]])
+  assert.deepEqual(list(mixed, 'trash'), [mixed[2]])
+  assert.deepEqual(list(meetings, 'active', '', ''), [meetings[3], meetings[4], meetings[2], meetings[1], meetings[0]])
+})
+
+await check('all terms must appear within one meeting title and record, excluding minutes and metadata', async () => {
+  const code = await fs.readFile(path.join(root, 'src/client/41-record-search.js'), 'utf8')
+  const {meetingTerms, searchMeetingRows} = vm.runInNewContext(code + '\n;({meetingTerms,searchMeetingRows})')
+  const meeting = normalizeMeeting({title:'标题专有', date:'2026-12-17',
+    record:{plainText:'API [a+]\n第二段 api 保供'},
+    annotations:[{type:'highlight', start:8, quote:'第二段 api'}, {type:'highlight', orphaned:true, quote:'保供'}]})
+  meeting.minutes.data = {会议主题:'纪要专有'}
+  const row = meetingSummary(meeting)
+  const rows = [row, {title:'另一场', date:'2026-12-25', recordText:'仅保供', location:'地点专有'},
+    {title:'空白会议', recordText:''}]
+  const search = query => searchMeetingRows(rows, meetingTerms(query))
+  assert.equal(search('纪要专有 标题专有').length, 0)
+  assert.equal(search('地点专有').length, 0)
+  assert.equal(search('另一场 API').length, 0)
+  assert.equal(search('标题专有　 API 保供')[0].hits.length, 3)
+  assert.equal(search('标题专有')[0].hits.length, 0)
+  assert.equal(search('空白 会议')[0].titleHits.length, 2)
+  assert.equal(search('API api [a+]')[0].hits.length, 3)
+  assert.equal(search('保供')[0].date, '2026-12-25')
+  assert.equal(search('API 保供').length, 1)
+  assert.equal(search('   ').length, 3)
+  const list = await fs.readFile(path.join(root, 'src/client/40-home-calendar.js'), 'utf8')
+  assert.doesNotMatch(list, /mw-list-ics-file|导入 ICS 文件|关键词匹配方式|搜索范围|标注类型/)
+  assert.match(list, /onClick: onImport/)
+})
+
+await check('overlapping search contexts merge without losing hit indices', async () => {
+  const code = await fs.readFile(path.join(root,'src/client/41-record-search.js'),'utf8')
+  const {recordHits,recordSnippets} = vm.runInNewContext(code + '\n;({recordHits,recordSnippets})')
+  const text = '替米沙坦现货覆盖订单。按订单安排替米沙坦发货。'
+  const hits = recordHits(text, ['替米','订单'])
+  const snippets = recordSnippets(text,hits)
+  assert.equal(hits.length,4)
+  assert.equal(snippets.length,1)
+  assert.equal(snippets[0].until,4)
+  const long = text + '甲'.repeat(200) + ('乙'.repeat(60)+'订单').repeat(20)
+  const groups = recordSnippets(long,recordHits(long,['替米','订单']))
+  assert.equal(groups[1].first,4)
+  assert.equal(groups.at(-1).until,24)
+  for (let i=1;i<groups.length;i++) assert.ok(groups[i-1].right <= groups[i].left)
+})
+
+await check('bundled record search opens the selected occurrence across paragraph breaks', async () => {
+  const React={Component:class{},createElement:(type,props,...children)=>({type,props,children}),useMemo:f=>f(),useRef:()=>({current:{}}),useState:x=>[x,()=>{}],useLayoutEffect:f=>f()}
+  let app, jump, selected
+  const ctx={window:{__ModuleLoader__:{load:m=>app=m.factory(()=>React)}},CSS:{highlights:{set:(_,x)=>selected=x.range,delete(){}}},Highlight:class{constructor(r){this.range=r}},requestAnimationFrame:f=>{queueMicrotask(f);return 1}}
+  const client=(await fs.readFile(path.join(root, 'client.js'),'utf8')).replace('    return module.exports;', '    return {MeetingsView,RecordResult,RecordMatches,setRange:fn=>textOffsetRange=fn};')
+  vm.runInNewContext(client,ctx)
+  const text='前段API\n后段api'
+  const cache={}
+  app.MeetingsView({cache, meetings:[]})
+  assert.equal(cache.filters.status, 'all')
+  cache.filters.query='供应 api'
+  cache.expanded={x:21}
+  cache.top=300
+  const view=app.MeetingsView({cache,meetings:[{id:'x',title:'供应会议',status:'archived',date:'2026-12-18',recordText:text}],onOpenMeeting:(id,tab,opt)=>{assert.equal(tab,'record');jump=opt.recordJump}})
+  function find(v,t){if(!v || typeof v!=='object')return [];if(Array.isArray(v))return v.flatMap(x=>find(x,t));return v.type===t?[v]:find(v.children,t)}
+  const card=app.RecordResult(find(view,app.RecordResult)[0].props)
+  const lines=find(card,'button')
+  assert.equal(lines.length,1)
+  const marks=find(lines[0],'mark')
+  assert.equal(marks.length,2)
+  lines[0].props.onClick({target:{dataset:{hit:String(marks[1].props['data-hit'])}}})
+  assert.equal(jump.index,1)
+  app.setRange((el,start,end)=>({start,end,getBoundingClientRect:()=>({top:680})}))
+  const editorRef={current:{textContent:text.replace('\n',''),scrollTop:0,clientHeight:200,getBoundingClientRect:()=>({top:80})}}
+  app.RecordMatches({jump,meeting:{record:{plainText:text}},editorRef,zoom:100})
+  await new Promise(resolve=>setImmediate(resolve));assert.equal(selected.start,7);assert.equal(selected.end,10);assert.equal(editorRef.current.scrollTop,500)
 })
 
 import { knowledgeRequest, previewKnowledge } from '../src/host/knowledge.js'

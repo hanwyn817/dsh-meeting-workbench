@@ -10,7 +10,7 @@ function adjacentMeetings(meetings, current) {
   // Include unsaved changes to the current meeting's date, time or archive status.
   const rows = meetings.map(row => row.id === current.id ? current : row)
   const status = current.status === 'archived' ? 'archived' : 'active'
-  const ordered = filterMeetingList(rows, '', status)
+  const ordered = filterMeetingList(rows, status)
   const index = ordered.findIndex(row => row.id === current.id)
   if (index < 0) return {}
   return { ordered, previous: ordered[index - 1], next: ordered[index + 1] }
@@ -81,7 +81,7 @@ function MeetingSwitch({ previous, next, ordered = [], currentId, onOpen }) {
     arrow(next, '下一场会议', 'chevronRight'))
 }
 
-function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeeting, onOpenMeeting, fromCalendar, onBack, onSaveNow, onFlush, onCheckpoint, saveState, lastSavedAt, saveError, onReloadActive, recovery, onRestoreRecovery, onDiscardRecovery, onApplySaved, notify, onGo, updateWorkspace }) {
+function MeetingDetail({ recordJump, meeting, workspace, meetings, tab, onSetTab, updateMeeting, onOpenMeeting, fromCalendar, onBack, onSaveNow, onFlush, onCheckpoint, saveState, lastSavedAt, saveError, onReloadActive, recovery, onRestoreRecovery, onDiscardRecovery, onApplySaved, notify, onGo, updateWorkspace }) {
   const neighbors = useMemo(() => adjacentMeetings(meetings, meeting),
     [meetings, meeting.id, meeting.title, meeting.date, meeting.startTime, meeting.status, meeting.deletedAt])
   const meetingSwitch = h(MeetingSwitch, { key: 'switch', currentId: meeting.id, ...neighbors, onOpen: id => onOpenMeeting(id, tab) })
@@ -130,7 +130,7 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
       ]),
     ]) : null,
     h('div', { key: 'body', style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, [
-      tab === 'record' ? h(RecordWorkspace, { onCheckpoint, key: 'record', meetingSwitch, meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab: onSetTab, notify, onFlush }) : null,
+      tab === 'record' ? h(RecordWorkspace, { recordJump, onCheckpoint, key: 'record', meetingSwitch, meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab: onSetTab, notify, onFlush }) : null,
       tab === 'info' ? h('div', { key: 'info', ref: page, className: 'mw-page mw-scroll' }, [
         h(MeetingInfoForm, { key: 'form', meeting, updateMeeting, workspace, updateWorkspace, summaries: meetings, notify }),
       ]) : null,

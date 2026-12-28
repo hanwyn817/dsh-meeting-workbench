@@ -584,6 +584,9 @@ const MW_BASE_STYLE = `
 .mw-filters .mw-select { width: 150px; }
 .mw-filters input[type=date] { width: 128px; min-width: 0; }
 .mw-meeting-list { overflow: auto; }
+.mw-result-line { display:block; width:100%; margin:8px 0; padding:8px 12px; border:0; border-radius:6px; color:inherit; font:inherit; line-height:1.7; text-align:left; overflow-wrap:anywhere; background:var(--dsw-alias-bg-layer-2); }
+button.mw-result-line:hover { background:var(--mw-tint); cursor:pointer; }
+.mw-result-line mark { color:#402900; background:#ffe199; border-radius:3px; }
 .mw-meeting-list td { padding: 12px; vertical-align: middle; }
 .mw-meeting-list th { padding: 10px 12px; font-size: 12px; background: var(--dsw-alias-bg-layer-2); }
 .mw-meeting-list tbody tr:hover { background: var(--mw-tint); }
@@ -2474,65 +2477,70 @@ function CalendarView({ onImport, meetings, selectedDay, onSelectDay, onOpenMeet
           D({ className: 'mw-cal-empty' }, h(Icon, { name: 'calendar', size: 24 }), '当天暂无会议'))))
 }
 
-function filterMeetingList(meetings, query, status, from, to) {
-  const q = query.trim().toLowerCase()
+function filterMeetingList(meetings, status, from, to) {
   return meetings.filter(m => {
     if (status === 'trash') { if (!m.deletedAt) return false }
     else {
       if (m.deletedAt) return false
       if (status === 'active') { if (m.status === 'archived') return false }
-      else if (status === 'archived') { if (m.status !== 'archived') return false }
-      else if (m.status !== status) return false
+      else if (status !== 'all' && m.status !== status) return false
     }
     if (from && (!m.date || m.date < from)) return false
     if (to && (!m.date || m.date > to)) return false
-    if (q && !`${m.title || ''}\n${m.searchText || ''}\n${m.location || ''}`.toLowerCase().includes(q)) return false
     return true
   }).sort(compareMeetingStart)
 }
 
-function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestore, onArchive, onNewMeeting, onGo, notify }) {
-  const [query, setQuery] = useState('')
-  const [status, setStatus] = useState('active')
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
-  const hasFilters = query || from || to || status !== 'active'
-  function resetFilters() { setQuery(''); setFrom(''); setTo(''); setStatus('active') }
-  const filtered = useMemo(() => filterMeetingList(meetings, query, status, from, to),
-    [meetings, query, status, from, to])
-
-  return D({ className: 'mw-page mw-scroll' }, [
+function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestore, onArchive, onNewMeeting, onGo, cache }) {
+  const initial = {query:'', status:'all', from:'', to:''}
+  const [filters, setFilters] = useState(cache.filters || initial)
+  const [expanded, setExpanded] = useState(cache.expanded || {})
+  const {query, status, from, to} = filters
+  const page = useRef(null)
+  useLayoutEffect(() => { page.current.scrollTop = cache.top || 0 }, [])
+  useLayoutEffect(() => { cache.filters = filters; cache.expanded = expanded }, [filters, expanded])
+  function change(patch) {
+    setFilters({...filters, ...patch})
+    setExpanded({})
+    page.current.scrollTop = 0
+  }
+  const hasFilters = Object.keys(initial).some(key => filters[key] !== initial[key])
+  const terms = useMemo(() => meetingTerms(query), [query])
+  const filtered = useMemo(() => searchMeetingRows(filterMeetingList(meetings, status, from, to), terms),
+    [meetings, status, from, to, terms])
+  const placeholder = '搜索会议名称和原始记录'
+  function openRecord(row, index) {
+    if (!row.hits.length) return onOpenMeeting(row.id, row.recordText ? 'record' : 'info')
+    onOpenMeeting(row.id, 'record', {recordJump:{terms, id:row.id, index}})
+  }
+  return D({ ref:page, onScroll:e => { cache.top = e.currentTarget.scrollTop }, className: 'mw-page mw-scroll' }, [
     D({ key: 'head', className: 'mw-page-head' }, [
-      D({ key: 'left' }, [h('h1', { key: 't', className: 'mw-page-title' }, '会议管理'), h('p', { key: 's', className: 'mw-page-sub' }, '搜索会议名称、地点、记录或纪要。')]),
+      D({ key: 'left' }, [h('h1', { key: 't', className: 'mw-page-title' }, '会议管理'), h('p', { key: 's', className: 'mw-page-sub' }, '多个关键词用空格分隔，同一场会议的名称和原始记录合起来须包含全部关键词。')]),
       D({ key: 'right', className: 'mw-grow mw-row mw-row-wrap', style: { justifyContent: 'flex-end' } }, [
         h(Button, { key: 'cal', onClick: () => onGo('calendar') }, [h(Icon, { key: 'i', name: 'calendar' }), '日历视图']),
       ]),
     ]),
     D({ key: 'filters', className: 'mw-panel mw-panel-pad' }, [
       D({ key: 'row1', className: 'mw-row mw-row-wrap mw-filters' }, [
-        D({ key: 'search', className: 'mw-grow', style: { position: 'relative', minWidth: 220, flexBasis: 320 } }, [h(Icon, { name: 'search', style: { position: 'absolute', margin: '8px 0 0 8px', color: 'var(--dsw-alias-label-secondary)' } }), h('input', { className: 'mw-input', style: { paddingLeft: 28 }, type: 'search', 'aria-label': '搜索会议', value: query, placeholder: '搜索会议名称、会议记录或纪要正文…', onChange: e => setQuery(e.target.value) })]),
-        h('select', { key: 'st', className: 'mw-select', 'aria-label': '会议状态', value: status, onChange: e => setStatus(e.target.value) }, [
-          h('option', { key: 'a', value: 'active' }, '全部有效会议'), ...STATUS_ORDER.map(s => h('option', { key: s, value: s }, STATUS_META[s].label)), h('option', { key: 't', value: 'trash' }, '回收站'),
+        D({ key: 'search', className: 'mw-grow', style: { position: 'relative', minWidth: 220, flexBasis: 320 } }, [h(Icon, { name: 'search', style: { position: 'absolute', margin: '8px 0 0 8px', color: 'var(--dsw-alias-label-secondary)' } }), h('input', { className: 'mw-input', style: { paddingLeft: 28 }, type: 'search', 'aria-label': '搜索会议', value: query, placeholder, onChange: e => change({query:e.target.value}) })]),
+        h('select', { key: 'st', className: 'mw-select', 'aria-label': '会议状态', value: status, onChange: e => change({status:e.target.value}) }, [
+          h('option', { key: 'all', value: 'all' }, '全部会议（含已归档）'),
+          h('option', { key: 'a', value: 'active' }, '未归档会议'),
+          ...STATUS_ORDER.map(s => h('option', { key: s, value: s }, STATUS_META[s].label)), h('option', { key: 't', value: 'trash' }, '回收站'),
         ]),
-        h('label', { key: 'from', className: 'mw-row mw-xs mw-muted' }, ['从', h('input', { type: 'date', className: 'mw-input', value: from, onChange: e => setFrom(e.target.value) })]),
-        h('label', { key: 'to', className: 'mw-row mw-xs mw-muted' }, ['到', h('input', { type: 'date', className: 'mw-input', value: to, onChange: e => setTo(e.target.value) })]),
+        h('label', { key: 'from', className: 'mw-row mw-xs mw-muted' }, ['从', h('input', { type: 'date', className: 'mw-input', value: from, onChange: e => change({from:e.target.value}) })]),
+        h('label', { key: 'to', className: 'mw-row mw-xs mw-muted' }, ['到', h('input', { type: 'date', className: 'mw-input', value: to, onChange: e => change({to:e.target.value}) })]),
       ]),
       D({ key: 'row2', className: 'mw-row mw-row-wrap', style: { marginTop: 8 } }, [
         h('span', { key: 'c', className: 'mw-small mw-muted', role: 'status' }, from && to && from > to ? '开始日期不能晚于结束日期' : `找到 ${filtered.length} 场会议`),
-        hasFilters && h(Button, { key: 'reset', size: 'sm', tone: 'ghost', onClick: resetFilters }, '重置筛选'),
-        h('span', { key: 'sp', className: 'mw-grow' }),
-        h('input', { key: 'file', type: 'file', accept: '.ics,text/calendar', style: { display: 'none' }, id: 'mw-list-ics-file', onChange: async e => { const file = e.target.files?.[0]; if (!file) return; e.target.value = ''
-          try {
-            const text = await readFileAsText(file)
-            if (!text.trim()) throw new Error('文件为空')
-            onGo('import', { icsText: text, icsFileName: file.name })
-          } catch (error) { notify('读取日历失败：' + errorMessage(error), 'error') }
-         } }),
-        h(Button, { key: 'ics', onClick: () => document.getElementById('mw-list-ics-file')?.click() }, [h(Icon, { key: 'i', name: 'upload' }), '导入 ICS 文件']),
+        hasFilters && h(Button, {key:'reset', size:'sm', tone:'ghost', onClick:() => change(initial)}, '重置筛选'),
       ]),
     ]),
     D({ key: 'list', className: 'mw-section' }, [
-      filtered.length ? D({ className: 'mw-panel mw-meeting-list' }, h('table', { className: 'mw-table' }, [
+      filtered.length && terms.length ? filtered.map(row => h(RecordResult, {
+        key:row.id, row, trash:status === 'trash', onRestore, openRecord, limit:expanded[row.id] || 1,
+        setLimit:n => setExpanded({...expanded, [row.id]:n}),
+      })) : filtered.length ? D({ className: 'mw-panel mw-meeting-list' }, h('table', { className: 'mw-table' }, [
         h('thead', { key: 'h' }, h('tr', null, [h('th', { key: 't' }, '会议'), h('th', { key: 'd' }, '时间'), h('th', { key: 's' }, '状态'), h('th', { key: 'c' }, '事项'), h('th', { key: 'a' }, '操作')])),
         h('tbody', { key: 'b' }, filtered.map(m => h('tr', { key: m.id }, [
           h('td', { key: 't', style: { minWidth: 220 } }, [h('button', { type: 'button', className: 'mw-btn mw-btn-ghost', style: { padding: 0, minHeight: 0, fontWeight: 600, textAlign: 'left', whiteSpace: 'normal' }, onClick: () => onOpenMeeting(m.id) }, m.title || '未命名会议'), h('div', { key: 'x', className: 'mw-xs mw-muted' }, m.location || '地点待定')]),
@@ -2551,6 +2559,150 @@ function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestor
       ])) : h(EmptyState, { title: status === 'trash' ? '回收站为空' : '没有符合条件的会议' }, status === 'trash' ? '删除的会议会先进入回收站，可在此恢复。' : '调整筛选条件，或直接新建一场会议。', h('div', { key: 'a' }, h(Button, { key: 'n', tone: 'primary', onClick: onNewMeeting }, '新建会议'))),
     ]),
   ])
+}
+
+
+/* ---- 41-record-search.js ---- */
+function meetingTerms(query) {
+  return [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))]
+}
+
+function recordHits(text, terms) {
+  const hits = []
+  for (const term of terms) {
+    const pattern = new RegExp(term.replace(/[.*+?^$()|[\]\\]/g, '\\$&'), 'giu')
+    for (const {index: start, 0: word} of text.matchAll(pattern)) {
+      const end = start + word.length
+      hits.push({start, end})
+    }
+  }
+  hits.sort((a, b) => a.start - b.start || b.end - a.end)
+  return hits.filter((hit, i) => !i || hit.start !== hits[i - 1].start)
+}
+
+function searchMeetingRows(rows, terms) {
+  if (!terms.length) return rows
+  const results = []
+  for (const row of rows) {
+    const title = (row.title || '').toLowerCase()
+    const record = (row.recordText || '').toLowerCase()
+    if (!terms.every(term => title.includes(term) || record.includes(term))) continue
+    results.push({...row, titleHits:recordHits(row.title || '', terms), hits:recordHits(row.recordText || '', terms)})
+  }
+  return results.sort((a, b) => (b.date || '').localeCompare(a.date || '') ||
+    (b.startTime || '').localeCompare(a.startTime || ''))
+}
+
+// Merge overlapping context windows, but keep dense transcripts readable.
+function recordSnippets(text, hits) {
+  const snippets = []
+  for (let i = 0; i < hits.length; i++) {
+    const {start, end} = hits[i]
+    const left = Math.max(0, start - 80)
+    const right = Math.min(text.length, end + 80)
+    const prev = snippets.at(-1)
+    if (prev && left <= prev.right) {
+      const lastEnd = hits[i - 1].end
+      if (right - prev.left <= 400 || start <= lastEnd) {
+        prev.right = Math.max(prev.right, right)
+        prev.until = i + 1
+        continue
+      }
+      // Split the shared context once, never through a hit.
+      prev.right = Math.floor((lastEnd + start) / 2)
+    }
+    snippets.push({left:Math.max(left, prev?.right || 0), right, first:i, until:i + 1})
+  }
+  return snippets
+}
+
+function highlightedText(text, hits, {left=0, right=text.length, first=0, until=hits.length} = {}) {
+  const parts = []
+  let cursor = left
+  for (let i = first; i < until; i++) {
+    const {start, end} = hits[i]
+    if (end <= cursor) continue
+    if (start > cursor) parts.push(text.slice(cursor, start))
+    parts.push(h('mark', {key:start, 'data-hit':i}, text.slice(Math.max(cursor, start), end)))
+    cursor = end
+  }
+  return [...parts, text.slice(cursor, right)]
+}
+
+function RecordResult({row, trash, onRestore, openRecord, limit, setLimit}) {
+  const {hits, recordText:text} = row
+  const snippets = recordSnippets(text, hits)
+  const remaining = snippets.length - limit
+  return D({className:'mw-panel mw-panel-pad', style:{marginBottom:12}},
+    D({className:'mw-row mw-row-wrap'},
+      h('strong', {className:'mw-grow', style:{overflowWrap:'anywhere'}}, highlightedText(row.title || '未命名会议', row.titleHits)),
+      Span({className:'mw-small mw-muted'}, fmtDateCN(row.date), hits.length ? ' · 原文匹配 ' + hits.length + ' 处' : ' · 会议名称匹配'),
+      h(StatusBadge, {status:row.status}),
+      trash ? h(Button, {size:'sm', onClick:() => onRestore(row.id)}, '恢复') :
+        h(Button, {size:'sm', onClick:() => openRecord(row, 0)}, row.recordText ? '查看原始记录' : '查看会议信息')),
+    snippets.slice(0, limit).map(snippet => {
+      const {left, right, first} = snippet
+      return h(trash ? 'div' : 'button', {key:first, type:trash ? undefined : 'button',
+        className:'mw-result-line', onClick:trash ? undefined : e =>
+          openRecord(row, Number(e.target.dataset.hit ?? first))},
+        left ? '…' : '', highlightedText(text, hits, snippet), right < text.length ? '…' : '')
+    }),
+    remaining > 0 && h(Button, {size:'sm', tone:'ghost', onClick:() => setLimit(limit + 20)},
+      remaining > 20 ? '再显示 20 段' : '展开其余 ' + remaining + ' 段'),
+    snippets.length > 1 && limit > 1 && h(Button, {size:'sm', tone:'ghost', onClick:() => setLimit(1)}, '收起'))
+}
+
+function RecordMatches({jump, meeting, editorRef, zoom, onClose}) {
+  const text = meeting.record.plainText || ''
+  const hits = useMemo(() => recordHits(text, jump.terms), [text, jump.terms])
+  const [position, setPosition] = useState(jump.index)
+  const index = Math.max(0, Math.min(position, hits.length - 1))
+  const [missing, setMissing] = useState(false)
+  useLayoutEffect(() => {
+    const hit = hits[index]
+    if (!hit) return
+    // Wait for the editor to restore its HTML, caret and saved scroll position.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        const el = editorRef.current
+        if (!el) return
+        const raw = el.textContent || ''
+        const prefix = text.slice(0, hit.start).replace(/\s/g, '')
+        const word = text.slice(hit.start, hit.end).replace(/\s/g, '')
+        let start = 0, end = 0, count = 0
+        for (let i = 0; i < raw.length; i++) {
+          if (/\s/.test(raw[i])) continue
+          if (count === prefix.length) start = i
+          if (++count === prefix.length + word.length) { end = i + 1; break }
+        }
+        const range = end && raw.slice(start, end).replace(/\s/g, '') === word &&
+          textOffsetRange(el, start, end)
+        setMissing(!range)
+        if (!range) return
+        if (globalThis.CSS?.highlights && globalThis.Highlight) {
+          const highlight = new Highlight(range)
+          highlight.priority = 3
+          CSS.highlights.set('mw-search', highlight)
+        } else {
+          const selection = window.getSelection()
+          selection.removeAllRanges()
+          selection.addRange(range)
+        }
+        el.scrollTop += (range.getBoundingClientRect().top - el.getBoundingClientRect().top) /
+          (zoom / 100) - el.clientHeight / 2
+      })
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      globalThis.CSS?.highlights?.delete('mw-search')
+    }
+  }, [hits, index, text, editorRef, zoom])
+  return D({ className: 'mw-find' },
+    Span({className:'mw-small', role:'status'}, !hits.length ? '原始记录已变化，未找到匹配内容' :
+      (missing ? '无法定位 · ' : '原始记录 · ') + (index + 1) + ' / ' + hits.length),
+    h(Button, {size:'sm', disabled:hits.length < 2, onClick:() => setPosition((index + hits.length - 1) % hits.length)}, '上一处'),
+    h(Button, {size:'sm', disabled:hits.length < 2, onClick:() => setPosition((index + 1) % hits.length)}, '下一处'),
+    h(IconButton, {icon:'close', title:'关闭搜索定位', onClick:onClose}))
 }
 
 
@@ -2737,13 +2889,14 @@ function buildRecordPreview(editor, preview, marks) {
   return missing
 }
 
-function RichEditor({ onLookup, meeting, updateMeeting, editorRef, annotations, onAnnotate, notify, tools, footer, zoom }) {
+function RichEditor({ recordJump, onLookup, meeting, updateMeeting, editorRef, annotations, onAnnotate, notify, tools, footer, zoom }) {
   const [previewId, setPreviewId] = useState(null)
   const previewing = previewId !== null && previewId === meeting.id
   const previewRef = useRef(null)
   const [missing, setMissing] = useState(0)
   const hiddenMarks = JSON.stringify((annotations || []).filter(a => a.type === 'irrelevant')
     .map(({ start, quote, orphaned }) => ({ start, quote, orphaned })))
+  const [jump, setJump] = useState(recordJump)
   const [findOpen, setFindOpen] = useState(false)
   const [findText, setFindText] = useState('')
   const [replaceText, setReplaceText] = useState('')
@@ -3002,6 +3155,7 @@ function RichEditor({ onLookup, meeting, updateMeeting, editorRef, annotations, 
             setPreviewId(previewing ? null : meeting.id)
           } }),
         h(IconButton, { icon: 'search', title: '查找与替换', disabled: previewing, onClick: () => findOpen ? closeSearch() : setFindOpen(true) }), tools)),
+    jump && !findOpen && !previewing && h(RecordMatches, { jump, meeting, editorRef, zoom, onClose: () => setJump(null) }),
     findOpen && D({ className: 'mw-find' },
       Inp({ ref: searchRef, type: 'search', autoFocus: true, className: 'mw-input', value: findText, placeholder: '查找', 'aria-label': '查找内容',
         onChange: e => setFindText(e.target.value), onKeyDown: e => {
@@ -3045,7 +3199,7 @@ function RichEditor({ onLookup, meeting, updateMeeting, editorRef, annotations, 
   )
 }
 
-function RecordWorkspace({ meetingSwitch, onCheckpoint, meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab, notify, onFlush }) {
+function RecordWorkspace({ recordJump, meetingSwitch, onCheckpoint, meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab, notify, onFlush }) {
   const editorRef = useRef(null)
   const shell = useRef(null)
   const width = usePanelWidth(shell)
@@ -3173,7 +3327,7 @@ function RecordWorkspace({ meetingSwitch, onCheckpoint, meeting, workspace, show
     h(ViewZoom, { label: '会议记录', value: zoom, onChange: setZoom }),
     h(Button, { size: 'sm', tone: 'ghost', onClick: () => onSwitchTab('minutes') }, '整理纪要', h(Icon, { name: 'chevronRight' })))
   const center = D({ key: 'center', className: 'mw-center' },
-    h(RichEditor, { onLookup: lookup.show, meeting, updateMeeting, editorRef, annotations: meeting.annotations, onAnnotate: annotate, notify, tools, footer, zoom }))
+    h(RichEditor, { recordJump, onLookup: lookup.show, meeting, updateMeeting, editorRef, annotations: meeting.annotations, onAnnotate: annotate, notify, tools, footer, zoom }))
   const panelWidth = narrow ? Math.min(width, 380) : Math.max(260, Math.min(rightWidth, width - 500))
   const side = sideOpen && !focusMode ? [
     narrow ? Btn({ key: 'mask', className: 'mw-drawer-mask', 'aria-label': '关闭事项面板', onClick: () => setSideOpen(false) }) :
@@ -5015,12 +5169,12 @@ function ImportRow({ item, checked, onCheck, onUpdate, onOpen, disabled }) {
       h('summary', null, '日程说明'), D({ className: 'mw-wrap' }, item.description)))
 }
 
-function ImportView({ coremail, onRefreshSummaries, onOpenMeeting, onGo, initialIcs }) {
+function ImportView({ coremail, onRefreshSummaries, onOpenMeeting, onGo }) {
   const today = localDateStr()
-  const [source, setSource] = useState(initialIcs || !coremail?.hasSecret ? 'ics-file' : 'coremail')
+  const [source, setSource] = useState(!coremail?.hasSecret ? 'ics-file' : 'coremail')
   const [from, setFrom] = useState(today)
   const [to, setTo] = useState(() => addDaysToDateString(today, (Number(coremail?.defaultRangeDays) || 30) - 1))
-  const [file, setFile] = useState(initialIcs || null)
+  const [file, setFile] = useState(null)
   const [pasted, setPasted] = useState(null)
   const [dragging, setDragging] = useState(false)
   const [preview, setPreview] = useState(null)
@@ -5087,7 +5241,6 @@ function ImportView({ coremail, onRefreshSummaries, onOpenMeeting, onGo, initial
     setFile(input)
     if (!invalid) void read(input)
   }
-  useEffect(() => { if (initialIcs?.text) void read(initialIcs) }, [])
   async function commit() {
     if (busy || !review) return
     const change = review.change
@@ -5676,7 +5829,7 @@ function adjacentMeetings(meetings, current) {
   // Include unsaved changes to the current meeting's date, time or archive status.
   const rows = meetings.map(row => row.id === current.id ? current : row)
   const status = current.status === 'archived' ? 'archived' : 'active'
-  const ordered = filterMeetingList(rows, '', status)
+  const ordered = filterMeetingList(rows, status)
   const index = ordered.findIndex(row => row.id === current.id)
   if (index < 0) return {}
   return { ordered, previous: ordered[index - 1], next: ordered[index + 1] }
@@ -5747,7 +5900,7 @@ function MeetingSwitch({ previous, next, ordered = [], currentId, onOpen }) {
     arrow(next, '下一场会议', 'chevronRight'))
 }
 
-function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeeting, onOpenMeeting, fromCalendar, onBack, onSaveNow, onFlush, onCheckpoint, saveState, lastSavedAt, saveError, onReloadActive, recovery, onRestoreRecovery, onDiscardRecovery, onApplySaved, notify, onGo, updateWorkspace }) {
+function MeetingDetail({ recordJump, meeting, workspace, meetings, tab, onSetTab, updateMeeting, onOpenMeeting, fromCalendar, onBack, onSaveNow, onFlush, onCheckpoint, saveState, lastSavedAt, saveError, onReloadActive, recovery, onRestoreRecovery, onDiscardRecovery, onApplySaved, notify, onGo, updateWorkspace }) {
   const neighbors = useMemo(() => adjacentMeetings(meetings, meeting),
     [meetings, meeting.id, meeting.title, meeting.date, meeting.startTime, meeting.status, meeting.deletedAt])
   const meetingSwitch = h(MeetingSwitch, { key: 'switch', currentId: meeting.id, ...neighbors, onOpen: id => onOpenMeeting(id, tab) })
@@ -5796,7 +5949,7 @@ function MeetingDetail({ meeting, workspace, meetings, tab, onSetTab, updateMeet
       ]),
     ]) : null,
     h('div', { key: 'body', style: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } }, [
-      tab === 'record' ? h(RecordWorkspace, { onCheckpoint, key: 'record', meetingSwitch, meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab: onSetTab, notify, onFlush }) : null,
+      tab === 'record' ? h(RecordWorkspace, { recordJump, onCheckpoint, key: 'record', meetingSwitch, meeting, workspace, showAnnotations, updateMeeting, saveState, lastSavedAt, saveError, onSaveNow, onSwitchTab: onSetTab, notify, onFlush }) : null,
       tab === 'info' ? h('div', { key: 'info', ref: page, className: 'mw-page mw-scroll' }, [
         h(MeetingInfoForm, { key: 'form', meeting, updateMeeting, workspace, updateWorkspace, summaries: meetings, notify }),
       ]) : null,
@@ -5931,6 +6084,9 @@ function MeetingWorkbenchApp() {
   const [active, setActive] = useState(null)
   const [meetingLoading, setMeetingLoading] = useState(false)
   const contentRef = useRef(null)
+  // Keep search terms in memory only, outside persisted navigation.
+  const listSearch = useRef({})
+  const recordJump = useRef(null)
   useLayoutEffect(() => {
     if (contentRef.current) contentRef.current.inert = meetingLoading
   }, [meetingLoading])
@@ -6203,6 +6359,7 @@ function MeetingWorkbenchApp() {
       const last = readViewSetting(id + '.tab', null)
       const restored = ['info', 'record', 'minutes', 'actions', 'followups'].includes(last) && last
       const defaultTab = tab || restored || options.fallbackTab || (meeting.minutes?.data ? 'minutes' : (meeting.record?.plainText ? 'record' : (meeting.status === 'recording' || meeting.status === 'to-organize' ? 'record' : 'info')))
+      recordJump.current = options.recordJump || null
       setView({ page: 'meeting', id, tab: defaultTab, fromCalendar: options.fromCalendar ?? calendarOrigin() })
       drafts.current = recoverySession(meeting)
       setRecovery(drafts.current.find())
@@ -6248,7 +6405,6 @@ function MeetingWorkbenchApp() {
     setMeetingLoading(false)
     if (!MW_PAGE_IDS.includes(page)) { setView({ page: 'home' }); return }
     if (page === 'settings' && payload.section) next.section = payload.section
-    if (page === 'import' && payload.icsText) { next.initialIcs = { text: payload.icsText, name: payload.icsFileName || '导入的 ICS 文件' }; next.nonce = Date.now() }
     setView(next)
   }
   async function reloadActiveFromServer() {
@@ -6509,7 +6665,7 @@ function MeetingWorkbenchApp() {
   } else if (view.page === 'meeting') {
     if (!active) content = D({ key: 'ml', className: 'mw-page', style: { display: 'grid', placeItems: 'center' } }, '未找到可编辑的会议。')
     else content = h(MeetingDetail, {
-      key: active.id, meeting: active, workspace, meetings, tab: view.tab || 'info',
+      key: active.id, recordJump: recordJump.current?.id === active.id ? recordJump.current : null, meeting: active, workspace, meetings, tab: view.tab || 'info',
       onSetTab: tab => setView(v => ({ ...v, tab })), updateMeeting: mutateActive, onOpenMeeting: openMeeting,
       fromCalendar: view.fromCalendar, onBack: () => { void navigate(view.fromCalendar ? 'calendar' : 'meetings', { back: true }) }, onSaveNow: () => { saveBlockedRef.current = false; void saveNow() }, onFlush: flushActive, onCheckpoint: checkpoint,
       saveState, lastSavedAt, saveError, onReloadActive: reloadActiveFromServer,
@@ -6518,13 +6674,13 @@ function MeetingWorkbenchApp() {
       updateWorkspace,
     })
   } else if (view.page === 'meetings') {
-    content = h(MeetingsView, { key: 'meetings', meetings, onOpenMeeting: openMeeting, onDuplicate: duplicateMeeting, onDelete: deleteMeeting, onRestore: restoreMeeting, onArchive: toggleArchive, onNewMeeting: () => handleNewMeeting({}), onGo: (page, payload) => void navigate(page, payload), notify })
+    content = h(MeetingsView, { key: 'meetings', cache: listSearch.current, meetings, onOpenMeeting: openMeeting, onDuplicate: duplicateMeeting, onDelete: deleteMeeting, onRestore: restoreMeeting, onArchive: toggleArchive, onNewMeeting: () => handleNewMeeting({}), onGo: (page, payload) => void navigate(page, payload), notify })
   } else if (view.page === 'knowledge') {
     content = h(KnowledgeView, { key: 'knowledge', notify })
   } else if (view.page === 'calendar') {
     content = h(CalendarView, { key: 'calendar', onImport: () => void navigate('import', { topNav: true }), meetings, selectedDay: calendarDay, onSelectDay: setCalendarDay, onOpenMeeting: openMeeting, onNewMeeting: date => handleNewMeeting({ initial: { date } }) })
   } else if (view.page === 'import') {
-    content = h(ImportView, { key: `import-${view.nonce || 0}`, coremail, onRefreshSummaries: refreshDataStable, onOpenMeeting: openMeeting, onGo: (page, payload) => void navigate(page, payload), initialIcs: view.initialIcs })
+    content = h(ImportView, { key: `import-${view.nonce || 0}`, coremail, onRefreshSummaries: refreshDataStable, onOpenMeeting: openMeeting, onGo: (page, payload) => void navigate(page, payload) })
   } else if (view.page === 'followups') {
     content = h(FollowupsView, { key: 'followups', followUps, onOpenMeeting: openMeeting, onPatch: patchFollowupStable })
   } else if (view.page === 'settings') {

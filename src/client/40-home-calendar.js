@@ -238,65 +238,70 @@ function CalendarView({ onImport, meetings, selectedDay, onSelectDay, onOpenMeet
           D({ className: 'mw-cal-empty' }, h(Icon, { name: 'calendar', size: 24 }), '当天暂无会议'))))
 }
 
-function filterMeetingList(meetings, query, status, from, to) {
-  const q = query.trim().toLowerCase()
+function filterMeetingList(meetings, status, from, to) {
   return meetings.filter(m => {
     if (status === 'trash') { if (!m.deletedAt) return false }
     else {
       if (m.deletedAt) return false
       if (status === 'active') { if (m.status === 'archived') return false }
-      else if (status === 'archived') { if (m.status !== 'archived') return false }
-      else if (m.status !== status) return false
+      else if (status !== 'all' && m.status !== status) return false
     }
     if (from && (!m.date || m.date < from)) return false
     if (to && (!m.date || m.date > to)) return false
-    if (q && !`${m.title || ''}\n${m.searchText || ''}\n${m.location || ''}`.toLowerCase().includes(q)) return false
     return true
   }).sort(compareMeetingStart)
 }
 
-function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestore, onArchive, onNewMeeting, onGo, notify }) {
-  const [query, setQuery] = useState('')
-  const [status, setStatus] = useState('active')
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
-  const hasFilters = query || from || to || status !== 'active'
-  function resetFilters() { setQuery(''); setFrom(''); setTo(''); setStatus('active') }
-  const filtered = useMemo(() => filterMeetingList(meetings, query, status, from, to),
-    [meetings, query, status, from, to])
-
-  return D({ className: 'mw-page mw-scroll' }, [
+function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestore, onArchive, onNewMeeting, onGo, cache }) {
+  const initial = {query:'', status:'all', from:'', to:''}
+  const [filters, setFilters] = useState(cache.filters || initial)
+  const [expanded, setExpanded] = useState(cache.expanded || {})
+  const {query, status, from, to} = filters
+  const page = useRef(null)
+  useLayoutEffect(() => { page.current.scrollTop = cache.top || 0 }, [])
+  useLayoutEffect(() => { cache.filters = filters; cache.expanded = expanded }, [filters, expanded])
+  function change(patch) {
+    setFilters({...filters, ...patch})
+    setExpanded({})
+    page.current.scrollTop = 0
+  }
+  const hasFilters = Object.keys(initial).some(key => filters[key] !== initial[key])
+  const terms = useMemo(() => meetingTerms(query), [query])
+  const filtered = useMemo(() => searchMeetingRows(filterMeetingList(meetings, status, from, to), terms),
+    [meetings, status, from, to, terms])
+  const placeholder = '搜索会议名称和原始记录'
+  function openRecord(row, index) {
+    if (!row.hits.length) return onOpenMeeting(row.id, row.recordText ? 'record' : 'info')
+    onOpenMeeting(row.id, 'record', {recordJump:{terms, id:row.id, index}})
+  }
+  return D({ ref:page, onScroll:e => { cache.top = e.currentTarget.scrollTop }, className: 'mw-page mw-scroll' }, [
     D({ key: 'head', className: 'mw-page-head' }, [
-      D({ key: 'left' }, [h('h1', { key: 't', className: 'mw-page-title' }, '会议管理'), h('p', { key: 's', className: 'mw-page-sub' }, '搜索会议名称、地点、记录或纪要。')]),
+      D({ key: 'left' }, [h('h1', { key: 't', className: 'mw-page-title' }, '会议管理'), h('p', { key: 's', className: 'mw-page-sub' }, '多个关键词用空格分隔，同一场会议的名称和原始记录合起来须包含全部关键词。')]),
       D({ key: 'right', className: 'mw-grow mw-row mw-row-wrap', style: { justifyContent: 'flex-end' } }, [
         h(Button, { key: 'cal', onClick: () => onGo('calendar') }, [h(Icon, { key: 'i', name: 'calendar' }), '日历视图']),
       ]),
     ]),
     D({ key: 'filters', className: 'mw-panel mw-panel-pad' }, [
       D({ key: 'row1', className: 'mw-row mw-row-wrap mw-filters' }, [
-        D({ key: 'search', className: 'mw-grow', style: { position: 'relative', minWidth: 220, flexBasis: 320 } }, [h(Icon, { name: 'search', style: { position: 'absolute', margin: '8px 0 0 8px', color: 'var(--dsw-alias-label-secondary)' } }), h('input', { className: 'mw-input', style: { paddingLeft: 28 }, type: 'search', 'aria-label': '搜索会议', value: query, placeholder: '搜索会议名称、会议记录或纪要正文…', onChange: e => setQuery(e.target.value) })]),
-        h('select', { key: 'st', className: 'mw-select', 'aria-label': '会议状态', value: status, onChange: e => setStatus(e.target.value) }, [
-          h('option', { key: 'a', value: 'active' }, '全部有效会议'), ...STATUS_ORDER.map(s => h('option', { key: s, value: s }, STATUS_META[s].label)), h('option', { key: 't', value: 'trash' }, '回收站'),
+        D({ key: 'search', className: 'mw-grow', style: { position: 'relative', minWidth: 220, flexBasis: 320 } }, [h(Icon, { name: 'search', style: { position: 'absolute', margin: '8px 0 0 8px', color: 'var(--dsw-alias-label-secondary)' } }), h('input', { className: 'mw-input', style: { paddingLeft: 28 }, type: 'search', 'aria-label': '搜索会议', value: query, placeholder, onChange: e => change({query:e.target.value}) })]),
+        h('select', { key: 'st', className: 'mw-select', 'aria-label': '会议状态', value: status, onChange: e => change({status:e.target.value}) }, [
+          h('option', { key: 'all', value: 'all' }, '全部会议（含已归档）'),
+          h('option', { key: 'a', value: 'active' }, '未归档会议'),
+          ...STATUS_ORDER.map(s => h('option', { key: s, value: s }, STATUS_META[s].label)), h('option', { key: 't', value: 'trash' }, '回收站'),
         ]),
-        h('label', { key: 'from', className: 'mw-row mw-xs mw-muted' }, ['从', h('input', { type: 'date', className: 'mw-input', value: from, onChange: e => setFrom(e.target.value) })]),
-        h('label', { key: 'to', className: 'mw-row mw-xs mw-muted' }, ['到', h('input', { type: 'date', className: 'mw-input', value: to, onChange: e => setTo(e.target.value) })]),
+        h('label', { key: 'from', className: 'mw-row mw-xs mw-muted' }, ['从', h('input', { type: 'date', className: 'mw-input', value: from, onChange: e => change({from:e.target.value}) })]),
+        h('label', { key: 'to', className: 'mw-row mw-xs mw-muted' }, ['到', h('input', { type: 'date', className: 'mw-input', value: to, onChange: e => change({to:e.target.value}) })]),
       ]),
       D({ key: 'row2', className: 'mw-row mw-row-wrap', style: { marginTop: 8 } }, [
         h('span', { key: 'c', className: 'mw-small mw-muted', role: 'status' }, from && to && from > to ? '开始日期不能晚于结束日期' : `找到 ${filtered.length} 场会议`),
-        hasFilters && h(Button, { key: 'reset', size: 'sm', tone: 'ghost', onClick: resetFilters }, '重置筛选'),
-        h('span', { key: 'sp', className: 'mw-grow' }),
-        h('input', { key: 'file', type: 'file', accept: '.ics,text/calendar', style: { display: 'none' }, id: 'mw-list-ics-file', onChange: async e => { const file = e.target.files?.[0]; if (!file) return; e.target.value = ''
-          try {
-            const text = await readFileAsText(file)
-            if (!text.trim()) throw new Error('文件为空')
-            onGo('import', { icsText: text, icsFileName: file.name })
-          } catch (error) { notify('读取日历失败：' + errorMessage(error), 'error') }
-         } }),
-        h(Button, { key: 'ics', onClick: () => document.getElementById('mw-list-ics-file')?.click() }, [h(Icon, { key: 'i', name: 'upload' }), '导入 ICS 文件']),
+        hasFilters && h(Button, {key:'reset', size:'sm', tone:'ghost', onClick:() => change(initial)}, '重置筛选'),
       ]),
     ]),
     D({ key: 'list', className: 'mw-section' }, [
-      filtered.length ? D({ className: 'mw-panel mw-meeting-list' }, h('table', { className: 'mw-table' }, [
+      filtered.length && terms.length ? filtered.map(row => h(RecordResult, {
+        key:row.id, row, trash:status === 'trash', onRestore, openRecord, limit:expanded[row.id] || 1,
+        setLimit:n => setExpanded({...expanded, [row.id]:n}),
+      })) : filtered.length ? D({ className: 'mw-panel mw-meeting-list' }, h('table', { className: 'mw-table' }, [
         h('thead', { key: 'h' }, h('tr', null, [h('th', { key: 't' }, '会议'), h('th', { key: 'd' }, '时间'), h('th', { key: 's' }, '状态'), h('th', { key: 'c' }, '事项'), h('th', { key: 'a' }, '操作')])),
         h('tbody', { key: 'b' }, filtered.map(m => h('tr', { key: m.id }, [
           h('td', { key: 't', style: { minWidth: 220 } }, [h('button', { type: 'button', className: 'mw-btn mw-btn-ghost', style: { padding: 0, minHeight: 0, fontWeight: 600, textAlign: 'left', whiteSpace: 'normal' }, onClick: () => onOpenMeeting(m.id) }, m.title || '未命名会议'), h('div', { key: 'x', className: 'mw-xs mw-muted' }, m.location || '地点待定')]),

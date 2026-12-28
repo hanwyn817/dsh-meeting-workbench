@@ -2,9 +2,11 @@
 
 会议工作台是 DeepSeek Harness（DSH）的侧边栏插件。你可以手动创建会议，或从 Coremail、CalDAV 和 ICS 文件导入日程，在同一处记录讨论、跟进行动事项，并用 Word 模板导出正式纪要。
 
+「会议管理」默认搜索全部会议的名称和原始记录，包含已归档会议。回收站中的会议须单独筛选。用空格分隔多个关键词，所有词都须在同一场会议中出现，可分布在名称和原文中。点击片段可定位原文，返回后保留筛选条件和浏览位置。搜索不包含正式纪要或会议知识库。
+
 ## 在 DeepSeek Harness 中安装
 
-插件 3.1.1 的兼容范围为 `^0.3.0-rc.4 || ^0.4.0-rc.1`。可以从 DeepSeek Harness 的官方发布页获取客户端。使用 Web 界面的用户可按官方仓库说明启动 DSH。安装插件时，运行 DSH 的设备需要能访问 GitHub。 [DeepSeek Harness Releases](https://github.com/deepseek-ai/deepseek-harness/releases) · [Web 启动说明](https://github.com/deepseek-ai/deepseek-harness#run)
+插件 3.2.0 的兼容范围为 `^0.3.0-rc.4 || ^0.4.0-rc.1`。可以从 DeepSeek Harness 的官方发布页获取客户端。使用 Web 界面的用户可按官方仓库说明启动 DSH。安装插件时，运行 DSH 的设备需要能访问 GitHub。 [DeepSeek Harness Releases](https://github.com/deepseek-ai/deepseek-harness/releases) · [Web 启动说明](https://github.com/deepseek-ai/deepseek-harness#run)
 
 1. 打开 DSH 左侧的「插件」，在「实验性插件」中启用「自定义插件索引」。
 2. 进入「发现 → 添加索引源」，在「源地址」中粘贴下方 Git 仓库地址。「索引文件路径」和「Git 引用」留空，使用默认分支根目录中的 `index.json`，然后点「添加」。
@@ -43,7 +45,7 @@
 
 ## v3.0.2 · 坚果云双向同步
 
-同步默认关闭。使用本地安装包时，在 DSH「插件 → 添加插件 → 安装第三方插件」中选择本地的 `dsh-meeting-workbench-3.1.1.tgz`，重载后打开「设置 → 远程同步」。
+同步默认关闭。使用本地安装包时，在 DSH「插件 → 添加插件 → 安装第三方插件」中选择本地的 `dsh-meeting-workbench-3.2.0.tgz`，重载后打开「设置 → 远程同步」。
 
 1. 两台设备分别保存编辑、处理未同步草稿，备份完整数据目录。先在第一台设备上配置，完成后再连接第二台。
 2. 在[坚果云第三方应用管理](https://help.jianguoyun.com/?p=2064)生成应用专用密码。建议两台电脑分别授权，使用同一坚果云邮箱。在本机 DSH 或 HTTPS 页面填写邮箱和应用密码，点击「测试连接」。

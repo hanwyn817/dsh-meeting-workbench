@@ -110,6 +110,9 @@ function MeetingWorkbenchApp() {
   const [active, setActive] = useState(null)
   const [meetingLoading, setMeetingLoading] = useState(false)
   const contentRef = useRef(null)
+  // Keep search terms in memory only, outside persisted navigation.
+  const listSearch = useRef({})
+  const recordJump = useRef(null)
   useLayoutEffect(() => {
     if (contentRef.current) contentRef.current.inert = meetingLoading
   }, [meetingLoading])
@@ -382,6 +385,7 @@ function MeetingWorkbenchApp() {
       const last = readViewSetting(id + '.tab', null)
       const restored = ['info', 'record', 'minutes', 'actions', 'followups'].includes(last) && last
       const defaultTab = tab || restored || options.fallbackTab || (meeting.minutes?.data ? 'minutes' : (meeting.record?.plainText ? 'record' : (meeting.status === 'recording' || meeting.status === 'to-organize' ? 'record' : 'info')))
+      recordJump.current = options.recordJump || null
       setView({ page: 'meeting', id, tab: defaultTab, fromCalendar: options.fromCalendar ?? calendarOrigin() })
       drafts.current = recoverySession(meeting)
       setRecovery(drafts.current.find())
@@ -427,7 +431,6 @@ function MeetingWorkbenchApp() {
     setMeetingLoading(false)
     if (!MW_PAGE_IDS.includes(page)) { setView({ page: 'home' }); return }
     if (page === 'settings' && payload.section) next.section = payload.section
-    if (page === 'import' && payload.icsText) { next.initialIcs = { text: payload.icsText, name: payload.icsFileName || '导入的 ICS 文件' }; next.nonce = Date.now() }
     setView(next)
   }
   async function reloadActiveFromServer() {
@@ -688,7 +691,7 @@ function MeetingWorkbenchApp() {
   } else if (view.page === 'meeting') {
     if (!active) content = D({ key: 'ml', className: 'mw-page', style: { display: 'grid', placeItems: 'center' } }, '未找到可编辑的会议。')
     else content = h(MeetingDetail, {
-      key: active.id, meeting: active, workspace, meetings, tab: view.tab || 'info',
+      key: active.id, recordJump: recordJump.current?.id === active.id ? recordJump.current : null, meeting: active, workspace, meetings, tab: view.tab || 'info',
       onSetTab: tab => setView(v => ({ ...v, tab })), updateMeeting: mutateActive, onOpenMeeting: openMeeting,
       fromCalendar: view.fromCalendar, onBack: () => { void navigate(view.fromCalendar ? 'calendar' : 'meetings', { back: true }) }, onSaveNow: () => { saveBlockedRef.current = false; void saveNow() }, onFlush: flushActive, onCheckpoint: checkpoint,
       saveState, lastSavedAt, saveError, onReloadActive: reloadActiveFromServer,
@@ -697,13 +700,13 @@ function MeetingWorkbenchApp() {
       updateWorkspace,
     })
   } else if (view.page === 'meetings') {
-    content = h(MeetingsView, { key: 'meetings', meetings, onOpenMeeting: openMeeting, onDuplicate: duplicateMeeting, onDelete: deleteMeeting, onRestore: restoreMeeting, onArchive: toggleArchive, onNewMeeting: () => handleNewMeeting({}), onGo: (page, payload) => void navigate(page, payload), notify })
+    content = h(MeetingsView, { key: 'meetings', cache: listSearch.current, meetings, onOpenMeeting: openMeeting, onDuplicate: duplicateMeeting, onDelete: deleteMeeting, onRestore: restoreMeeting, onArchive: toggleArchive, onNewMeeting: () => handleNewMeeting({}), onGo: (page, payload) => void navigate(page, payload), notify })
   } else if (view.page === 'knowledge') {
     content = h(KnowledgeView, { key: 'knowledge', notify })
   } else if (view.page === 'calendar') {
     content = h(CalendarView, { key: 'calendar', onImport: () => void navigate('import', { topNav: true }), meetings, selectedDay: calendarDay, onSelectDay: setCalendarDay, onOpenMeeting: openMeeting, onNewMeeting: date => handleNewMeeting({ initial: { date } }) })
   } else if (view.page === 'import') {
-    content = h(ImportView, { key: `import-${view.nonce || 0}`, coremail, onRefreshSummaries: refreshDataStable, onOpenMeeting: openMeeting, onGo: (page, payload) => void navigate(page, payload), initialIcs: view.initialIcs })
+    content = h(ImportView, { key: `import-${view.nonce || 0}`, coremail, onRefreshSummaries: refreshDataStable, onOpenMeeting: openMeeting, onGo: (page, payload) => void navigate(page, payload) })
   } else if (view.page === 'followups') {
     content = h(FollowupsView, { key: 'followups', followUps, onOpenMeeting: openMeeting, onPatch: patchFollowupStable })
   } else if (view.page === 'settings') {

@@ -52,12 +52,12 @@ function ImportRow({ item, checked, onCheck, onUpdate, onOpen, disabled }) {
       h('summary', null, '日程说明'), D({ className: 'mw-wrap' }, item.description)))
 }
 
-function ImportView({ coremail, onRefreshSummaries, onOpenMeeting, onGo, initialIcs }) {
+function ImportView({ coremail, onRefreshSummaries, onOpenMeeting, onGo }) {
   const today = localDateStr()
-  const [source, setSource] = useState(initialIcs || !coremail?.hasSecret ? 'ics-file' : 'coremail')
+  const [source, setSource] = useState(!coremail?.hasSecret ? 'ics-file' : 'coremail')
   const [from, setFrom] = useState(today)
   const [to, setTo] = useState(() => addDaysToDateString(today, (Number(coremail?.defaultRangeDays) || 30) - 1))
-  const [file, setFile] = useState(initialIcs || null)
+  const [file, setFile] = useState(null)
   const [pasted, setPasted] = useState(null)
   const [dragging, setDragging] = useState(false)
   const [preview, setPreview] = useState(null)
@@ -124,7 +124,6 @@ function ImportView({ coremail, onRefreshSummaries, onOpenMeeting, onGo, initial
     setFile(input)
     if (!invalid) void read(input)
   }
-  useEffect(() => { if (initialIcs?.text) void read(initialIcs) }, [])
   async function commit() {
     if (busy || !review) return
     const change = review.change
