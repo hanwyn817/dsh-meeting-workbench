@@ -813,19 +813,20 @@ await check('record cleanup preserves text resembling attributes across repeated
   assert.equal(normalizeMeeting(m).record.plainText, text)
 })
 
-await check('top navigation resumes the editor across pages and reloads until explicit return', async () => {
+await check('meeting management always lists meetings and workspace resumes only available meetings', async () => {
   const source = await fs.readFile(path.join(root, 'src/client/80-app.js'), 'utf8')
   const go = vm.runInNewContext(source.slice(source.indexOf('function pageNavigation'), source.indexOf('function MeetingWorkbenchApp')) + '\npageNavigation')
-  const editor = { page: 'meeting', id: 'm1', tab: 'record' }
-  const top = { topNav: true }
-  const minutes = { ...editor, tab: 'minutes' }
-  assert.deepEqual({ ...go(go(minutes, 'knowledge', top), 'meetings', top) }, minutes)
-  const home = go(editor, 'home', top)
-  const calendar = go(JSON.parse(JSON.stringify(home)), 'calendar', top)
-  assert.deepEqual({ ...go(calendar, 'meetings', top) }, editor)
-  assert.deepEqual({ ...go(home, 'meetings') }, { page: 'meetings' })
-  assert.equal(go(editor, 'meetings', top).page, 'meetings')
-  assert.equal(go(go(editor, 'calendar', { back: true }), 'meetings', top).page, 'meetings')
+  const meetings = [{ id: 'm1', status: 'archived' }]
+  const editor = { page: 'meeting', id: 'm1', tab: 'minutes', fromCalendar: true }
+  const list = go(editor, 'meetings', meetings)
+  assert.equal(list.page, 'meetings')
+  const reload = JSON.parse(JSON.stringify(go(list, 'knowledge', meetings)))
+  assert.equal(go(reload, 'meetings', meetings).page, 'meetings')
+  assert.deepEqual({ ...go(reload, 'workspace', meetings) }, editor)
+  assert.deepEqual({ ...go(go(editor, 'calendar', meetings), 'workspace', meetings) }, editor)
+  assert.equal(go({ page: 'home' }, 'workspace', meetings).page, 'workspace')
+  assert.equal(go(list, 'workspace', []).page, 'workspace')
+  assert.equal(go(list, 'workspace', [{ id: 'm1', deletedAt: 'today' }]).page, 'workspace')
 })
 
 await check('independent editor drafts retain pending history and survive quota errors and unrelated saves', async () => {

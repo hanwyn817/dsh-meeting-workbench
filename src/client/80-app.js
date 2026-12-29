@@ -76,15 +76,30 @@ function saveNavigation(view) {
   } catch {}
 }
 
-const MW_PAGE_IDS = ['home', 'meetings', 'knowledge', 'calendar', 'import', 'followups', 'settings']
+const MW_PAGE_IDS = ['home', 'meetings', 'workspace', 'knowledge', 'calendar', 'import', 'followups', 'settings']
 
-function pageNavigation(current, page, payload = {}) {
-  const resume = current.page === 'meeting' ? { id: current.id, tab: current.tab } : current.resumeMeeting
-  if (page === 'meetings' && payload.topNav && current.page !== 'meeting' && resume?.id) {
-    return { page: 'meeting', ...resume }
-  }
-  if (page === 'meetings' || payload.back || !resume?.id) return { page }
+function pageNavigation(current, page, meetings) {
+  const resume = current.page === 'meeting'
+    ? { id: current.id, tab: current.tab, fromCalendar: !!current.fromCalendar }
+    : current.resumeMeeting
+  if (!resume?.id || !meetings.some(m => m.id === resume.id && !m.deletedAt)) return { page }
+  if (page === 'workspace') return { page: 'meeting', ...resume }
   return { page, resumeMeeting: resume }
+}
+
+function WorkspaceStart({ meetings, onOpen, onNew, onBrowse }) {
+  const recent = meetings.filter(m => !m.deletedAt)
+    .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')).slice(0, 5)
+  return D({ className: 'mw-page mw-scroll' },
+    D({ className: 'mw-page-head' },
+      D({ className: 'mw-grow' }, h('h1', { className: 'mw-page-title' }, '工作区'),
+        P({ className: 'mw-page-sub' }, '打开或新建一场会议，记录讨论、跟进行动事项并整理纪要。')),
+      D({ className: 'mw-row mw-row-wrap' },
+        h(Button, { onClick: onBrowse }, '浏览全部会议'),
+        h(Button, { tone: 'primary', onClick: onNew }, h(Icon, { name: 'plus' }), '新建会议'))),
+    recent.length > 0 && D({ className: 'mw-panel mw-home-panel' },
+      D({ className: 'mw-home-head' }, h('h3', null, '最近更新')),
+      recent.map(meeting => h(MeetingInlineRow, { key: meeting.id, meeting, onOpen }))))
 }
 
 function MeetingWorkbenchApp() {
@@ -412,9 +427,10 @@ function MeetingWorkbenchApp() {
       return
     }
     if (page === 'meeting') { await openMeeting(payload.id, payload.tab); return }
-    const next = pageNavigation(viewRef.current, page, payload)
+    const next = pageNavigation(viewRef.current, page, meetings)
     if (next.page === 'meeting') {
-      await openMeeting(next.id, next.tab, { fromCalendar: false })
+      if (viewRef.current.page === 'meeting') return
+      await openMeeting(next.id, next.tab, { fromCalendar: !!next.fromCalendar })
       return
     }
     if (viewRef.current.page === 'meeting' && activeRef.current) {
@@ -453,12 +469,12 @@ function MeetingWorkbenchApp() {
       await followupQueueRef.current.recover(data.dataDir, data.followUps || []).catch(() => {})
       const nav = readSavedNavigation()
       let restored = false
-      if (nav?.page === 'meeting' && nav.id) {
-        restored = await openMeeting(nav.id, nav.tab || undefined, { skipFlush: true, restoreGuard: true })
+      if (nav?.page === 'meeting' && nav.id && data.meetings?.some(m => m.id === nav.id && !m.deletedAt)) {
+        restored = await openMeeting(nav.id, nav.tab || undefined, { skipFlush: true, fromCalendar: !!nav.fromCalendar })
       }
       if (!restored) {
-        if (nav && MW_PAGE_IDS.includes(nav.page)) setView({ ...pageNavigation(nav, nav.page), ...(nav.page === 'settings' && nav.section ? { section: nav.section } : {}) })
-        else setView({ page: 'home' })
+        if (nav && MW_PAGE_IDS.includes(nav.page)) setView({ ...pageNavigation(nav, nav.page, data.meetings || []), ...(nav.page === 'settings' && nav.section ? { section: nav.section } : {}) })
+        else setView({ page: nav?.page === 'meeting' ? 'workspace' : 'home' })
       }
       if (data.loadWarnings?.length) notify(`数据加载提示：${data.loadWarnings.join('；')}`, 'info', 7000)
     } catch (error) {
@@ -675,10 +691,11 @@ function MeetingWorkbenchApp() {
     ])
   }
 
-  const activePageNav = view.page === 'meeting' ? (view.fromCalendar ? 'calendar' : 'meetings') : view.page === 'import' ? 'calendar' : view.page
+  const activePageNav = view.page === 'meeting' ? 'workspace' : view.page === 'import' ? 'calendar' : view.page
   const navItems = [
     { id: 'home', label: '首页', page: 'home', icon: 'home' },
     { id: 'meetings', label: '会议管理', page: 'meetings', icon: 'list' },
+    { id: 'workspace', label: '工作区', page: 'workspace', icon: 'edit' },
     { id: 'knowledge', label: '会议知识库', page: 'knowledge', icon: 'book' },
     { id: 'calendar', label: '会议日历', page: 'calendar', icon: 'calendar' },
     { id: 'followups', label: '我的跟进', page: 'followups', icon: 'followup' },
@@ -699,6 +716,8 @@ function MeetingWorkbenchApp() {
       onApplySaved: adoptServerMeeting, notify, onGo: (page, payload) => void navigate(page, payload),
       updateWorkspace,
     })
+  } else if (view.page === 'workspace') {
+    content = h(WorkspaceStart, { meetings, onOpen: openMeeting, onNew: () => handleNewMeeting({}), onBrowse: () => void navigate('meetings') })
   } else if (view.page === 'meetings') {
     content = h(MeetingsView, { key: 'meetings', cache: listSearch.current, meetings, onOpenMeeting: openMeeting, onDuplicate: duplicateMeeting, onDelete: deleteMeeting, onRestore: restoreMeeting, onArchive: toggleArchive, onNewMeeting: () => handleNewMeeting({}), onGo: (page, payload) => void navigate(page, payload), notify })
   } else if (view.page === 'knowledge') {
