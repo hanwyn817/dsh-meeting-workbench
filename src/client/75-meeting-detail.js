@@ -10,7 +10,7 @@ function adjacentMeetings(meetings, current) {
   // Include unsaved changes to the current meeting's date, time or archive status.
   const rows = meetings.map(row => row.id === current.id ? current : row)
   const status = current.status === 'archived' ? 'archived' : 'active'
-  const ordered = filterMeetingList(rows, status)
+  const ordered = filterMeetingList(rows, status).sort(compareMeetingStart)
   const index = ordered.findIndex(row => row.id === current.id)
   if (index < 0) return {}
   return { ordered, previous: ordered[index - 1], next: ordered[index + 1] }

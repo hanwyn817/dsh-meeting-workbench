@@ -2488,7 +2488,23 @@ function filterMeetingList(meetings, status, from, to) {
     if (from && (!m.date || m.date < from)) return false
     if (to && (!m.date || m.date > to)) return false
     return true
-  }).sort(compareMeetingStart)
+  })
+}
+
+function nearestMeetings(rows, now) {
+  return rows.map(meeting => ({ meeting, distance: Math.abs(meetingDateMs(meeting) - now) }))
+    .sort((a, b) => a.distance - b.distance || compareMeetingStart(a.meeting, b.meeting))
+    .map(row => row.meeting)
+}
+
+function useNearestMeetings(meetings, status, from, to) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60000)
+    return () => clearInterval(timer)
+  }, [])
+  return useMemo(() => nearestMeetings(filterMeetingList(meetings, status, from, to), now),
+    [meetings, status, from, to, now])
 }
 
 function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestore, onArchive, onNewMeeting, onGo, cache }) {
@@ -2506,8 +2522,8 @@ function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestor
   }
   const hasFilters = Object.keys(initial).some(key => filters[key] !== initial[key])
   const terms = useMemo(() => meetingTerms(query), [query])
-  const filtered = useMemo(() => searchMeetingRows(filterMeetingList(meetings, status, from, to), terms),
-    [meetings, status, from, to, terms])
+  const ordered = useNearestMeetings(meetings, status, from, to)
+  const filtered = useMemo(() => searchMeetingRows(ordered, terms), [ordered, terms])
   const placeholder = '搜索会议名称和原始记录'
   function openRecord(row, index) {
     if (!row.hits.length) return onOpenMeeting(row.id, row.recordText ? 'record' : 'info')
@@ -2589,8 +2605,7 @@ function searchMeetingRows(rows, terms) {
     if (!terms.every(term => title.includes(term) || record.includes(term))) continue
     results.push({...row, titleHits:recordHits(row.title || '', terms), hits:recordHits(row.recordText || '', terms)})
   }
-  return results.sort((a, b) => (b.date || '').localeCompare(a.date || '') ||
-    (b.startTime || '').localeCompare(a.startTime || ''))
+  return results
 }
 
 // Merge overlapping context windows, but keep dense transcripts readable.
@@ -5829,7 +5844,7 @@ function adjacentMeetings(meetings, current) {
   // Include unsaved changes to the current meeting's date, time or archive status.
   const rows = meetings.map(row => row.id === current.id ? current : row)
   const status = current.status === 'archived' ? 'archived' : 'active'
-  const ordered = filterMeetingList(rows, status)
+  const ordered = filterMeetingList(rows, status).sort(compareMeetingStart)
   const index = ordered.findIndex(row => row.id === current.id)
   if (index < 0) return {}
   return { ordered, previous: ordered[index - 1], next: ordered[index + 1] }
@@ -6052,18 +6067,8 @@ function saveNavigation(view) {
 
 const MW_PAGE_IDS = ['home', 'meetings', 'workspace', 'knowledge', 'calendar', 'import', 'followups', 'settings']
 
-function pageNavigation(current, page, meetings) {
-  const resume = current.page === 'meeting'
-    ? { id: current.id, tab: current.tab, fromCalendar: !!current.fromCalendar }
-    : current.resumeMeeting
-  if (!resume?.id || !meetings.some(m => m.id === resume.id && !m.deletedAt)) return { page }
-  if (page === 'workspace') return { page: 'meeting', ...resume }
-  return { page, resumeMeeting: resume }
-}
-
 function WorkspaceStart({ meetings, onOpen, onNew, onBrowse }) {
-  const recent = meetings.filter(m => !m.deletedAt)
-    .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')).slice(0, 5)
+  const active = useNearestMeetings(meetings, 'active')
   return D({ className: 'mw-page mw-scroll' },
     D({ className: 'mw-page-head' },
       D({ className: 'mw-grow' }, h('h1', { className: 'mw-page-title' }, '工作区'),
@@ -6071,9 +6076,10 @@ function WorkspaceStart({ meetings, onOpen, onNew, onBrowse }) {
       D({ className: 'mw-row mw-row-wrap' },
         h(Button, { onClick: onBrowse }, '浏览全部会议'),
         h(Button, { tone: 'primary', onClick: onNew }, h(Icon, { name: 'plus' }), '新建会议'))),
-    recent.length > 0 && D({ className: 'mw-panel mw-home-panel' },
-      D({ className: 'mw-home-head' }, h('h3', null, '最近更新')),
-      recent.map(meeting => h(MeetingInlineRow, { key: meeting.id, meeting, onOpen }))))
+    D({ className: 'mw-panel mw-home-panel' },
+      D({ className: 'mw-home-head' }, h('h3', null, '未归档会议')),
+      active.length ? active.map(meeting => h(MeetingInlineRow, { key: meeting.id, meeting, onOpen }))
+        : P({ className: 'mw-muted' }, '暂无未归档会议。')))
 }
 
 function MeetingWorkbenchApp() {
@@ -6401,12 +6407,7 @@ function MeetingWorkbenchApp() {
       return
     }
     if (page === 'meeting') { await openMeeting(payload.id, payload.tab); return }
-    const next = pageNavigation(viewRef.current, page, meetings)
-    if (next.page === 'meeting') {
-      if (viewRef.current.page === 'meeting') return
-      await openMeeting(next.id, next.tab, { fromCalendar: !!next.fromCalendar })
-      return
-    }
+    const next = { page }
     if (viewRef.current.page === 'meeting' && activeRef.current) {
       try { await flushActive() }
       catch (error) {
@@ -6447,7 +6448,7 @@ function MeetingWorkbenchApp() {
         restored = await openMeeting(nav.id, nav.tab || undefined, { skipFlush: true, fromCalendar: !!nav.fromCalendar })
       }
       if (!restored) {
-        if (nav && MW_PAGE_IDS.includes(nav.page)) setView({ ...pageNavigation(nav, nav.page, data.meetings || []), ...(nav.page === 'settings' && nav.section ? { section: nav.section } : {}) })
+        if (nav && MW_PAGE_IDS.includes(nav.page)) setView({ page: nav.page, ...(nav.page === 'settings' && nav.section ? { section: nav.section } : {}) })
         else setView({ page: nav?.page === 'meeting' ? 'workspace' : 'home' })
       }
       if (data.loadWarnings?.length) notify(`数据加载提示：${data.loadWarnings.join('；')}`, 'info', 7000)

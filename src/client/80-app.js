@@ -78,18 +78,8 @@ function saveNavigation(view) {
 
 const MW_PAGE_IDS = ['home', 'meetings', 'workspace', 'knowledge', 'calendar', 'import', 'followups', 'settings']
 
-function pageNavigation(current, page, meetings) {
-  const resume = current.page === 'meeting'
-    ? { id: current.id, tab: current.tab, fromCalendar: !!current.fromCalendar }
-    : current.resumeMeeting
-  if (!resume?.id || !meetings.some(m => m.id === resume.id && !m.deletedAt)) return { page }
-  if (page === 'workspace') return { page: 'meeting', ...resume }
-  return { page, resumeMeeting: resume }
-}
-
 function WorkspaceStart({ meetings, onOpen, onNew, onBrowse }) {
-  const recent = meetings.filter(m => !m.deletedAt)
-    .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')).slice(0, 5)
+  const active = useNearestMeetings(meetings, 'active')
   return D({ className: 'mw-page mw-scroll' },
     D({ className: 'mw-page-head' },
       D({ className: 'mw-grow' }, h('h1', { className: 'mw-page-title' }, '工作区'),
@@ -97,9 +87,10 @@ function WorkspaceStart({ meetings, onOpen, onNew, onBrowse }) {
       D({ className: 'mw-row mw-row-wrap' },
         h(Button, { onClick: onBrowse }, '浏览全部会议'),
         h(Button, { tone: 'primary', onClick: onNew }, h(Icon, { name: 'plus' }), '新建会议'))),
-    recent.length > 0 && D({ className: 'mw-panel mw-home-panel' },
-      D({ className: 'mw-home-head' }, h('h3', null, '最近更新')),
-      recent.map(meeting => h(MeetingInlineRow, { key: meeting.id, meeting, onOpen }))))
+    D({ className: 'mw-panel mw-home-panel' },
+      D({ className: 'mw-home-head' }, h('h3', null, '未归档会议')),
+      active.length ? active.map(meeting => h(MeetingInlineRow, { key: meeting.id, meeting, onOpen }))
+        : P({ className: 'mw-muted' }, '暂无未归档会议。')))
 }
 
 function MeetingWorkbenchApp() {
@@ -427,12 +418,7 @@ function MeetingWorkbenchApp() {
       return
     }
     if (page === 'meeting') { await openMeeting(payload.id, payload.tab); return }
-    const next = pageNavigation(viewRef.current, page, meetings)
-    if (next.page === 'meeting') {
-      if (viewRef.current.page === 'meeting') return
-      await openMeeting(next.id, next.tab, { fromCalendar: !!next.fromCalendar })
-      return
-    }
+    const next = { page }
     if (viewRef.current.page === 'meeting' && activeRef.current) {
       try { await flushActive() }
       catch (error) {
@@ -473,7 +459,7 @@ function MeetingWorkbenchApp() {
         restored = await openMeeting(nav.id, nav.tab || undefined, { skipFlush: true, fromCalendar: !!nav.fromCalendar })
       }
       if (!restored) {
-        if (nav && MW_PAGE_IDS.includes(nav.page)) setView({ ...pageNavigation(nav, nav.page, data.meetings || []), ...(nav.page === 'settings' && nav.section ? { section: nav.section } : {}) })
+        if (nav && MW_PAGE_IDS.includes(nav.page)) setView({ page: nav.page, ...(nav.page === 'settings' && nav.section ? { section: nav.section } : {}) })
         else setView({ page: nav?.page === 'meeting' ? 'workspace' : 'home' })
       }
       if (data.loadWarnings?.length) notify(`数据加载提示：${data.loadWarnings.join('；')}`, 'info', 7000)

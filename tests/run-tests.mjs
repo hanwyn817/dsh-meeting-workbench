@@ -813,20 +813,20 @@ await check('record cleanup preserves text resembling attributes across repeated
   assert.equal(normalizeMeeting(m).record.plainText, text)
 })
 
-await check('meeting management always lists meetings and workspace resumes only available meetings', async () => {
-  const source = await fs.readFile(path.join(root, 'src/client/80-app.js'), 'utf8')
-  const go = vm.runInNewContext(source.slice(source.indexOf('function pageNavigation'), source.indexOf('function MeetingWorkbenchApp')) + '\npageNavigation')
-  const meetings = [{ id: 'm1', status: 'archived' }]
-  const editor = { page: 'meeting', id: 'm1', tab: 'minutes', fromCalendar: true }
-  const list = go(editor, 'meetings', meetings)
-  assert.equal(list.page, 'meetings')
-  const reload = JSON.parse(JSON.stringify(go(list, 'knowledge', meetings)))
-  assert.equal(go(reload, 'meetings', meetings).page, 'meetings')
-  assert.deepEqual({ ...go(reload, 'workspace', meetings) }, editor)
-  assert.deepEqual({ ...go(go(editor, 'calendar', meetings), 'workspace', meetings) }, editor)
-  assert.equal(go({ page: 'home' }, 'workspace', meetings).page, 'workspace')
-  assert.equal(go(list, 'workspace', []).page, 'workspace')
-  assert.equal(go(list, 'workspace', [{ id: 'm1', deletedAt: 'today' }]).page, 'workspace')
+await check('workspace lists all unarchived meetings and opens the selected row', async () => {
+  const files = ['00-base', '40-home-calendar', '80-app']
+  const source = (await Promise.all(files.map(file => fs.readFile(path.join(root, 'src/client', file + '.js'), 'utf8')))).join('\n')
+  const React = { Component: class {}, createElement: (type, props, ...children) => ({type, props, children}),
+    useMemo: f => f(), useState: f => [f()], useEffect() {} }
+  const render = vm.runInNewContext(source + '\nWorkspaceStart', {module: {}, StatusBadge: {}, require: () => React, Button: {}, Icon: {}})
+  const meetings = Array.from({length: 7}, (_, id) => ({id, status: 'completed'}))
+  meetings.push({id: 7, status: 'archived'}, {id: 8, deletedAt: 'today'})
+  let opened
+  const panel = render({meetings, onOpen: id => { opened = id }}).children[1]
+  const rows = panel.children[1]
+  assert.deepEqual(rows.map(row => row.props.meeting.id), [0,1,2,3,4,5,6])
+  rows[6].type(rows[6].props).props.onClick()
+  assert.equal(opened, 6)
 })
 
 await check('independent editor drafts retain pending history and survive quota errors and unrelated saves', async () => {
@@ -1141,10 +1141,10 @@ await check('source search treats punctuation literally, spans inline formatting
   assert.equal(highlight([node('无匹配')], '').length, 0)
 })
 
-await check('meeting management orders by date and then time with missing values last', async () => {
+await check('meeting management orders past and future starts by distance from now', async () => {
   const base = await fs.readFile(path.join(root, 'src/client/00-base.js'), 'utf8')
   const page = await fs.readFile(path.join(root, 'src/client/40-home-calendar.js'), 'utf8')
-  const list = vm.runInNewContext(base + '\n' + page + '\nfilterMeetingList', { require: () => ({}) })
+  const {filterMeetingList: list, nearestMeetings} = vm.runInNewContext(base + '\n' + page + '\n;({filterMeetingList, nearestMeetings})', { require: () => ({}) })
   const date = '2026-12-22'
   const meetings = [{}, { date }, { date, startTime: '14:00' }, { date: '2026-12-21', startTime: '17:00' }, { date, startTime: '09:00' }]
   const mixed = [{id:'a', status:'completed'}, {id:'b', status:'archived'}, {id:'c', status:'archived', deletedAt:'2026-12-24'}]
@@ -1152,7 +1152,9 @@ await check('meeting management orders by date and then time with missing values
   assert.deepEqual(list(mixed, 'active'), [mixed[0]])
   assert.deepEqual(list(mixed, 'archived'), [mixed[1]])
   assert.deepEqual(list(mixed, 'trash'), [mixed[2]])
-  assert.deepEqual(list(meetings, 'active', '', ''), [meetings[3], meetings[4], meetings[2], meetings[1], meetings[0]])
+  const ordered = time => nearestMeetings(list(meetings, 'active'), Date.parse(date + 'T' + time))
+  assert.deepEqual(ordered('12:00'), [meetings[2], meetings[4], meetings[1], meetings[3], meetings[0]])
+  assert.deepEqual(ordered('11:00'), [meetings[4], meetings[2], meetings[1], meetings[3], meetings[0]])
 })
 
 await check('all terms must appear within one meeting title and record, excluding minutes and metadata', async () => {
@@ -1173,7 +1175,7 @@ await check('all terms must appear within one meeting title and record, excludin
   assert.equal(search('标题专有')[0].hits.length, 0)
   assert.equal(search('空白 会议')[0].titleHits.length, 2)
   assert.equal(search('API api [a+]')[0].hits.length, 3)
-  assert.equal(search('保供')[0].date, '2026-12-25')
+  assert.equal(search('保供')[0].date, row.date)
   assert.equal(search('API 保供').length, 1)
   assert.equal(search('   ').length, 3)
   const list = await fs.readFile(path.join(root, 'src/client/40-home-calendar.js'), 'utf8')
@@ -1198,7 +1200,7 @@ await check('overlapping search contexts merge without losing hit indices', asyn
 })
 
 await check('bundled record search opens the selected occurrence across paragraph breaks', async () => {
-  const React={Component:class{},createElement:(type,props,...children)=>({type,props,children}),useMemo:f=>f(),useRef:()=>({current:{}}),useState:x=>[x,()=>{}],useLayoutEffect:f=>f()}
+  const React={Component:class{},createElement:(type,props,...children)=>({type,props,children}),useMemo:f=>f(),useRef:()=>({current:{}}),useState:x=>[typeof x === 'function' ? x() : x,()=>{}],useEffect(){},useLayoutEffect:f=>f()}
   let app, jump, selected
   const ctx={window:{__ModuleLoader__:{load:m=>app=m.factory(()=>React)}},CSS:{highlights:{set:(_,x)=>selected=x.range,delete(){}}},Highlight:class{constructor(r){this.range=r}},requestAnimationFrame:f=>{queueMicrotask(f);return 1}}
   const client=(await fs.readFile(path.join(root, 'client.js'),'utf8')).replace('    return module.exports;', '    return {MeetingsView,RecordResult,RecordMatches,setRange:fn=>textOffsetRange=fn};')

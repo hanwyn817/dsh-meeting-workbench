@@ -249,7 +249,23 @@ function filterMeetingList(meetings, status, from, to) {
     if (from && (!m.date || m.date < from)) return false
     if (to && (!m.date || m.date > to)) return false
     return true
-  }).sort(compareMeetingStart)
+  })
+}
+
+function nearestMeetings(rows, now) {
+  return rows.map(meeting => ({ meeting, distance: Math.abs(meetingDateMs(meeting) - now) }))
+    .sort((a, b) => a.distance - b.distance || compareMeetingStart(a.meeting, b.meeting))
+    .map(row => row.meeting)
+}
+
+function useNearestMeetings(meetings, status, from, to) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60000)
+    return () => clearInterval(timer)
+  }, [])
+  return useMemo(() => nearestMeetings(filterMeetingList(meetings, status, from, to), now),
+    [meetings, status, from, to, now])
 }
 
 function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestore, onArchive, onNewMeeting, onGo, cache }) {
@@ -267,8 +283,8 @@ function MeetingsView({ meetings, onOpenMeeting, onDuplicate, onDelete, onRestor
   }
   const hasFilters = Object.keys(initial).some(key => filters[key] !== initial[key])
   const terms = useMemo(() => meetingTerms(query), [query])
-  const filtered = useMemo(() => searchMeetingRows(filterMeetingList(meetings, status, from, to), terms),
-    [meetings, status, from, to, terms])
+  const ordered = useNearestMeetings(meetings, status, from, to)
+  const filtered = useMemo(() => searchMeetingRows(ordered, terms), [ordered, terms])
   const placeholder = '搜索会议名称和原始记录'
   function openRecord(row, index) {
     if (!row.hits.length) return onOpenMeeting(row.id, row.recordText ? 'record' : 'info')

@@ -24,8 +24,7 @@ function searchMeetingRows(rows, terms) {
     if (!terms.every(term => title.includes(term) || record.includes(term))) continue
     results.push({...row, titleHits:recordHits(row.title || '', terms), hits:recordHits(row.recordText || '', terms)})
   }
-  return results.sort((a, b) => (b.date || '').localeCompare(a.date || '') ||
-    (b.startTime || '').localeCompare(a.startTime || ''))
+  return results
 }
 
 // Merge overlapping context windows, but keep dense transcripts readable.
