@@ -978,6 +978,52 @@ await check('snapshot restoration isolates sections and keeps newer exclusion ma
   assert.equal(minutes.followUps,current.followUps)
 })
 
+await check('minutes streaming sends only body text, validates before success and cancels on disconnect', async () => {
+  const workspace = defaultWorkspace(os.tmpdir())
+  Object.assign(workspace.settings.ai, {provider:'local', model:'test'})
+  const meeting = normalizeMeeting({title:'试运行', record:{plainText:'测试记录'}})
+  const body = '# 进度\n核对 "日期" 和 \\ 路径。'
+  const raw = JSON.stringify({其他:{会议决议正文:'不应显示'}, 待核实:['日期'], 会议决议正文:body})
+    .replace('路径', '\\u8def径')
+  let mode, signal
+  const handler = createApiHandler({workspace, getMeeting:()=>meeting}, {llm:{async *stream(req) {
+    signal = req.signal
+    yield {type:'reasoning-delta',text:'hidden'}
+    if (mode === 'block') yield {type:'block-end',block:{type:'text',text:raw}}
+    else for (const text of mode === 'invalid' ? raw.slice(0,-1) : raw) {
+      if (signal.aborted) return
+      yield {type:'text-delta',text}
+    }
+  }}})
+  async function run(kind) {
+    mode = kind
+    const events = []
+    const req = Readable.from([Buffer.from(JSON.stringify({method:'ai.minutes',stream:true}))])
+    req.method = 'POST'
+    let close
+    await handler(req, {
+      once(name, fn) { assert.equal(name,'close'); close = fn },
+      writeHead(status, headers) { assert.match(headers['Content-Type'], /ndjson/) },
+      write(line) {
+        const event = JSON.parse(line)
+        events.push(event)
+        if (kind === 'cancel' && event.text) { this.destroyed = true; close() }
+      }, end() {},
+    })
+    return events
+  }
+  const events = await run('normal')
+  assert.deepEqual(events.map(e=>e.stage).filter(Boolean),['ready','writing','checking'])
+  assert.equal(events.map(e=>e.text).join(''),body)
+  assert.equal(events.at(-1).data.data.会议决议正文,body)
+  const block = await run('block')
+  assert.equal(block.some(e=>e.text),false)
+  assert.equal(block.at(-1).data.data.会议决议正文,body)
+  assert.equal((await run('invalid')).at(-1).error.code,'ai_invalid')
+  assert.equal((await run('cancel')).some(e=>e.ok),false)
+  assert.ok(signal.aborted)
+})
+
 await check('minutes recover from output limits without applying partial JSON', async () => {
   const meeting = normalizeMeeting({ title:'试运行', date:'2026-12-21', record:{plainText:'第一项暂缓。第二项通过。'} })
   const workspace = defaultWorkspace(os.tmpdir())
@@ -1018,7 +1064,11 @@ await check('minutes recover from output limits without applying partial JSON', 
   const longText = '议题讨论。'.repeat(6000)
   const longMeeting = normalizeMeeting({record:{plainText:longText}})
   replies = [partial, partial, complete, complete, complete, complete]
-  await generateMinutes(ctx,workspace,longMeeting)
+  const progress = []
+  await generateMinutes(ctx,workspace,longMeeting,undefined,event=>progress.push(event))
+  const parts = progress.slice(progress.findIndex(e=>e.stage==='part'),progress.findIndex(e=>e.stage==='merge'))
+  assert.deepEqual(parts.map(e=>e.index),[1,2,3])
+  assert.ok(parts.every(e=>e.total===3 && !e.text))
   const fragments = calls.slice(2,-1).map(c => {
     const prompt = c.messages[0].content[0].text
     return JSON.parse(prompt.slice(prompt.indexOf('{'))).原始会议记录

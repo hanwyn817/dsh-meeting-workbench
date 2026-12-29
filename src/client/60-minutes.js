@@ -307,6 +307,25 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [proposal,setProposal] = useState(null)
+  const [generation, setGeneration] = useState(null)
+  const activeRequest = useRef(null)
+  useEffect(() => {
+    setGeneration(null)
+    setProposal(null)
+    setBusy('')
+    return () => {
+      activeRequest.current?.abort()
+      activeRequest.current = null
+    }
+  }, [meeting.id])
+
+  function closeGeneration() {
+    activeRequest.current?.abort()
+    activeRequest.current = null
+    setBusy('')
+    setGeneration(null)
+    setProposal(null)
+  }
   const [historyOpen, setHistoryOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   const [rewrite, setRewrite] = useState(null)
@@ -348,15 +367,46 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
   async function generate() {
     if (busy) return
     if (data && !window.confirm('将基于已保存的会议记录生成建议，核对后可选择采用。\n\n采用建议时会把原稿保存为历史版本；原始会议记录、行动事项和个人跟进事项不会被修改。确认继续？')) return
+    const controller = new AbortController()
+    const { signal } = controller
+    activeRequest.current = controller
+    let state = { start: Date.now(), stage: 'saving', body: '' }
+    setGeneration(state)
     setBusy('ai'); setError(''); setAnnotationError(false)
+    let timer
+    function progress(event) {
+      if (signal.aborted) return
+      if (event.text) {
+        state = { ...state, body: state.body + event.text }
+        if (!timer) timer = setTimeout(() => {
+          timer = null
+          if (!signal.aborted) setGeneration(state)
+        }, 60)
+      } else {
+        state = { ...state, ...event, body: event.stage === 'checking' ? state.body : '' }
+        setGeneration(state)
+      }
+    }
     try {
       const expected = await onFlush?.()
-      const value = await mwApi('ai.minutes', { id: meeting.id, expectedRevision: expected })
+      if (signal.aborted) return
+      progress({ stage: 'preparing' })
+      const value = await mwApi('ai.minutes', { id: meeting.id, expectedRevision: expected }, signal, progress)
+      if (signal.aborted) return
+      setGeneration({ ...state, end: Date.now(), stage: 'done', body: value.data.会议决议正文 })
       setProposal({...value,stamp:sourceStamp(meeting),before:JSON.stringify(data)})
     } catch (e) {
+      if (signal.aborted) return
+      setGeneration(null)
       setError(errorMessage(e))
       setAnnotationError(e.code === 'irrelevant_anchor')
-    } finally { setBusy('') }
+    } finally {
+      clearTimeout(timer)
+      if (activeRequest.current === controller) {
+        activeRequest.current = null
+        setBusy('')
+      }
+    }
   }
   const stale = proposal && (proposal.meetingId !== meeting.id || proposal.revision !== meeting.revision ||
     proposal.stamp !== sourceStamp(meeting) || proposal.before !== JSON.stringify(data))
@@ -373,7 +423,7 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
         updatedAt:at,sourceStamp:sourceStamp(m),
         generatedAt:at,generatedBy:proposal.model,warnings:proposal.warnings || []}}
     })
-    setProposal(null)
+    closeGeneration()
   }
   function saveVersion() {
     const now = nowIso()
@@ -408,18 +458,9 @@ function MinutesTab({ meetingSwitch, onCheckpoint, meeting, workspace, updateMee
         h(Button, { size: 'sm', tone: 'primary', onClick: () => setExportOpen(true), disabled: !!busy },
           h(Icon, { name: 'download' }), '导出 Word'))
         : h(Button, { size:'sm', onClick:()=>setHistoryOpen(true) }, '历史版本'))),
-    busy === 'ai' ? h(Notice, { key: 'busy', style: { marginBottom: 8 } }, [h('span', { key: 's', className: 'mw-spinner', style: { marginRight: 6 } }), 'AI 正在整理纪要与核查结构；原始会议记录、已有草稿备份和所有个人事项不受影响。']) : null,
     error ? h(Notice, { key: 'error', tone: 'error', style: { marginBottom: 8 } }, [h('div', { key: 'm' }, error), h(Button, { key: 'r', size: 'sm', onClick: annotationError ? onReviewAnnotations : generate, style: { marginTop: 5 }, disabled: busy === 'ai' }, annotationError ? '核对标注' : '重试 AI 生成')]) : null,
-    proposal ? h(Modal,{key:'proposal',title:'核对 AI 纪要草稿',width:940,onClose:()=>setProposal(null),
-      footer:[h(Button,{key:'close',onClick:()=>setProposal(null)},'保留原稿'),
-        h(Button,{key:'accept',tone:'primary',disabled:!!stale,onClick:applyProposal},'采用草稿')]},[
-      stale ? h(Notice,{key:'warn',tone:'warn'},'会议已有新编辑，请保留原稿后重新生成。') : null,
-      D({ key: 'body' }, resolutionPreview(proposal.data.会议决议正文)),
-      proposal.warnings?.length ? D({ key: 'notes', style: { marginTop: 16 } }, [
-        h('strong', { key: 'title' }, '待核实'),
-        h('ul', { key: 'items' }, proposal.warnings.map((note, i) => h('li', { key: i }, note))),
-      ]) : null,
-    ]) : null,
+    generation ? h(MinutesGeneration, { key: 'proposal', generation, proposal, stale,
+      onClose: closeGeneration, onApply: applyProposal }) : null,
     D({ key: 'grid', className: 'mw-minutes-layout' }, [
       sourceOpen && drawer && Btn({ key: 'mask', className: 'mw-drawer-mask', 'aria-label': '关闭原始记录', onClick: () => setSourceOpen(false) }),
       h(SourcePanel, { key: 'left', meeting, open: sourceOpen, paneWidth: split ? paneWidth : undefined,

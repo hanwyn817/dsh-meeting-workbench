@@ -150,7 +150,7 @@ export function createApiHandler(store, ctx) {
     return updateCalendar(current, next, secret)
   }
 
-  async function dispatch(method, params) {
+  async function dispatch(method, params, signal, progress) {
     switch (method) {
       case 'sync.status':
       case 'sync.test':
@@ -283,7 +283,7 @@ export function createApiHandler(store, ctx) {
         const meeting = store.getMeeting(params.id)
         if (params.expectedRevision !== undefined && meeting.revision !== Number(params.expectedRevision))
           throw new StoreError('conflict','开始整理前资料已有更新，请先重新载入。')
-        const result = await generateMinutes(ctx, store.workspace, meeting)
+        const result = await generateMinutes(ctx, store.workspace, meeting, signal, progress)
         const current = store.getMeeting(params.id)
         if (params.expectedRevision !== undefined && current.revision !== Number(params.expectedRevision)) {
           throw new StoreError('conflict', 'AI 生成期间会议已有新的编辑，结果未应用，避免覆盖你刚输入的内容。请保存后重试。')
@@ -341,6 +341,26 @@ export function createApiHandler(store, ctx) {
       if (!method) throw new ApiError('bad_request', '缺少操作名')
       if (method.startsWith('sync.') && !/^application\/json\b/i.test(req.headers?.['content-type'] || ''))
         throw new ApiError('invalid', '同步操作需要 JSON 请求。')
+      if (method === 'ai.minutes' && body.stream === true) {
+        const controller = new AbortController()
+        res.once('close', () => controller.abort())
+        res.writeHead(200, {
+          'Content-Type': 'application/x-ndjson; charset=utf-8',
+          'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no',
+        })
+        const send = event => {
+          if (!res.destroyed) res.write(JSON.stringify(event) + '\n')
+        }
+        try {
+          const data = await dispatch(method, params, controller.signal, send)
+          send({ ok: true, data })
+        } catch (error) {
+          send({ ok: false, error: { code: error.code || 'internal_error', message: error.message } })
+        } finally {
+          if (!res.destroyed) res.end()
+        }
+        return
+      }
       const data = await dispatch(method, params)
       sendJson(res, 200, { ok: true, data })
     } catch (error) {

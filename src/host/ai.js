@@ -1,3 +1,4 @@
+import { minutesDecoder } from './minutes-stream.js'
 import { AiError } from './ai-error.js'
 import { customTarget, chatCompletion } from './custom-model.js'
 export { AiError }
@@ -84,7 +85,7 @@ export async function resolveAiTarget(ctx, workspace) {
   return { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }
 }
 
-export async function callLlm(ctx, workspace, { system, prompt, maxTokens = 7000, signal = undefined, allowTruncated = false, selected }) {
+export async function callLlm(ctx, workspace, { system, prompt, maxTokens = 7000, signal = undefined, allowTruncated = false, selected, onText }) {
   const target = selected ?? await resolveAiTarget(ctx, workspace)
   const llm = getService(ctx, 'llm')
   if (!target.endpoint && !llm?.stream) throw new AiError('ai_unavailable', 'DSH 的 AI 服务当前不可用；你的原始记录不受影响，可继续手动编辑和导出 Word。')
@@ -115,7 +116,7 @@ export async function callLlm(ctx, workspace, { system, prompt, maxTokens = 7000
       signal: combined,
     })
     for await (const chunk of stream) {
-      if (chunk?.type === 'text-delta') { delta += chunk.text || ''; sawDelta = true }
+      if (chunk?.type === 'text-delta') { delta += chunk.text || ''; onText?.(chunk.text || ''); sawDelta = true }
       else if (chunk?.type === 'block-end' && chunk.block?.type === 'text') blockOnly += chunk.block.text || ''
       else if (chunk?.type === 'finish') finishReason = chunk.reason || null
     }
@@ -251,7 +252,7 @@ function splitRecord(text) {
   return parts.filter(part => part.trim())
 }
 
-export async function generateMinutes(ctx, workspace, meeting, signal = undefined) {
+export async function generateMinutes(ctx, workspace, meeting, signal = undefined, progress) {
   const prepared = prepareMeetingSource(meeting, { forMinutes: true })
   const system = MINUTES_SYSTEM
   const writingPrompt = asString(workspace.settings.ai.prompt).trim() || DEFAULT_AI_PROMPT
@@ -260,6 +261,7 @@ export async function generateMinutes(ctx, workspace, meeting, signal = undefine
   const payload = { ...metadata, 原始会议记录: prepared.text }
   if (containsIrrelevant(meeting, payload))
     throw new AiError('irrelevant_overlap', '会议标题、日期或记录中仍包含标为「不相关」的原文，请核对后再生成。')
+  progress?.({ stage: 'ready', count: Array.from(prepared.text.trim()).length, excluded: prepared.excludedCount })
   // Pin the model for the whole operation, even if the DSH default changes.
   const selected = await resolveAiTarget(ctx, workspace)
   const flash = /^deepseek-(?:v4(?:\.1)?-)?flash(?:-|$)/i.test(selected.model)
@@ -273,17 +275,20 @@ export async function generateMinutes(ctx, workspace, meeting, signal = undefine
     : info?.defaultMaxTokens || (flash ? 393216 : 0)
   let budget = selected.endpoint ? ceiling : Math.min(ceiling || 16384, 131072)
   let contextExceeded = false
-  async function request(materials, instruction) {
+  async function request(materials, instruction, step = { stage: instruction ? 'retry' : 'writing' }) {
     if (signal?.aborted) throw new AiError('ai_timeout', 'AI 请求已取消，原文与纪要未修改。')
     const prompt = [writingPrompt, instruction, '【会议数据】', JSON.stringify(materials, null, 2)]
       .filter(Boolean).join('\n\n')
     // UTF-8 bytes give a conservative bound for byte-level tokenizers.
     const room = context ? context - Buffer.byteLength(system + prompt) - 512 : Infinity
     if (room <= 0) { contextExceeded = true; return null }
+    progress?.(step)
+    const preview = progress && step.stage !== 'part'
+    const onText = preview ? minutesDecoder(text => progress({ text })) : undefined
     let response
     try {
       response = await callLlm(ctx, workspace, {
-        system, prompt, maxTokens: budget && Math.min(budget, room), signal, allowTruncated: true, selected,
+        system, prompt, maxTokens: budget && Math.min(budget, room), signal, allowTruncated: true, selected, onText,
       })
     } catch (error) {
       if (error.code === 'ai_context' || (error.code === 'ai_failed' && /context_length_exceeded|maximum context length|上下文长度超限/i.test(error.message))) {
@@ -292,6 +297,8 @@ export async function generateMinutes(ctx, workspace, meeting, signal = undefine
       }
       throw error
     }
+    if (signal?.aborted) throw new AiError('ai_timeout', 'AI 请求已取消。')
+    if (preview) progress({ stage: 'checking' })
     const { text, target, truncated } = response
     try {
       const raw = extractJsonObject(text)
@@ -322,12 +329,13 @@ export async function generateMinutes(ctx, workspace, meeting, signal = undefine
     if (parts.length < 2) throw limit
     for (const part of parts) {
       const draft = await request({ ...metadata, 原始会议记录: part },
-        '仅整理当前记录片段，合并重复内容。保留决策依据、数字和分歧，区分讨论与结论。无决议时写“本段无明确决议”。')
+        '仅整理当前记录片段，合并重复内容。保留决策依据、数字和分歧，区分讨论与结论。无决议时写“本段无明确决议”。',
+        { stage: 'part', index: summaries.length + 1, total: parts.length })
       if (!draft) throw limit
       summaries.push({ 会议决议正文: draft.data.会议决议正文, 待核实: draft.notes })
     }
     result = await request({ ...metadata, 按原文顺序排列的分段摘要: summaries },
-      '将所有分段摘要合并为一份完整纪要，统一编号，合并重复议题，以明确的最终决议为准，保留待核实事项。')
+      '将所有分段摘要合并为一份完整纪要，统一编号，合并重复议题，以明确的最终决议为准，保留待核实事项。', { stage: 'merge', total: parts.length })
     if (!result) throw limit
   }
   const { data, notes, target } = result

@@ -1,11 +1,11 @@
-async function mwApi(method, params = {}, signal = undefined) {
+async function mwApi(method, params = {}, signal = undefined, onProgress) {
   let response
   try {
     response = await fetch('/meeting-workbench/api', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ method, params }),
+      body: JSON.stringify({ method, params, stream: onProgress ? true : undefined }),
       signal,
     })
   } catch (error) {
@@ -15,7 +15,30 @@ async function mwApi(method, params = {}, signal = undefined) {
     throw wrapped
   }
   let payload = null
-  try { payload = await response.json() } catch {}
+  if (onProgress && response.headers.get('content-type')?.includes('application/x-ndjson')) {
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let pending = ''
+    try {
+      while (!payload) {
+        const { value, done } = await reader.read()
+        if (done) break
+        const lines = (pending + decoder.decode(value, { stream: true })).split('\n')
+        pending = lines.pop()
+        for (const line of lines) {
+          if (!line) continue
+          const event = JSON.parse(line)
+          if (typeof event.ok === 'boolean') { payload = event; break }
+          onProgress(event)
+        }
+      }
+    } catch (error) {
+      if (signal?.aborted) throw error
+    } finally { await reader.cancel().catch(() => {}) }
+    if (!payload) throw new Error('AI 生成连接中断，原稿未修改。请重试。')
+  } else {
+    try { payload = await response.json() } catch {}
+  }
   if (!response.ok || !payload || payload.ok !== true) {
     const info = payload && payload.error ? payload.error : {}
     const error = new Error(info.message || `会议工作台请求失败（HTTP ${response.status}）`)
